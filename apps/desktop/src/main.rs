@@ -6520,8 +6520,7 @@ impl eframe::App for Desktop {
 				.messaging
 				.keybinds
 				.chords(model::KeybindAction::PushToTalk)
-				.copied()
-				.eq(self.ptt_chords.1.iter().copied());
+				.eq(self.ptt_chords.1.iter());
 		if rebound {
 			self.ptt_chords = (
 				global,

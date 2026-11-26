@@ -1,0 +1,42 @@
+name: Build SereinK (Windows x64)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [perf/sereink]
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install pinned Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.99.1
+          components: rustfmt, clippy
+
+      - name: Cache cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Check formatting
+        run: cargo fmt --all --check
+
+      - name: Build release binary
+        run: cargo build --release -p serein
+
+      - name: Stage renamed binary
+        shell: pwsh
+        run: |
+          Copy-Item -LiteralPath target\release\serein.exe -Destination SereinK.exe
+          Get-Item SereinK.exe | Select-Object Name, Length | Format-Table -AutoSize
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SereinK-windows-x64
+          path: SereinK.exe
+          if-no-files-found: error
+          retention-days: 14

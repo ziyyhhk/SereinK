@@ -1,9 +1,9 @@
 # SereinK
 
 > **SereinK** is a fork of [Serein](https://github.com/ViceVerse-cz/Serein) by ViceVerse-cz,
-> licensed MIT OR Apache-2.0. Same icons, assets and features; this build caps the
-> steady-refresh repaint cadence at 30 Hz to cut idle/focused CPU use. All upstream license and
-> third-party notices are preserved unchanged.
+> licensed MIT OR Apache-2.0. Same icons, assets and features; this build disables the
+> optional steady-refresh repaint loop (on-demand repaint instead) to cut idle/focused CPU use.
+> All upstream license and third-party notices are preserved unchanged.
 
 <p align="center">
   <a href="https://github.com/ViceVerse-cz/Serein">

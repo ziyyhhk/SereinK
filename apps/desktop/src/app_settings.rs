@@ -123,7 +123,10 @@ impl Settings {
 		ui.custom_title_bar = value.custom_title_bar;
 		ui.gpu_preference = value.gpu_preference;
 		ui.graphics_api = value.graphics_api;
-		ui.steady_refresh_rate = value.steady_refresh_rate;
+		// SereinK: the stored opt-in drove a full UI pass on every present and measured ~70% CPU
+		// on the owner's Windows machine. On-demand repaint stays smooth and idle drops to the
+		// caret-blink cadence, so this fork ignores the saved value.
+		ui.steady_refresh_rate = false;
 		// Like setup below: unreadable preferences must not ask again on every launch.
 		ui.steady_refresh_prompted = !self.loaded || value.steady_refresh_prompted;
 		ui.primary_color = value.primary_color;

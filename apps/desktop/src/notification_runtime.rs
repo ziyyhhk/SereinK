@@ -193,7 +193,9 @@ impl Runtime {
 			{
 				ctx.request_repaint_after(expiry);
 			}
-		} else if let Some(since) = since {
+		} else if focused && let Some(since) = since {
+			// SereinK: do not wake an unfocused window once a second just to recount badges.
+			// Gateway events and focus restore already produce a frame, which recounts then.
 			ctx.request_repaint_after(Duration::from_secs(1).saturating_sub(since));
 		}
 		let ptt_error = self.ptt_sounds.error();

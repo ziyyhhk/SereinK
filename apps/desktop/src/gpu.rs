@@ -95,10 +95,12 @@ fn selection_rank(
 	info: &wgpu::AdapterInfo,
 	prefer_integrated: bool,
 	preferred: Option<wgpu::Backend>,
-) -> (u8, (u8, u8, u8)) {
+) -> ((u8, u8, u8), u8) {
+	// SereinK: rank device class first. The saved API breaks ties only, so a legacy `open-gl`
+	// selection can no longer push an integrated GL adapter ahead of hardware DX12.
 	(
-		u8::from(preferred.is_some_and(|backend| info.backend != backend)),
 		rank(info, prefer_integrated),
+		u8::from(preferred.is_some_and(|backend| info.backend != backend)),
 	)
 }
 
@@ -239,7 +241,7 @@ mod tests {
 		);
 		let native = info(wgpu::DeviceType::DiscreteGpu, wgpu::Backend::Vulkan);
 		let gl = info(wgpu::DeviceType::IntegratedGpu, wgpu::Backend::Gl);
-		assert!(selection_rank(&gl, false, preferred) < selection_rank(&native, false, preferred));
+		assert!(selection_rank(&native, false, preferred) < selection_rank(&gl, false, preferred));
 		// If the preferred adapter cannot present, the remaining candidates retain Automatic ranking.
 		let software = info(wgpu::DeviceType::Cpu, wgpu::Backend::Vulkan);
 		assert!(

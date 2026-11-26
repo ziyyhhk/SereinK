@@ -705,12 +705,18 @@ impl LocalStore {
 		let value: Option<String> = self.0.query_row(
             "SELECT CASE WHEN length(CAST(value AS BLOB))<=16384 THEN value ELSE NULL END FROM app_preferences WHERE singleton=1",
             [], |row| row.get(0)).optional()?;
-		let value: AppPreferences = match value {
+		let mut value: AppPreferences = match value {
 			Some(value) => serde_json::from_str(&value).map_err(|_| StoreError::Incompatible)?,
 			None => AppPreferences::default(),
 		};
 		if !value.is_valid() {
 			return Err(StoreError::Incompatible);
+		}
+		#[cfg(target_os = "windows")]
+		if value.graphics_api == model::GraphicsApi::OpenGl {
+			// SereinK: wgpu's Windows GL backend is the compatibility path. A legacy `open-gl`
+			// choice used to outrank hardware DX12 adapters; Automatic restores the native path.
+			value.graphics_api = model::GraphicsApi::Automatic;
 		}
 		Ok(value)
 	}
@@ -2411,7 +2417,13 @@ mod tests {
 			..Default::default()
 		};
 		store.save_app_preferences(&value).unwrap();
-		assert_eq!(store.app_preferences().unwrap(), value);
+		let mut expected = value.clone();
+		#[cfg(target_os = "windows")]
+		{
+			// SereinK normalizes a saved OpenGL choice back to Automatic on Windows.
+			expected.graphics_api = model::GraphicsApi::Automatic;
+		}
+		assert_eq!(store.app_preferences().unwrap(), expected);
 		value
 			.voice_processing
 			.as_mut()

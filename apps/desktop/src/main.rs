@@ -6512,14 +6512,26 @@ impl eframe::App for Desktop {
 		let held =
 			talking && (self.messaging.push_to_talk_down(ctx) || self.hotkeys.push_to_talk_down());
 		let now = std::time::Instant::now();
-		let chords: Vec<_> = self
-			.messaging
-			.keybinds
-			.chords(model::KeybindAction::PushToTalk)
-			.cloned()
-			.collect();
+		// SereinK: this runs every frame. Compare against the stored chords without allocating,
+		// and only rebuild the Vec when a binding actually changed.
 		let global = self.messaging.keybinds.global_enabled;
-		let rebound = std::mem::replace(&mut self.ptt_chords, (global, chords)) != self.ptt_chords;
+		let rebound = global != self.ptt_chords.0
+			|| !self
+				.messaging
+				.keybinds
+				.chords(model::KeybindAction::PushToTalk)
+				.copied()
+				.eq(self.ptt_chords.1.iter().copied());
+		if rebound {
+			self.ptt_chords = (
+				global,
+				self.messaging
+					.keybinds
+					.chords(model::KeybindAction::PushToTalk)
+					.cloned()
+					.collect(),
+			);
+		}
 		// Rebinding, or typing in the composer over a keyboard hold, cancels it; only a real
 		// release lingers. A mouse hold is not typing.
 		let mouse_hold = self
@@ -7552,7 +7564,7 @@ impl eframe::App for Desktop {
 		if !self.messaging.hide_title_bar {
 			frame.set_traffic_lights_position(&ctx, egui::Rangef::new(0.0, title_bar_height), 12.0);
 		}
-		self.sync_customization(&ctx);
+		// SereinK: logic() already applied customization before this UI pass.
 		self.save_app_preferences();
 		self.messaging.updates_save_failed = self.app_settings.state.failed;
 		self.save_reading_preferences(&ctx);

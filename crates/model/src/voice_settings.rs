@@ -30,11 +30,12 @@ pub enum InputProfile {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum NoiseSuppression {
 	Off,
+	/// SereinK default: DeepFilterNet/Auto can cost up to 30% of a core on the audio worker.
+	#[default]
 	RnNoise,
 	WebRtc,
 	DeepFilterNet,
 	/// DeepFilterNet while this device keeps up with it, RNNoise once it does not.
-	#[default]
 	Auto,
 }
 impl NoiseSuppression {

@@ -1,0 +1,37 @@
+name: Build SereinK fast (test build, no fat LTO)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    env:
+      # Test-build only: fat LTO + codegen-units=1 is what makes the normal build take 20-30 min.
+      # The repaint/DSP behavior under test is unaffected; ship builds use the normal workflow.
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install pinned Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.99.1
+
+      - name: Cache cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: fast-test-build
+
+      - name: Build release binary
+        run: cargo build --release -p serein
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SereinK-fast-windows-x64
+          path: target\release\serein.exe
+          if-no-files-found: error
+          retention-days: 7

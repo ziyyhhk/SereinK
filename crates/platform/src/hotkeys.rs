@@ -137,6 +137,8 @@ pub struct Hotkeys {
 	/// Registered native hotkeys and the chord/action each one owns.
 	registered: Vec<(HotKey, KeybindAction, KeyChord)>,
 	bindings: Option<Vec<(KeybindAction, KeyChord)>>,
+	/// Last snapshot accepted by `sync`; unchanged settings skip the per-frame Vec rebuild.
+	synced: Option<(bool, Keybinds)>,
 	native: Arc<NativeInput>,
 	status: &'static str,
 	/// Plain keys and mouse buttons, watched without registering them.
@@ -192,6 +194,7 @@ impl Hotkeys {
 			manager,
 			registered: Vec::new(),
 			bindings: None,
+			synced: None,
 			native,
 			status,
 			poller: None,
@@ -243,6 +246,16 @@ impl Hotkeys {
 		push_to_talk: bool,
 		_runtime: &tokio::runtime::Runtime,
 	) {
+		// SereinK: hotkeys.sync runs on every frame. Comparing the saved snapshot first avoids
+		// rebuilding a Vec and cloning every global chord when no binding changed.
+		if self
+			.synced
+			.as_ref()
+			.is_some_and(|(ptt, saved)| *ptt == push_to_talk && saved == keybinds)
+		{
+			return;
+		}
+		self.synced = Some((push_to_talk, keybinds.clone()));
 		let next = keybinds.global_enabled.then(|| {
 			KeybindAction::ALL
 				.into_iter()

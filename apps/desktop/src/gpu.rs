@@ -196,6 +196,15 @@ fn select(
 		);
 	}
 	eprintln!("[Serein] GPU adapter: {}", describe(&info));
+	// SereinK: also persist the chosen adapter so it can be shared without a terminal.
+	if let Ok(dir) = std::env::var("LOCALAPPDATA") {
+		let _ = std::fs::write(
+			std::path::Path::new(&dir)
+				.join("Serein")
+				.join("gpu-adapter.txt"),
+			describe(&info),
+		);
+	}
 	if software(&info) {
 		// Already on OpenGL, the override has nothing left to try.
 		if info.backend == wgpu::Backend::Gl {

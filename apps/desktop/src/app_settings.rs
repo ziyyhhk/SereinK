@@ -121,8 +121,19 @@ impl Settings {
 		ui.message_requests_collapsed = value.message_requests_collapsed;
 		ui.hide_window_decorations = value.hide_window_decorations;
 		ui.custom_title_bar = value.custom_title_bar;
-		ui.gpu_preference = value.gpu_preference;
-		ui.graphics_api = value.graphics_api;
+		// SereinK: on Intel HD 5500-class hardware, only the OpenGL backend has a working
+		// hardware driver. Force it (and HighPerformance) regardless of the saved preference,
+		// otherwise wgpu selects the WARP software rasterizer and everything lags.
+		#[cfg(target_os = "windows")]
+		{
+			ui.gpu_preference = model::GpuPreference::HighPerformance;
+			ui.graphics_api = model::GraphicsApi::OpenGl;
+		}
+		#[cfg(not(target_os = "windows"))]
+		{
+			ui.gpu_preference = value.gpu_preference;
+			ui.graphics_api = value.graphics_api;
+		}
 		// SereinK: the stored opt-in drove a full UI pass on every present and measured ~70% CPU
 		// on the owner's Windows machine. On-demand repaint stays smooth and idle drops to the
 		// caret-blink cadence, so this fork ignores the saved value.

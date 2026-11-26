@@ -712,12 +712,9 @@ impl LocalStore {
 		if !value.is_valid() {
 			return Err(StoreError::Incompatible);
 		}
-		#[cfg(target_os = "windows")]
-		if value.graphics_api == model::GraphicsApi::OpenGl {
-			// SereinK: wgpu's Windows GL backend is the compatibility path. A legacy `open-gl`
-			// choice used to outrank hardware DX12 adapters; Automatic restores the native path.
-			value.graphics_api = model::GraphicsApi::Automatic;
-		}
+		// SereinK: keep the user's saved graphics API. On Intel HD 5500-class hardware, OpenGL
+		// is the only backend with a working hardware driver; forcing Automatic/DX12 pushes the
+		// app onto the WARP software rasterizer, which is what makes everything lag.
 		Ok(value)
 	}
 	/// One device-local font, atomically replaced; account logout leaves it intact.
@@ -2417,13 +2414,7 @@ mod tests {
 			..Default::default()
 		};
 		store.save_app_preferences(&value).unwrap();
-		let mut expected = value.clone();
-		#[cfg(target_os = "windows")]
-		{
-			// SereinK normalizes a saved OpenGL choice back to Automatic on Windows.
-			expected.graphics_api = model::GraphicsApi::Automatic;
-		}
-		assert_eq!(store.app_preferences().unwrap(), expected);
+		assert_eq!(store.app_preferences().unwrap(), value);
 		value
 			.voice_processing
 			.as_mut()

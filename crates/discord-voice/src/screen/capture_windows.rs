@@ -350,9 +350,14 @@ where
 			CursorCaptureSettings::WithoutCursor
 		};
 	// An unset interval lets Windows batch pointer-only updates away from the frame rate.
+	// SereinK: the old 1 ms interval let Windows deliver up to 1000 frames/s no matter what
+	// frame rate the owner picked, so capture and BGRA copies ate the CPU the encoder needed.
+	// Capture at exactly the selected rate; the encode loop paces on the same interval.
 	let minimum_update =
 		if GraphicsCaptureApi::is_minimum_update_interval_supported().unwrap_or(false) {
-			MinimumUpdateIntervalSettings::Custom(Duration::from_millis(1))
+			MinimumUpdateIntervalSettings::Custom(Duration::from_secs_f64(
+				1.0 / f64::from(settings.fps.max(1)),
+			))
 		} else {
 			MinimumUpdateIntervalSettings::Default
 		};

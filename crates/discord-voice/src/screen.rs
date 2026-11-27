@@ -547,14 +547,26 @@ impl ScreenEncoder {
 		// SereinK: name the path once per process, like the GPU adapter line.
 		static REPORTED: AtomicBool = AtomicBool::new(false);
 		if !REPORTED.swap(true, Ordering::Relaxed) {
-			eprintln!(
-				"[Serein] screen share encoder: {}",
-				if hardware_active {
-					"hardware H.264"
-				} else {
-					"software OpenH264"
-				}
-			);
+			let kind = if hardware_active {
+				"hardware H.264"
+			} else {
+				"software OpenH264"
+			};
+			eprintln!("[Serein] screen share encoder: {kind}");
+			// Bounded, overwritten once per process so the picked path can be checked without a
+			// terminal. Useful when the OS silently falls back to CPU encoding.
+			if let Ok(dir) = std::env::var("LOCALAPPDATA") {
+				let path = std::path::Path::new(&dir)
+					.join("Serein")
+					.join("screen-encoder.txt");
+				let _ = std::fs::write(
+					path,
+					format!(
+						"encoder={kind} size={}x{} fps={} bitrate={bitrate}",
+						settings.width, settings.height, settings.fps
+					),
+				);
+			}
 		}
 		Ok(Self {
 			diagnostics: crate::diagnostics::EncoderRegistration::new(true, hardware_active),

@@ -352,9 +352,10 @@ fn keyframe_seconds(profile: Profile) -> u32 {
 	}
 }
 
-/// Leans toward quality: 0–33 is the speed preset, 34–66 balanced and 67–100 quality on
-/// AMD's MFT. One 1080p60 stream leaves a dedicated encoder block plenty of headroom.
-const QUALITY_VS_SPEED: u32 = 70;
+/// SereinK: speed-biased encoding. GPUs without a dedicated encoder block (Intel integrated
+/// graphics, for example) stuttered with the old quality-biased 70 preset, which also made the
+/// selected 30/60 fps setting meaningless. 0–33 is the speed range on AMD's MFT.
+const QUALITY_VS_SPEED: u32 = 20;
 
 /// Short-term peak above the mean. Bounds transport bursts while a keyframe or scene change
 /// spends the buffer.

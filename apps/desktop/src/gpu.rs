@@ -78,12 +78,20 @@ fn backend_policy(
 		return (backends, None);
 	}
 	// Preserve automatic startup policy; Vulkan on Windows requires an explicit opt-in.
+	//
+	// SereinK: on Windows always enumerate Direct3D *and* OpenGL. `enabled_backend_features()`
+	// does not report the GL backend for this build even though it is compiled and working
+	// (verified with `WGPU_BACKEND=gl`, which picks the real Intel adapter), so intersecting the
+	// candidates with it silently removed OpenGL. On GPUs whose DX12 driver only exposes the
+	// WARP software rasterizer that left the CPU as the only renderer, and every frame cost
+	// tens of milliseconds. The adapter ranking still prefers a hardware native backend, so
+	// DX12 wins on machines that have a real one.
 	let defaults = if cfg!(target_os = "windows") {
 		wgpu::Backends::DX12 | wgpu::Backends::GL
 	} else {
-		wgpu::Backends::PRIMARY | wgpu::Backends::GL
-	} & enabled;
-	let preferred = backend(api).filter(|backend| enabled.contains((*backend).into()));
+		(wgpu::Backends::PRIMARY | wgpu::Backends::GL) & enabled
+	};
+	let preferred = backend(api);
 	// Keep the normal candidates as a recovery path if a saved API loses its driver or surface.
 	(
 		defaults | preferred.map_or(wgpu::Backends::empty(), Into::into),
@@ -168,6 +176,14 @@ fn select(
 ) -> Result<wgpu::Adapter, String> {
 	let prefer_integrated = prefer_integrated(preference);
 	// An adapter without surface formats cannot configure the swapchain; egui would panic later.
+	eprintln!(
+		"[Serein] GPU candidates: {}",
+		adapters
+			.iter()
+			.map(|adapter| describe(&adapter.get_info()))
+			.collect::<Vec<_>>()
+			.join(", ")
+	);
 	let mut usable: Vec<&wgpu::Adapter> = adapters
 		.iter()
 		.filter(|adapter| {

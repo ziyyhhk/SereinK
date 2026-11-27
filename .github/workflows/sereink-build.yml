@@ -23,7 +23,7 @@ jobs:
         run: cargo fmt --all --check
 
       - name: Build release binary
-        run: cargo build --release -p serein
+        run: cargo build --release -p serein --no-default-features
 
       - name: Stage renamed binary
         shell: pwsh

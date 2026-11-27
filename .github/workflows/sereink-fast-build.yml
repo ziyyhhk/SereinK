@@ -26,7 +26,7 @@ jobs:
           key: fast-test-build
 
       - name: Build release binary
-        run: cargo build --release -p serein
+        run: cargo build --release -p serein --no-default-features
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4

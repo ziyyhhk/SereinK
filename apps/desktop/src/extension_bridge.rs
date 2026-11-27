@@ -333,8 +333,8 @@ mod background_video {
 	};
 
 	pub(super) struct Slot {
-		frame: Option<Frame>,
-		error: Option<&'static str>,
+		pub(super) frame: Option<Frame>,
+		pub(super) error: Option<&'static str>,
 	}
 
 	impl Default for Slot {
@@ -466,9 +466,9 @@ mod background_video {
 						}
 						continue 'stream;
 					}
-					Ok(Poll::Ready(Sample::Audio { .. })) => {}
+					Ok(Poll::Ready(Some(Sample::Audio { .. }))) => {}
 					#[cfg(target_os = "macos")]
-					Ok(Poll::Ready(Sample::Surface { .. })) => {}
+					Ok(Poll::Ready(Some(Sample::Surface { .. }))) => {}
 					Ok(Poll::Pending) => {
 						// GStreamer needs its sibling audio branch drained or the video branch
 						// can stall; background playback has no audio output of its own.

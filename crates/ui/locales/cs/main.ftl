@@ -3517,6 +3517,10 @@ settings-appearance-custom-background-choose = Zvolit obrázek
 # Context: appearance_settings
 settings-appearance-custom-background-hint = PNG, JPEG nebo JFIF do 2 MiB. Uloženo soukromě v tomto zařízení; přednost má motiv s obrázkem okna.
 # Context: appearance_settings
+settings-appearance-custom-background-choose-video = Zvolit video
+# Context: appearance_settings
+settings-appearance-custom-background-video-hint = MP4, MOV nebo WebM do 40 MiB, 4K a dvě hodiny. Uloženo soukromě v tomto zařízení; najednou jen jedno pozadí a přednost má motiv s obrázkem okna.
+# Context: appearance_settings
 settings-appearance-settings-accent = Přízvuk
 # Context: appearance_settings
 # Context: appearance_settings

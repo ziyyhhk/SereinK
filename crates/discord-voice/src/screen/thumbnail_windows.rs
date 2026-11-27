@@ -1,134 +1,131 @@
-#![allow(unsafe_code)] // GDI calls only; every unsafe block has a SAFETY note below.
-
-//! One-shot picker thumbnails from GDI. This is deliberately not a capture session: it
-//! holds no Graphics Capture item, asks for no consent, starts no thread, and keeps no
-//! handle to the window between calls. The caller runs it on its own bounded worker.
+//! One-shot picker thumbnails from Windows Graphics Capture.
+//!
+//! A Graphics Capture session reads the window's composited surface, so an occluded or
+//! GPU-rendered window still produces a picture — the same backend the share itself uses. This
+//! file deliberately holds no session between calls: each `capture` starts a session, takes its
+//! first frame, and stops it again. The one frame lands in a small bounded slot and the existing
+//! picker worker stays in charge of ordering and cancellation.
 
 use crate::screen::{Source, SourceId};
-use std::mem::size_of;
-use windows::Win32::Foundation::{HWND, RECT};
-use windows::Win32::Graphics::Gdi::{
-	BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleBitmap, CreateCompatibleDC, DIB_RGB_COLORS,
-	DeleteDC, DeleteObject, GetDC, GetDIBits, GetMonitorInfoW, HBITMAP, HDC, HGDIOBJ, HMONITOR,
-	MONITORINFO, ReleaseDC, SRCCOPY, SelectObject, StretchBlt,
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+use windows_capture::{
+	capture::{Context, GraphicsCaptureApiError, GraphicsCaptureApiHandler},
+	frame::Frame,
+	graphics_capture_api::InternalCaptureControl,
+	monitor::Monitor,
+	settings::{
+		ColorFormat, CursorCaptureSettings, DirtyRegionSettings, DrawBorderSettings,
+		GraphicsCaptureItemType, MinimumUpdateIntervalSettings, SecondaryWindowSettings, Settings,
+	},
+	window::Window,
 };
-use windows::Win32::UI::WindowsAndMessaging::{GetWindowRect, IsIconic};
+
 /// Thumbnail size uploaded to the picker. Bounds both the cache and the texture upload.
 const THUMB_WIDTH: u32 = 320;
 const THUMB_HEIGHT: u32 = 180;
-/// Larger windows are skipped: the intermediate bitmap would be too big for a preview, and
-/// the picker already has an icon to fall back to.
-const MAX_SOURCE_WIDTH: u32 = 3840;
-const MAX_SOURCE_HEIGHT: u32 = 2160;
+/// A frame larger than this is skipped instead of downscaled: the intermediate copy would cost
+/// more than a preview is worth, and the picker already has an icon to fall back to.
+const MAX_FRAME_WIDTH: u32 = 3840;
+const MAX_FRAME_HEIGHT: u32 = 2160;
+/// How long one call waits for a first frame before giving up. The picker worker runs several of
+/// these back to back, so each one has to be short.
+const FRAME_TIMEOUT: Duration = Duration::from_millis(1500);
+const POLL_INTERVAL: Duration = Duration::from_millis(10);
 
-struct Dc(HDC);
+/// The single frame a capture hands back. Sized by the thumbnail, not by the source.
+type Slot = Arc<Mutex<Option<image::RgbaImage>>>;
 
-impl Drop for Dc {
-	fn drop(&mut self) {
-		// SAFETY: this DC was created by `memory_surface` in this module and is still owned here.
-		unsafe {
-			let _ = DeleteDC(self.0);
+struct Flags {
+	frame: Slot,
+}
+
+struct Handler(Flags);
+
+impl GraphicsCaptureApiHandler for Handler {
+	type Flags = Flags;
+	type Error = &'static str;
+
+	fn new(context: Context<Self::Flags>) -> Result<Self, Self::Error> {
+		Ok(Self(context.flags))
+	}
+
+	fn on_frame_arrived(
+		&mut self,
+		frame: &mut Frame,
+		control: InternalCaptureControl,
+	) -> Result<(), Self::Error> {
+		let thumbnail = thumbnail(frame)?;
+		if let Ok(mut slot) = self.0.frame.lock() {
+			*slot = Some(thumbnail);
+		}
+		// One frame is all a picker preview needs. Ending here also lets the capture thread
+		// unwind on its own instead of waiting for the caller to drive it.
+		control.stop();
+		Ok(())
+	}
+}
+
+/// Copies the first frame into a top-down RGBA thumbnail. Graphics Capture hands out rows with a
+/// device pitch, so each row is indexed by that pitch rather than by the frame width. The source
+/// rectangle is box-filtered down to the thumbnail size; alpha is forced opaque because the
+/// captured surface may carry no alpha at all.
+fn thumbnail(frame: &mut Frame<'_>) -> Result<image::RgbaImage, &'static str> {
+	let (width, height) = (frame.width(), frame.height());
+	if width == 0 || height == 0 || width > MAX_FRAME_WIDTH || height > MAX_FRAME_HEIGHT {
+		return Err("Captured frame exceeds the thumbnail limit");
+	}
+	let mut buffer = frame
+		.buffer()
+		.map_err(|_| "Captured frame could not be read")?;
+	if buffer.color_format() != ColorFormat::Rgba8 {
+		return Err("Captured frame has an unexpected pixel format");
+	}
+	let stride = buffer.row_pitch() as usize;
+	let row_bytes = (width as usize)
+		.checked_mul(4)
+		.ok_or("Captured frame row is invalid")?;
+	if stride < row_bytes {
+		return Err("Captured frame has an invalid stride");
+	}
+	let raw = buffer.as_raw_buffer();
+	if raw.len()
+		< stride
+			.checked_mul(height as usize)
+			.ok_or("Captured frame is too large")?
+	{
+		return Err("Captured frame buffer is incomplete");
+	}
+
+	let mut out = vec![0u8; THUMB_WIDTH as usize * THUMB_HEIGHT as usize * 4];
+	for ty in 0..THUMB_HEIGHT {
+		let y0 = (ty * height) / THUMB_HEIGHT;
+		let y1 = (((ty + 1) * height) / THUMB_HEIGHT).max(y0 + 1);
+		for tx in 0..THUMB_WIDTH {
+			let x0 = (tx * width) / THUMB_WIDTH;
+			let x1 = (((tx + 1) * width) / THUMB_WIDTH).max(x0 + 1);
+			let mut sum = [0u32; 3];
+			for y in y0..y1 {
+				let row = &raw[(y as usize) * stride..];
+				for x in x0..x1 {
+					let pixel = &row[(x as usize) * 4..][..4];
+					sum[0] += pixel[0] as u32;
+					sum[1] += pixel[1] as u32;
+					sum[2] += pixel[2] as u32;
+				}
+			}
+			let count = (x1 - x0) * (y1 - y0);
+			let at = ((ty * THUMB_WIDTH + tx) as usize) * 4;
+			out[at] = (sum[0] / count) as u8;
+			out[at + 1] = (sum[1] / count) as u8;
+			out[at + 2] = (sum[2] / count) as u8;
+			out[at + 3] = 255;
 		}
 	}
+	image::RgbaImage::from_raw(THUMB_WIDTH, THUMB_HEIGHT, out).ok_or("Thumbnail image is invalid")
 }
 
-struct Bitmap(HBITMAP);
-
-impl Drop for Bitmap {
-	fn drop(&mut self) {
-		// SAFETY: this bitmap was created by `memory_surface` in this module and is still owned.
-		unsafe {
-			let _ = DeleteObject(HGDIOBJ::from(self.0));
-		}
-	}
-}
-
-/// A memory DC with a bitmap selected into it. Restoring the old object first keeps GDI's
-/// ownership rules intact when the fields are dropped.
-struct Surface {
-	dc: Dc,
-	bitmap: Bitmap,
-	old: HGDIOBJ,
-}
-
-impl Drop for Surface {
-	fn drop(&mut self) {
-		// SAFETY: both handles are live and `old` was returned by the matching SelectObject.
-		unsafe {
-			let _ = SelectObject(self.dc.0, self.old);
-		}
-	}
-}
-
-fn memory_surface(width: u32, height: u32) -> Result<Surface, &'static str> {
-	if width == 0 || height == 0 || width > MAX_SOURCE_WIDTH || height > MAX_SOURCE_HEIGHT {
-		return Err("Thumbnail source size is invalid");
-	}
-	// SAFETY: a null HWND asks GDI for a memory DC compatible with the screen.
-	let dc = unsafe { CreateCompatibleDC(None) };
-	if dc.0.is_null() {
-		return Err("Thumbnail device context is unavailable");
-	}
-	let dc = Dc(dc);
-	// SAFETY: the compatible DC is valid and the dimensions were bounds-checked above.
-	let bitmap = unsafe { CreateCompatibleBitmap(dc.0, width as i32, height as i32) };
-	if bitmap.0.is_null() {
-		return Err("Thumbnail bitmap is unavailable");
-	}
-	let bitmap = Bitmap(bitmap);
-	// SAFETY: both handles were just created and remain owned by these guards.
-	let old = unsafe { SelectObject(dc.0, HGDIOBJ::from(bitmap.0)) };
-	if old.0.is_null() {
-		return Err("Thumbnail bitmap could not be selected");
-	}
-	Ok(Surface { dc, bitmap, old })
-}
-
-/// Reads a 32-bit bottom-up DIB into a top-down RGBA image, flipping rows and channels.
-fn read_surface(
-	surface: &Surface,
-	width: u32,
-	height: u32,
-) -> Result<image::RgbaImage, &'static str> {
-	let mut info = BITMAPINFO::default();
-	info.bmiHeader = BITMAPINFOHEADER {
-		biSize: size_of::<BITMAPINFOHEADER>() as u32,
-		biWidth: width as i32,
-		biHeight: height as i32,
-		biPlanes: 1,
-		biBitCount: 32,
-		biCompression: 0, // BI_RGB
-		biSizeImage: width * height * 4,
-		..Default::default()
-	};
-	let mut raw = vec![0u8; width as usize * height as usize * 4];
-	// SAFETY: the DC and bitmap are live; `raw` has one 32-bit pixel per source pixel and
-	// `info` describes a 32-bit bottom-up DIB of exactly those dimensions.
-	let lines = unsafe {
-		GetDIBits(
-			surface.dc.0,
-			surface.bitmap.0,
-			0,
-			height,
-			Some(raw.as_mut_ptr().cast()),
-			&mut info,
-			DIB_RGB_COLORS,
-		)
-	};
-	if lines != height as i32 {
-		return Err("Thumbnail pixels could not be read");
-	}
-	let row = width as usize * 4;
-	let mut rgba = vec![0u8; raw.len()];
-	for (dst_row, src_row) in rgba.chunks_exact_mut(row).zip(raw.chunks_exact(row).rev()) {
-		for (dst, src) in dst_row.chunks_exact_mut(4).zip(src_row.chunks_exact(4)) {
-			dst.copy_from_slice(&[src[2], src[1], src[0], 255]);
-		}
-	}
-	image::RgbaImage::from_raw(width, height, rgba).ok_or("Thumbnail image is invalid")
-}
-
-/// A blank print is how Windows reports a minimized or protected window; the picker keeps
+/// A blank frame is how Windows reports a protected or not-yet-rendered window; the picker keeps
 /// its icon for those instead of showing a black card.
 fn blank(image: &image::RgbaImage) -> bool {
 	image
@@ -137,124 +134,117 @@ fn blank(image: &image::RgbaImage) -> bool {
 		.all(|pixel| pixel[0] == 0 && pixel[1] == 0 && pixel[2] == 0)
 }
 
-fn display(id: u64) -> Result<image::RgbaImage, &'static str> {
-	if id == 0 {
-		return Err("Display is unavailable");
-	}
-	let monitor = HMONITOR(id as usize as *mut core::ffi::c_void);
-	let mut info = MONITORINFO {
-		cbSize: size_of::<MONITORINFO>() as u32,
-		..Default::default()
+/// Runs one capture session for the item and returns its first frame.
+///
+/// Every optional session setting stays at its default so an older Windows build cannot reject
+/// the session for lacking cursor, border or interval configuration; only the pixel format
+/// matters here. The handler stops the session after one frame; on a timeout this still asks
+/// Windows to stop and joins the worker, so no capture thread outlives the thumbnail call.
+fn one_shot<T>(item: T) -> Result<image::RgbaImage, &'static str>
+where
+	T: TryInto<GraphicsCaptureItemType> + Send + 'static,
+{
+	let slot: Slot = Arc::new(Mutex::new(None));
+	let flags = Flags {
+		frame: Arc::clone(&slot),
 	};
-	// SAFETY: the handle came from the enumerated source and `info` is a live, sized struct.
-	let valid = unsafe { GetMonitorInfoW(monitor, &mut info) };
-	if !valid.as_bool() {
-		return Err("Display is no longer available");
+	let settings = Settings::new(
+		item,
+		CursorCaptureSettings::Default,
+		DrawBorderSettings::Default,
+		SecondaryWindowSettings::Default,
+		MinimumUpdateIntervalSettings::Default,
+		DirtyRegionSettings::Default,
+		ColorFormat::Rgba8,
+		flags,
+	);
+	let control = Handler::start_free_threaded(settings).map_err(|error| start_failure(&error))?;
+	let deadline = Instant::now() + FRAME_TIMEOUT;
+	loop {
+		let ready = slot
+			.lock()
+			.unwrap_or_else(PoisonError::into_inner)
+			.is_some();
+		if ready || control.is_finished() || Instant::now() >= deadline {
+			break;
+		}
+		std::thread::sleep(POLL_INTERVAL);
 	}
-	let rect = info.rcMonitor;
-	let width = (rect.right - rect.left).max(0) as u32;
-	let height = (rect.bottom - rect.top).max(0) as u32;
-	if width == 0 || height == 0 || width > MAX_SOURCE_WIDTH || height > MAX_SOURCE_HEIGHT {
-		return Err("Display has no shareable area");
-	}
-	let small = memory_surface(THUMB_WIDTH, THUMB_HEIGHT)?;
-	// SAFETY: a null HWND returns the desktop DC spanning all monitors; it is released below.
-	let screen = unsafe { GetDC(None) };
-	if screen.0.is_null() {
-		return Err("Screen device context is unavailable");
-	}
-	// SAFETY: `screen` is live until ReleaseDC, `small.dc` owns a compatible bitmap, and the
-	// coordinates came from GetMonitorInfoW. A refused blit leaves a blank card, which reads
-	// as unavailable rather than capturing anything.
-	let copied = unsafe {
-		StretchBlt(
-			small.dc.0,
-			0,
-			0,
-			THUMB_WIDTH as i32,
-			THUMB_HEIGHT as i32,
-			Some(screen),
-			rect.left,
-			rect.top,
-			width as i32,
-			height as i32,
-			SRCCOPY,
-		)
-	};
-	// SAFETY: release the desktop DC acquired above.
-	unsafe {
-		let _ = ReleaseDC(None, screen);
-	}
-	if !copied.as_bool() {
-		return Err("Display thumbnail could not be read");
-	}
-	read_surface(&small, THUMB_WIDTH, THUMB_HEIGHT)
-}
-
-/// SereinK: capture the window's *visible* rectangle from the desktop, not `PrintWindow`.
-/// PrintWindow returns false or a black frame for most DirectComposition/Chromium and game
-/// windows on current Windows, which left the picker showing only icons. A desktop blit of the
-/// window rect shows exactly what the owner would see, and costs one small GDI copy.
-fn window(id: u64, _width: u32, _height: u32) -> Result<image::RgbaImage, &'static str> {
-	if id == 0 {
-		return Err("Window is unavailable");
-	}
-	let hwnd = HWND(id as usize as *mut core::ffi::c_void);
-	// SAFETY: the handle came from enumeration and is only queried, never retained.
-	if unsafe { IsIconic(hwnd) }.as_bool() {
-		return Err("Minimized windows have no visible thumbnail");
-	}
-	let mut rect = RECT::default();
-	// SAFETY: `rect` is a live, sized struct owned by this call.
-	if unsafe { GetWindowRect(hwnd, &mut rect) }.is_err() {
-		return Err("Window is no longer available");
-	}
-	let width = (rect.right - rect.left).max(0) as u32;
-	let height = (rect.bottom - rect.top).max(0) as u32;
-	if width == 0 || height == 0 || width > MAX_SOURCE_WIDTH || height > MAX_SOURCE_HEIGHT {
-		return Err("Window has no shareable area");
-	}
-	let small = memory_surface(THUMB_WIDTH, THUMB_HEIGHT)?;
-	// SAFETY: a null HWND returns the desktop DC spanning all monitors; it is released below.
-	let screen = unsafe { GetDC(None) };
-	if screen.0.is_null() {
-		return Err("Screen device context is unavailable");
-	}
-	// SAFETY: both DCs are live and the coordinates came from GetWindowRect.
-	let copied = unsafe {
-		StretchBlt(
-			small.dc.0,
-			0,
-			0,
-			THUMB_WIDTH as i32,
-			THUMB_HEIGHT as i32,
-			Some(screen),
-			rect.left,
-			rect.top,
-			width as i32,
-			height as i32,
-			SRCCOPY,
-		)
-	};
-	// SAFETY: release the desktop DC acquired above.
-	unsafe {
-		let _ = ReleaseDC(None, screen);
-	}
-	if !copied.as_bool() {
-		return Err("Window thumbnail could not be read");
-	}
-	let image = read_surface(&small, THUMB_WIDTH, THUMB_HEIGHT)?;
+	let _ = control.stop();
+	let image = slot
+		.lock()
+		.unwrap_or_else(PoisonError::into_inner)
+		.take()
+		.ok_or("No thumbnail frame was captured")?;
 	if blank(&image) {
-		return Err("Window has no visible content");
+		return Err("Captured source has no visible content");
 	}
 	Ok(image)
 }
 
+/// `E_ACCESSDENIED`; Windows 11's "Screenshots and screen recording" privacy setting returns it.
+const ACCESS_DENIED: u32 = 0x8007_0005;
+const DENIED: &str = "Windows blocked screen capture for this app";
+
+fn start_failure(error: &GraphicsCaptureApiError<&'static str>) -> &'static str {
+	use windows_capture::graphics_capture_api;
+	match error {
+		GraphicsCaptureApiError::GraphicsCaptureApiError(
+			graphics_capture_api::Error::WindowsError(windows),
+		) if windows.code().0 as u32 == ACCESS_DENIED => DENIED,
+		GraphicsCaptureApiError::DirectXError(_) => {
+			"The graphics driver could not start screen capture"
+		}
+		GraphicsCaptureApiError::FailedToInitWinRT
+		| GraphicsCaptureApiError::FailedToCreateDispatcherQueueController
+		| GraphicsCaptureApiError::FailedToShutdownDispatcherQueue
+		| GraphicsCaptureApiError::FailedToSetDispatcherQueueCompletedHandler
+		| GraphicsCaptureApiError::FailedToRunMessageLoop
+		| GraphicsCaptureApiError::FailedToStartCaptureThread
+		| GraphicsCaptureApiError::FailedToJoinThread => {
+			"Windows could not start its screen-capture service"
+		}
+		GraphicsCaptureApiError::ItemConvertFailed => {
+			"The selected screen or window cannot be captured"
+		}
+		GraphicsCaptureApiError::GraphicsCaptureApiError(
+			graphics_capture_api::Error::Unsupported,
+		) => "Windows Graphics Capture is unavailable on this Windows build",
+		GraphicsCaptureApiError::GraphicsCaptureApiError(_) => {
+			"Windows refused to start screen capture"
+		}
+		GraphicsCaptureApiError::NewHandlerError(_)
+		| GraphicsCaptureApiError::FrameHandlerError(_) => "Screen capture could not be started",
+	}
+}
+
+fn monitor_id(monitor: &Monitor) -> u64 {
+	u64::try_from(monitor.as_raw_hmonitor() as usize).unwrap_or(0)
+}
+
+fn window_id(window: &Window) -> u64 {
+	u64::try_from(window.as_raw_hwnd() as usize).unwrap_or(0)
+}
+
 pub(crate) fn capture(source: &Source) -> Result<image::RgbaImage, &'static str> {
 	match source.id {
-		SourceId::Window(id) => window(id, source.width, source.height),
-		SourceId::Display(id) => display(id),
-		// System pickers have no handle to snapshot before the owner picks something.
+		SourceId::Display(id) => {
+			let monitor = Monitor::enumerate()
+				.map_err(|_| "Displays could not be enumerated")?
+				.into_iter()
+				.find(|monitor| monitor_id(monitor) == id)
+				.ok_or("Selected display is no longer available")?;
+			one_shot(monitor)
+		}
+		SourceId::Window(id) => {
+			let window = Window::enumerate()
+				.map_err(|_| "Windows could not be enumerated")?
+				.into_iter()
+				.find(|window| window_id(window) == id)
+				.ok_or("Selected window is no longer available")?;
+			one_shot(window)
+		}
+		// System pickers have no capture item until the owner chooses something.
 		_ => Err("This source has no one-shot thumbnail"),
 	}
 }

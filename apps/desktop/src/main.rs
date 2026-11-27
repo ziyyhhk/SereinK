@@ -2018,10 +2018,14 @@ impl Desktop {
 		messaging.minimize_to_tray = tray_setting.enabled;
 		app_settings.apply(&mut messaging);
 		// Startup: seed the owner's bounded background preference so the extension bridge
-		// loads its private asset once on the first frame. No path or bytes enter the UI.
+		// loads its private image or video once on the first frame. No path or bytes enter the UI.
 		messaging.set_custom_background(
 			app_settings.current.custom_background,
 			app_settings.current.custom_background_id.as_deref(),
+		);
+		messaging.set_custom_video(
+			app_settings.current.custom_video,
+			app_settings.current.custom_video_id.as_deref(),
 		);
 		#[cfg(feature = "demo")]
 		if demo {

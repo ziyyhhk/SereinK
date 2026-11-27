@@ -3487,6 +3487,10 @@ settings-appearance-custom-background-choose = Wybierz obraz
 # Context: appearance_settings
 settings-appearance-custom-background-hint = PNG, JPEG lub JFIF do 2 MiB. Zapisane prywatnie na tym urządzeniu; motyw z obrazem okna ma pierwszeństwo.
 # Context: appearance_settings
+settings-appearance-custom-background-choose-video = Wybierz wideo
+# Context: appearance_settings
+settings-appearance-custom-background-video-hint = MP4, MOV lub WebM do 40 MiB, 4K i dwie godziny. Zapisane prywatnie na tym urządzeniu; jednocześnie tylko jedno tło, a motyw z obrazem okna ma pierwszeństwo.
+# Context: appearance_settings
 settings-appearance-settings-accent = Akcent
 # Context: appearance_settings
 # Context: appearance_settings

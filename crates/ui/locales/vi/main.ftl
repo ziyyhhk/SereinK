@@ -3600,6 +3600,10 @@ settings-appearance-custom-background-choose = Chọn hình ảnh
 # Context: appearance_settings
 settings-appearance-custom-background-hint = PNG, JPEG hoặc JFIF tối đa 2 MiB. Được lưu riêng trên thiết bị này; giao diện có hình nền cửa sổ được ưu tiên.
 # Context: appearance_settings
+settings-appearance-custom-background-choose-video = Chọn video
+# Context: appearance_settings
+settings-appearance-custom-background-video-hint = MP4, MOV hoặc WebM tối đa 40 MiB, 4K và hai giờ. Được lưu riêng trên thiết bị này; chỉ một nền tùy chỉnh tại một thời điểm, và giao diện có hình nền cửa sổ được ưu tiên.
+# Context: appearance_settings
 settings-appearance-settings-accent = Giọng
 # Context: appearance_settings
 # Context: appearance_settings

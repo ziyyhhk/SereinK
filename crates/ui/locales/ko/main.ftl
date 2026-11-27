@@ -3547,6 +3547,10 @@ settings-appearance-custom-background-choose = 이미지 선택
 # Context: appearance_settings
 settings-appearance-custom-background-hint = 최대 2MiB의 PNG, JPEG, JFIF. 이 기기에 비공개로 저장되며 창 배경 이미지가 있는 테마가 우선합니다.
 # Context: appearance_settings
+settings-appearance-custom-background-choose-video = 동영상 선택
+# Context: appearance_settings
+settings-appearance-custom-background-video-hint = 최대 40MiB, 4K, 2시간 이하의 MP4, MOV, WebM. 이 기기에 비공개로 저장되며 사용자 지정 배경은 한 번에 하나만 사용할 수 있습니다. 창 배경 이미지가 있는 테마가 우선합니다.
+# Context: appearance_settings
 settings-appearance-settings-accent = 강조색
 # Context: appearance_settings
 # Context: appearance_settings

@@ -3518,6 +3518,10 @@ settings-appearance-custom-background-choose = 選擇圖片
 # Context: appearance_settings
 settings-appearance-custom-background-hint = 最大 2 MiB 的 PNG、JPEG 或 JFIF。僅在此裝置私密儲存；具視窗背景圖片的主題優先。
 # Context: appearance_settings
+settings-appearance-custom-background-choose-video = 選擇影片
+# Context: appearance_settings
+settings-appearance-custom-background-video-hint = 最大 40 MiB、4K、2 小時的 MP4、MOV 或 WebM。僅在此裝置私密儲存；一次只能有一個自訂背景，具視窗圖片的主題優先。
+# Context: appearance_settings
 settings-appearance-settings-accent = 強調色
 # Context: appearance_settings
 # Context: appearance_settings

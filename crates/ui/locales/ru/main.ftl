@@ -3488,6 +3488,10 @@ settings-appearance-custom-background-choose = Выбрать изображен
 # Context: appearance_settings
 settings-appearance-custom-background-hint = PNG, JPEG или JFIF до 2 МиБ. Сохраняется приватно на этом устройстве; тема с изображением окна имеет приоритет.
 # Context: appearance_settings
+settings-appearance-custom-background-choose-video = Выбрать видео
+# Context: appearance_settings
+settings-appearance-custom-background-video-hint = MP4, MOV или WebM до 40 МиБ, 4K и два часа. Сохраняется приватно на этом устройстве; одновременно только один фон, и тема с изображением окна имеет приоритет.
+# Context: appearance_settings
 settings-appearance-settings-accent = Акцент
 # Context: appearance_settings
 # Context: appearance_settings

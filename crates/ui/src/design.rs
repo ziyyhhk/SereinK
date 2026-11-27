@@ -414,6 +414,8 @@ thread_local! {
 	static WINDOW_EFFECTS: std::cell::Cell<(bool, u8, u8)> = const { std::cell::Cell::new((false, 15, 50)) };
 	static BACKGROUND_IMAGE: std::cell::RefCell<Option<BackgroundTexture>> = const { std::cell::RefCell::new(None) };
 	static USER_BACKGROUND_IMAGE: std::cell::RefCell<Option<BackgroundTexture>> = const { std::cell::RefCell::new(None) };
+	/// The owner's video shares the user slot; the texture is owned by the desktop host.
+	static USER_BACKGROUND_VIDEO: std::cell::RefCell<Option<egui::load::SizedTexture>> = const { std::cell::RefCell::new(None) };
 }
 
 /// Transparency always covers every surface: rail, sidebars, headers, chat and composer.
@@ -542,7 +544,20 @@ pub fn set_user_background_image(
 	ctx: &egui::Context,
 	image: Option<std::sync::Arc<egui::ColorImage>>,
 ) {
+	if image.is_some() {
+		// One user background at a time; a chosen picture retires the video texture slot.
+		USER_BACKGROUND_VIDEO.with(|video| *video.borrow_mut() = None);
+	}
 	load_background(ctx, &USER_BACKGROUND_IMAGE, "user-background", image);
+}
+
+/// Publishes the decoded video's current texture. The host keeps the texture alive and clears
+/// this slot before dropping it, so the id stays valid for every backdrop pass in between.
+pub fn set_user_background_video(_ctx: &egui::Context, texture: Option<egui::load::SizedTexture>) {
+	if texture.is_some() {
+		USER_BACKGROUND_IMAGE.with(|image| *image.borrow_mut() = None);
+	}
+	USER_BACKGROUND_VIDEO.with(|slot| *slot.borrow_mut() = texture);
 }
 
 fn theme_window_background(dark: bool) -> bool {
@@ -558,7 +573,9 @@ fn theme_window_background(dark: bool) -> bool {
 fn window_background(dark: bool) -> Option<BackgroundSource> {
 	if theme_window_background(dark) {
 		Some(BackgroundSource::Theme)
-	} else if USER_BACKGROUND_IMAGE.with(|image| image.borrow().is_some()) {
+	} else if USER_BACKGROUND_IMAGE.with(|image| image.borrow().is_some())
+		|| USER_BACKGROUND_VIDEO.with(|video| video.borrow().is_some())
+	{
 		Some(BackgroundSource::User)
 	} else {
 		None
@@ -819,7 +836,28 @@ pub fn paint_background_image(
 	if rect.width() <= 0.0 || rect.height() <= 0.0 || background.opacity == 0 {
 		return;
 	}
-	let size = texture.resolution_vec2();
+	paint_background_texture(
+		painter,
+		rect,
+		egui::load::SizedTexture::new(texture.id(), texture.resolution_vec2()),
+		background,
+	);
+}
+
+/// Same cover/contain fit for any egui texture, including a host-owned video picture.
+fn paint_background_texture(
+	painter: &egui::Painter,
+	rect: egui::Rect,
+	texture: egui::load::SizedTexture,
+	background: extensions::Background,
+) {
+	if rect.width() <= 0.0 || rect.height() <= 0.0 || background.opacity == 0 {
+		return;
+	}
+	let size = texture.size;
+	if size.x <= 0.0 || size.y <= 0.0 {
+		return;
+	}
 	let ratio = rect.size() / size;
 	let scale = match background.fit {
 		extensions::BackgroundFit::Cover => ratio.x.max(ratio.y),
@@ -829,7 +867,7 @@ pub fn paint_background_image(
 	painter
 		.with_clip_rect(rect.intersect(painter.clip_rect()))
 		.image(
-			texture.id(),
+			texture.id,
 			image_rect,
 			egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
 			Color32::from_white_alpha((u16::from(background.opacity) * 255 / 100) as u8),
@@ -997,7 +1035,8 @@ pub fn paint_backdrop(ctx: &egui::Context) {
 	let dark = ctx.theme() == egui::Theme::Dark;
 	let palette = colors(dark, variant());
 	let has_image = BACKGROUND_IMAGE.with(|image| image.borrow().is_some())
-		|| USER_BACKGROUND_IMAGE.with(|image| image.borrow().is_some());
+		|| USER_BACKGROUND_IMAGE.with(|image| image.borrow().is_some())
+		|| USER_BACKGROUND_VIDEO.with(|video| video.borrow().is_some());
 	if palette.backdrop.is_none() && !has_image {
 		return;
 	}
@@ -1034,6 +1073,24 @@ pub fn paint_backdrop(ctx: &egui::Context) {
 			.and_then(|palettes| palettes[usize::from(dark)].background)
 			.unwrap_or_default()
 	};
+	if user {
+		// The video occupies the same user slot as the picture; the host clears one when
+		// choosing the other, and a theme's Window image above still wins.
+		let video = USER_BACKGROUND_VIDEO.with(|slot| {
+			slot.borrow()
+				.as_ref()
+				.map(|texture| egui::load::SizedTexture::new(texture.id, texture.size))
+		});
+		if let Some(texture) = video {
+			paint_background_texture(
+				&ctx.layer_painter(egui::LayerId::background()),
+				rect,
+				texture,
+				translucent_background(USER_BACKGROUND),
+			);
+			return;
+		}
+	}
 	let slot = if user {
 		&USER_BACKGROUND_IMAGE
 	} else {

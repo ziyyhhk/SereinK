@@ -3488,6 +3488,10 @@ settings-appearance-custom-background-choose = 画像を選択
 # Context: appearance_settings
 settings-appearance-custom-background-hint = 2 MiB までの PNG、JPEG、JFIF。このデバイスにプライベートに保存されます。ウィンドウ画像を持つテーマが優先されます。
 # Context: appearance_settings
+settings-appearance-custom-background-choose-video = 動画を選択
+# Context: appearance_settings
+settings-appearance-custom-background-video-hint = 最大 40 MiB、4K、2 時間までの MP4、MOV、WebM。このデバイスにプライベートに保存されます。カスタム背景は一度に 1 つだけです。ウィンドウ画像を持つテーマが優先されます。
+# Context: appearance_settings
 settings-appearance-settings-accent = アクセント
 # Context: appearance_settings
 # Context: appearance_settings

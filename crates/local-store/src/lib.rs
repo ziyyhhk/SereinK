@@ -125,6 +125,12 @@ pub struct AppPreferences {
 	pub custom_background: bool,
 	#[serde(default)]
 	pub custom_background_id: Option<String>,
+	/// Owner-selected window video. Like the image, only a flag and a short asset id are saved;
+	/// the bounded file itself stays private in the application data directory.
+	#[serde(default)]
+	pub custom_video: bool,
+	#[serde(default)]
+	pub custom_video_id: Option<String>,
 	#[serde(default)]
 	pub voice_noise_suppression: bool,
 	/// Absent in older preferences; migrate using the legacy suppression setting.
@@ -194,6 +200,8 @@ impl Default for AppPreferences {
 			blur: 50,
 			custom_background: false,
 			custom_background_id: None,
+			custom_video: false,
+			custom_video_id: None,
 			voice_noise_suppression: true,
 			voice_processing: Some(model::voice_settings::VoiceProcessing::default()),
 			voice_push_to_talk: false,
@@ -219,6 +227,15 @@ impl Default for AppPreferences {
 		}
 	}
 }
+/// Short device-local asset token; a path or an oversized id is never a valid preference.
+fn valid_background_id(id: &str) -> bool {
+	!id.is_empty()
+		&& id.len() <= 64
+		&& id
+			.bytes()
+			.all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+}
+
 impl AppPreferences {
 	pub fn is_valid(&self) -> bool {
 		self.window_geometry.is_none_or(WindowGeometry::is_valid)
@@ -232,14 +249,17 @@ impl AppPreferences {
 			&& self.blur <= 100
 			&& match (&self.custom_background_id, self.custom_background) {
 				(None, false) => true,
-				(Some(id), true) => {
-					!id.is_empty()
-						&& id.len() <= 64 && id
-						.bytes()
-						.all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
-				}
+				(Some(id), true) => valid_background_id(id),
 				_ => false,
-			} && self.input_percent <= 200
+			}
+			&& match (&self.custom_video_id, self.custom_video) {
+				(None, false) => true,
+				(Some(id), true) => valid_background_id(id),
+				_ => false,
+			}
+			// One user background at a time, whichever asset id is chosen.
+			&& !(self.custom_background && self.custom_video)
+			&& self.input_percent <= 200
 			&& self.output_percent <= 200
 			&& self
 				.voice_processing
@@ -2539,6 +2559,36 @@ mod tests {
 			assert_eq!(saved.graphics_api, model::GraphicsApi::Automatic);
 			assert!(saved.steady_refresh_rate);
 		}
+	}
+	#[test]
+	fn custom_video_preference_is_bounded_and_keeps_one_slot() {
+		let legacy: AppPreferences =
+			serde_json::from_str(r#"{"custom_background":true,"custom_background_id":"custom"}"#)
+				.unwrap();
+		assert!(!legacy.custom_video && legacy.custom_video_id.is_none());
+		assert!(legacy.is_valid());
+		let mut value = legacy;
+		value.custom_background = false;
+		value.custom_background_id = None;
+		value.custom_video = true;
+		value.custom_video_id = Some("video".into());
+		assert!(value.is_valid());
+		for invalid in [
+			Some("../private/custom.mp4".into()),
+			Some("x".repeat(65)),
+			Some(String::new()),
+			None,
+		] {
+			value.custom_video_id = invalid;
+			assert!(!value.is_valid());
+		}
+		value.custom_video_id = Some("video".into());
+		value.custom_background = true;
+		value.custom_background_id = Some("custom".into());
+		assert!(
+			!value.is_valid(),
+			"image and video must not both own the user background slot"
+		);
 	}
 	use super::*;
 	#[test]

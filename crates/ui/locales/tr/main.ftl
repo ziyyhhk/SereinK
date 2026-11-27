@@ -3488,6 +3488,10 @@ settings-appearance-custom-background-choose = Görsel seç
 # Context: appearance_settings
 settings-appearance-custom-background-hint = 2 MiB’ye kadar PNG, JPEG veya JFIF. Bu cihazda özel olarak saklanır; pencere görseli olan bir tema önceliklidir.
 # Context: appearance_settings
+settings-appearance-custom-background-choose-video = Video seç
+# Context: appearance_settings
+settings-appearance-custom-background-video-hint = 40 MiB’ye kadar MP4, MOV veya WebM, 4K ve iki saat. Bu cihazda özel olarak saklanır; aynı anda yalnızca bir arka plan vardır ve pencere görseli olan bir tema önceliklidir.
+# Context: appearance_settings
 settings-appearance-settings-accent = Aksan
 # Context: appearance_settings
 # Context: appearance_settings

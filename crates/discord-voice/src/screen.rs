@@ -121,10 +121,10 @@ pub fn sources() -> Result<Vec<Source>, &'static str> {
 	capture::sources()
 }
 
-/// One-shot, downscaled preview of a picker source. This never starts a capture session, asks
-/// for consent, or retains a handle to the window: on Windows it is a single GDI blit and read.
-/// `Err` means the source cannot be captured now (protected or minimized window, gone display)
-/// and the picker shows its ordinary icon instead.
+/// One-shot, downscaled preview of a picker source. On Windows this opens a short-lived
+/// Graphics Capture session (the same backend as a real share), takes one frame, and stops it;
+/// it retains no handle afterwards. `Err` means the source cannot be captured now (no consent,
+/// protected or minimized window, gone display) and the picker shows its ordinary icon instead.
 #[cfg(target_os = "windows")]
 pub fn thumbnail(source: &Source) -> Result<image::RgbaImage, &'static str> {
 	thumbnail_windows::capture(source)

@@ -3609,6 +3609,10 @@ settings-appearance-custom-background-choose = Choose image
 # Context: appearance_settings
 settings-appearance-custom-background-hint = PNG, JPEG or JFIF up to 2 MiB. Stored privately on this device; a theme with a window image takes precedence.
 # Context: appearance_settings
+settings-appearance-custom-background-choose-video = Choose video
+# Context: appearance_settings
+settings-appearance-custom-background-video-hint = MP4, MOV or WebM up to 40 MiB, 4K and two hours. Stored privately on this device; one background at a time, and a theme with a window image takes precedence.
+# Context: appearance_settings
 settings-appearance-settings-accent = Accent
 # Context: appearance_settings
 # Context: appearance_settings

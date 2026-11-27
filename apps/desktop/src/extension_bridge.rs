@@ -9,8 +9,8 @@ use extensions::{
 use std::{
 	collections::{BTreeMap, BTreeSet, VecDeque},
 	fs,
-	path::PathBuf,
-	sync::{Arc, mpsc},
+	path::{Path, PathBuf},
+	sync::{Arc, Mutex, mpsc},
 	time::{Duration, Instant},
 };
 use ui::{ExtensionContext, ExtensionEntry, ExtensionRequest};
@@ -178,19 +178,36 @@ enum ThemePickerResult {
 	Export(Option<PathBuf>, Box<extensions::Package>),
 }
 
-/// Only one owner background is stored. The id is a short token, never a source path.
-const CUSTOM_BACKGROUND_ID: &str = "custom";
-const CUSTOM_BACKGROUND_ERROR: &str = "Custom background could not be read.";
-
-fn custom_background_path() -> Result<PathBuf, String> {
-	let root = local_store::data_dir()
-		.map_err(|_| "Application data directory is unavailable.".to_owned())?;
-	Ok(root.join("backgrounds").join("custom.jpg"))
+/// Result of the native video picker; only the chosen path crosses the UI boundary.
+enum VideoPickerResult {
+	Pick(Result<Option<PathBuf>, String>),
 }
 
-/// Writes the bounded encoded bytes to one private file beside the other device-local data.
-fn write_custom_background(bytes: &[u8]) -> Result<(), String> {
-	let path = custom_background_path()?;
+/// Only one owner background is stored. The id is a short token, never a source path.
+const CUSTOM_BACKGROUND_ID: &str = "custom";
+const CUSTOM_VIDEO_ID: &str = "video";
+const CUSTOM_BACKGROUND_ERROR: &str = "Custom background could not be read.";
+const CUSTOM_VIDEO_ERROR: &str = "Custom background video could not be decoded.";
+const CUSTOM_VIDEO_STORE_ERROR: &str = "Custom background video could not be stored.";
+/// Cap for the private file copy. The decoder still enforces its own per-sample, decoded-frame,
+/// duration and dimension bounds; this reuses the existing decoded-frame budget for the copy.
+const BACKGROUND_VIDEO_MAX_BYTES: u64 = platform::video::MAX_FRAME_BYTES as u64;
+
+fn backgrounds_dir() -> Result<PathBuf, String> {
+	let root = local_store::data_dir()
+		.map_err(|_| "Application data directory is unavailable.".to_owned())?;
+	Ok(root.join("backgrounds"))
+}
+
+fn custom_background_path() -> Result<PathBuf, String> {
+	Ok(backgrounds_dir()?.join("custom.jpg"))
+}
+
+fn custom_video_path() -> Result<PathBuf, String> {
+	Ok(backgrounds_dir()?.join("custom.mp4"))
+}
+
+fn prepare_background_dir(path: &Path) -> Result<(), String> {
 	let parent = path
 		.parent()
 		.ok_or_else(|| "Application data directory is unavailable.".to_owned())?;
@@ -202,16 +219,27 @@ fn write_custom_background(bytes: &[u8]) -> Result<(), String> {
 		fs::set_permissions(parent, fs::Permissions::from_mode(0o700))
 			.map_err(|_| "Cannot protect private background storage.".to_owned())?;
 	}
+	Ok(())
+}
+
+fn private_file_options() -> fs::OpenOptions {
+	let mut options = fs::OpenOptions::new();
+	options.write(true).create(true).truncate(true);
+	#[cfg(unix)]
+	{
+		use std::os::unix::fs::OpenOptionsExt;
+		options.mode(0o600);
+	}
+	options
+}
+
+/// Writes the bounded encoded bytes to one private file beside the other device-local data.
+fn write_custom_background(bytes: &[u8]) -> Result<(), String> {
+	let path = custom_background_path()?;
+	prepare_background_dir(&path)?;
 	let temporary = path.with_extension("partial");
 	let result: Result<(), String> = (|| {
-		let mut options = fs::OpenOptions::new();
-		options.write(true).create(true).truncate(true);
-		#[cfg(unix)]
-		{
-			use std::os::unix::fs::OpenOptionsExt;
-			options.mode(0o600);
-		}
-		let mut file = options
+		let mut file = private_file_options()
 			.open(&temporary)
 			.map_err(|_| "Cannot save the custom background.".to_owned())?;
 		use std::io::Write;
@@ -235,6 +263,53 @@ fn remove_custom_background() {
 	}
 }
 
+/// Only container names the native decoders recognise are offered; support still depends on
+/// the codecs installed on this device.
+fn supported_video(path: &Path) -> bool {
+	matches!(
+		path.extension()
+			.and_then(|extension| extension.to_str())
+			.map(str::to_ascii_lowercase)
+			.as_deref(),
+		Some("mp4" | "mov" | "webm")
+	)
+}
+
+/// Streams at most the existing bounded frame budget into one private file, then renames it.
+/// The source path never leaves this function and no copy is kept in memory.
+fn write_custom_video(source: &Path) -> Result<(), String> {
+	use std::io::Read;
+	let path = custom_video_path()?;
+	prepare_background_dir(&path)?;
+	let input = fs::File::open(source).map_err(|_| CUSTOM_VIDEO_STORE_ERROR.to_owned())?;
+	let temporary = path.with_extension("partial");
+	let result: Result<(), String> = (|| {
+		let mut file = private_file_options()
+			.open(&temporary)
+			.map_err(|_| CUSTOM_VIDEO_STORE_ERROR.to_owned())?;
+		let mut limited = input.take(BACKGROUND_VIDEO_MAX_BYTES + 1);
+		let copied = std::io::copy(&mut limited, &mut file)
+			.map_err(|_| CUSTOM_VIDEO_STORE_ERROR.to_owned())?;
+		if copied > BACKGROUND_VIDEO_MAX_BYTES {
+			return Err(CUSTOM_VIDEO_STORE_ERROR.to_owned());
+		}
+		file.sync_all()
+			.map_err(|_| CUSTOM_VIDEO_STORE_ERROR.to_owned())?;
+		drop(file);
+		fs::rename(&temporary, &path).map_err(|_| CUSTOM_VIDEO_STORE_ERROR.to_owned())
+	})();
+	if result.is_err() {
+		let _ = fs::remove_file(&temporary);
+	}
+	result
+}
+
+fn remove_custom_video_background() {
+	if let Ok(path) = custom_video_path() {
+		let _ = fs::remove_file(path);
+	}
+}
+
 fn read_saved_background() -> Result<Option<PickedBackground>, String> {
 	let path = custom_background_path()?;
 	if !path.exists() {
@@ -243,6 +318,177 @@ fn read_saved_background() -> Result<Option<PickedBackground>, String> {
 	let (bytes, image) = crate::extensions::read_background(&path)?;
 	Ok(Some((bytes, Arc::new(image))))
 }
+
+/// Silent, bounded playback of the one private video file. The worker owns the decoder and at
+/// most one outgoing picture; it never caches a second frame and parks while the window is
+/// hidden. Startup, picker and clearing all go through [`Bridge`], never through the UI.
+mod background_video {
+	use super::*;
+	use crate::gpu_video::{Frame, Wake};
+	use platform::video::{Decoder, Sample};
+	use std::{
+		sync::atomic::{AtomicBool, Ordering},
+		task::Poll,
+		thread,
+	};
+
+	pub(super) struct Slot {
+		frame: Option<Frame>,
+		error: Option<&'static str>,
+	}
+
+	impl Default for Slot {
+		fn default() -> Self {
+			Self {
+				frame: None,
+				error: None,
+			}
+		}
+	}
+
+	/// The UI only takes a frame with `try_lock`; a busy slot drops frames instead of growing.
+	#[derive(Clone)]
+	pub(super) struct Control {
+		cancelled: Arc<AtomicBool>,
+		paused: Arc<AtomicBool>,
+		pub(super) slot: Arc<Mutex<Slot>>,
+	}
+
+	impl Control {
+		pub(super) fn stop(&self) {
+			self.cancelled.store(true, Ordering::Release);
+		}
+
+		pub(super) fn pause(&self, paused: bool) {
+			self.paused.store(paused, Ordering::Release);
+		}
+
+		fn fail(&self, error: &'static str) {
+			if let Ok(mut slot) = self.slot.lock() {
+				slot.error = Some(error);
+			}
+		}
+	}
+
+	/// At most twenty published pictures a second, so a visible background asks for a bounded
+	/// periodic repaint even when the source is high frame rate.
+	const MIN_FRAME_GAP: Duration = Duration::from_millis(50);
+	const HIDDEN_POLL: Duration = Duration::from_millis(200);
+	const FIRST_FRAME_DEADLINE: Duration = Duration::from_secs(10);
+
+	pub(super) fn start(path: PathBuf, wake: Wake, window: Arc<winit::window::Window>) -> Control {
+		let control = Control {
+			cancelled: Arc::new(AtomicBool::new(false)),
+			paused: Arc::new(AtomicBool::new(false)),
+			slot: Arc::new(Mutex::new(Slot::default())),
+		};
+		let worker = control.clone();
+		if thread::Builder::new()
+			.name("background-video".to_owned())
+			.spawn(move || run(path, worker, wake, window))
+			.is_err()
+		{
+			control.fail(CUSTOM_VIDEO_ERROR);
+		}
+		control
+	}
+
+	fn run(path: PathBuf, control: Control, wake: Wake, window: Arc<winit::window::Window>) {
+		let open = || -> Result<Decoder, &'static str> {
+			let file = fs::File::open(&path).map_err(|_| CUSTOM_VIDEO_ERROR)?;
+			Decoder::open(Box::new(file))
+		};
+		let mut decoder = match open() {
+			Ok(decoder) => decoder,
+			Err(error) => {
+				control.fail(error);
+				return;
+			}
+		};
+		let mut published = Instant::now() - MIN_FRAME_GAP;
+		'stream: loop {
+			// A fresh loop through the same file starts a new presentation clock, with only
+			// one decoder alive and no queued pictures carried over from the previous loop.
+			let mut epoch: Option<(Instant, f64)> = None;
+			let first_frame_at = Instant::now();
+			loop {
+				if control.cancelled.load(Ordering::Acquire) {
+					return;
+				}
+				let visible =
+					window.is_visible() != Some(false) && window.is_minimized() != Some(true);
+				if !visible || control.paused.load(Ordering::Acquire) {
+					thread::park_timeout(HIDDEN_POLL);
+					continue;
+				}
+				if epoch.is_none() && first_frame_at.elapsed() > FIRST_FRAME_DEADLINE {
+					control.fail(CUSTOM_VIDEO_ERROR);
+					return;
+				}
+				match decoder.poll_video() {
+					Ok(Poll::Ready(Some(Sample::Video { pts, picture }))) => {
+						if !picture.is_valid()
+							|| picture.data.len() > platform::video::MAX_FRAME_BYTES
+						{
+							continue;
+						}
+						let pts = if pts.is_finite() { pts } else { 0.0 };
+						let (start, first) = *epoch.get_or_insert((Instant::now(), pts));
+						let offset = (pts - first).clamp(0.0, platform::video::MAX_SECONDS);
+						let due = start + Duration::from_secs_f64(offset);
+						let now = Instant::now();
+						if due > now {
+							thread::park_timeout((due - now).min(HIDDEN_POLL));
+							continue;
+						}
+						if now.saturating_duration_since(published) < MIN_FRAME_GAP {
+							continue;
+						}
+						let Ok(mut slot) = control.slot.try_lock() else {
+							continue;
+						};
+						if slot.frame.is_some() {
+							continue;
+						}
+						slot.frame = Some(Frame::Packed(picture));
+						published = Instant::now();
+						drop(slot);
+						wake.picture();
+					}
+					Ok(Poll::Ready(None)) => {
+						drop(decoder);
+						match open() {
+							Ok(next) => decoder = next,
+							Err(error) => {
+								control.fail(error);
+								return;
+							}
+						}
+						continue 'stream;
+					}
+					Ok(Poll::Ready(Sample::Audio { .. })) => {}
+					#[cfg(target_os = "macos")]
+					Ok(Poll::Ready(Sample::Surface { .. })) => {}
+					Ok(Poll::Pending) => {
+						// GStreamer needs its sibling audio branch drained or the video branch
+						// can stall; background playback has no audio output of its own.
+						for _ in 0..64 {
+							if !matches!(decoder.poll_audio(), Ok(Poll::Ready(Some(_)))) {
+								break;
+							}
+						}
+						thread::park_timeout(Duration::from_millis(5));
+					}
+					Err(_) => {
+						control.fail(CUSTOM_VIDEO_ERROR);
+						return;
+					}
+				}
+			}
+		}
+	}
+}
+
 #[derive(Default)]
 pub struct Bridge {
 	rich_presence_changed: bool,
@@ -265,6 +511,12 @@ pub struct Bridge {
 	custom_background: Option<Arc<egui::ColorImage>>,
 	/// Whether an in-flight owner picker result still belongs to the current request.
 	custom_background_pick: bool,
+	/// One bounded background decode worker and the texture it uploads; no second decoder cache.
+	background_video: Option<background_video::Control>,
+	background_video_texture: crate::gpu_video::VideoTexture,
+	/// Native video picker and whether its result still belongs to the current request.
+	video_picker: Option<mpsc::Receiver<VideoPickerResult>>,
+	video_pick: bool,
 	message_events: VecDeque<QueuedEvent>,
 	message_event_at: Option<Instant>,
 	message_events_dropped: bool,
@@ -659,6 +911,8 @@ impl Bridge {
 		}
 		self.picker = None;
 		self.theme_picker = None;
+		self.video_picker = None;
+		self.video_pick = false;
 		self.custom_background_pick = false;
 		self.theme_preview = None;
 		self.ticks.clear();
@@ -1176,7 +1430,43 @@ impl Bridge {
 				Err(mpsc::TryRecvError::Empty) => {}
 			}
 		}
+		if let Some(receiver) = &self.video_picker {
+			match receiver.try_recv() {
+				Ok(VideoPickerResult::Pick(Ok(Some(path)))) if self.video_pick => {
+					self.video_pick = false;
+					if !supported_video(&path) {
+						messaging.set_custom_background_status(CUSTOM_VIDEO_ERROR);
+					} else if write_custom_video(&path).is_err() {
+						messaging.set_custom_background_status(CUSTOM_VIDEO_STORE_ERROR);
+					} else {
+						self.stop_background_video(ctx);
+						remove_custom_background();
+						messaging.set_custom_background(false, None);
+						messaging.set_custom_video(true, Some(CUSTOM_VIDEO_ID));
+						messaging.set_custom_background_status("");
+						self.apply_theme(ctx);
+						self.sync_custom_video_background(ctx, window, messaging);
+					}
+				}
+				Ok(VideoPickerResult::Pick(Ok(None))) if self.video_pick => {
+					self.video_pick = false;
+					messaging.set_custom_background_status("");
+				}
+				Ok(VideoPickerResult::Pick(Err(_))) if self.video_pick => {
+					self.video_pick = false;
+					messaging.set_custom_background_status(CUSTOM_VIDEO_ERROR);
+				}
+				Ok(VideoPickerResult::Pick(_)) => {}
+				Err(mpsc::TryRecvError::Disconnected) => {
+					self.video_picker = None;
+					self.video_pick = false;
+				}
+				Err(mpsc::TryRecvError::Empty) => {}
+			}
+		}
 		self.sync_custom_background(ctx, runtime, messaging);
+		self.sync_custom_video_background(ctx, window, messaging);
+		self.poll_background_video(ctx, messaging);
 		if let Some(pick) = messaging.take_custom_background_request() {
 			if pick {
 				self.pick_custom_background(ctx, runtime, window);
@@ -1184,10 +1474,16 @@ impl Bridge {
 				self.custom_background_pick = false;
 				self.custom_background = None;
 				remove_custom_background();
+				self.stop_background_video(ctx);
+				remove_custom_video_background();
+				messaging.set_custom_video(false, None);
 				messaging.set_custom_background(false, None);
 				messaging.set_custom_background_status("");
 				self.apply_theme(ctx);
 			}
+		}
+		if messaging.take_custom_video_request() {
+			self.pick_custom_video(ctx, runtime, window);
 		}
 		for request in std::mem::take(&mut messaging.extensions.requests) {
 			if !matches!(
@@ -2043,6 +2339,108 @@ impl Bridge {
 			ctx.request_repaint();
 		});
 		self.theme_picker = Some(receive);
+	}
+
+	/// Stops the decoder before releasing its texture; the backdrop slot is cleared first so
+	/// no frame can reference a retired texture id.
+	fn stop_background_video(&mut self, ctx: &egui::Context) {
+		if let Some(worker) = self.background_video.take() {
+			worker.stop();
+		}
+		ui::design::set_user_background_video(ctx, None);
+		self.background_video_texture = Default::default();
+	}
+
+	/// Reconciles the bounded video preference with the one private file. The decode worker is
+	/// created once, only while the preference asks for it; no source path reaches the UI.
+	fn sync_custom_video_background(
+		&mut self,
+		ctx: &egui::Context,
+		window: &Arc<winit::window::Window>,
+		messaging: &mut ui::MessagingUi,
+	) {
+		let (enabled, id) = messaging.custom_video();
+		if !enabled || id != Some(CUSTOM_VIDEO_ID) {
+			if self.background_video.is_some() {
+				self.stop_background_video(ctx);
+				// Switching to a picture retires the private video file as well as the texture.
+				remove_custom_video_background();
+			}
+			return;
+		}
+		if self.background_video.is_some() || self.video_picker.is_some() {
+			return;
+		}
+		let path = match custom_video_path() {
+			Ok(path) if path.exists() => path,
+			_ => {
+				messaging.set_custom_background(false, None);
+				messaging.set_custom_video(false, None);
+				messaging.set_custom_background_status(CUSTOM_VIDEO_ERROR);
+				remove_custom_video_background();
+				return;
+			}
+		};
+		let wake = crate::gpu_video::Wake::new(ctx, None);
+		self.background_video = Some(background_video::start(path, wake, window.clone()));
+		// Startup decode happens off the UI thread; its first picture asks for a repaint itself.
+	}
+
+	/// Uploads at most one pending picture into the existing video texture and publishes its id
+	/// to the backdrop. A failed decode clears the preference and the private file.
+	fn poll_background_video(&mut self, ctx: &egui::Context, messaging: &mut ui::MessagingUi) {
+		let Some(worker) = &self.background_video else {
+			ui::design::set_user_background_video(ctx, None);
+			return;
+		};
+		let minimized = ctx.input(|input| input.viewport().minimized == Some(true));
+		worker.pause(minimized);
+		let mut frame = None;
+		let mut error = None;
+		if let Ok(mut slot) = worker.slot.try_lock() {
+			frame = slot.frame.take();
+			error = slot.error.take();
+		}
+		if let Some(error) = error {
+			self.stop_background_video(ctx);
+			remove_custom_video_background();
+			messaging.set_custom_video(false, None);
+			messaging.set_custom_background_status(error);
+			return;
+		}
+		if let Some(frame) = frame {
+			self.background_video_texture
+				.show(ctx, "background-video", &frame);
+		}
+		ui::design::set_user_background_video(ctx, self.background_video_texture.texture());
+	}
+
+	fn pick_custom_video(
+		&mut self,
+		ctx: &egui::Context,
+		runtime: &tokio::runtime::Runtime,
+		window: &Arc<winit::window::Window>,
+	) {
+		if self.theme_picker.is_some() || self.video_picker.is_some() {
+			return;
+		}
+		let (send, receive) = mpsc::sync_channel(1);
+		let future = platform::save::attachment_source(window.clone());
+		let ctx = ctx.clone();
+		self.video_pick = true;
+		runtime.spawn(async move {
+			let result = match future.await {
+				Some(paths) => paths
+					.into_iter()
+					.next()
+					.ok_or_else(|| CUSTOM_VIDEO_ERROR.to_owned())
+					.map(Some),
+				None => Ok(None),
+			};
+			let _ = send.send(VideoPickerResult::Pick(result));
+			ctx.request_repaint();
+		});
+		self.video_picker = Some(receive);
 	}
 
 	fn pick_custom_background(

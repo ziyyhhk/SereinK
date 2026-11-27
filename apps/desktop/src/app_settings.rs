@@ -45,6 +45,7 @@ impl Settings {
 	/// Marks changed, valid device preferences for asynchronous persistence.
 	pub fn observe(&mut self, ui: &ui::MessagingUi) {
 		let (custom_background, custom_background_id) = ui.custom_background();
+		let (custom_video, custom_video_id) = ui.custom_video();
 		let value = AppPreferences {
 			window_geometry: self.current.window_geometry,
 			language: ui.language.preference().map(str::to_owned),
@@ -74,6 +75,8 @@ impl Settings {
 			blur: ui.blur,
 			custom_background,
 			custom_background_id: custom_background_id.map(str::to_owned),
+			custom_video,
+			custom_video_id: custom_video_id.map(str::to_owned),
 			voice_noise_suppression: ui.voice_processing.effective().suppression
 				!= model::voice_settings::NoiseSuppression::Off,
 			voice_processing: Some(ui.voice_processing),

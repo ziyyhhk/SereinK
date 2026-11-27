@@ -21,6 +21,9 @@ mod linux;
 #[cfg(target_os = "linux")]
 #[path = "screen/portal_linux.rs"]
 mod portal_linux;
+#[cfg(target_os = "windows")]
+#[path = "screen/thumbnail_windows.rs"]
+mod thumbnail_windows;
 
 use openh264::{
 	OpenH264API,
@@ -114,6 +117,20 @@ pub fn sources() -> Result<Vec<Source>, &'static str> {
 	}
 	#[cfg(not(target_os = "linux"))]
 	capture::sources()
+}
+
+/// One-shot, downscaled preview of a picker source. This never starts a capture session, asks
+/// for consent, or retains a handle to the window: on Windows it is a single GDI blit and read.
+/// `Err` means the source cannot be captured now (protected or minimized window, gone display)
+/// and the picker shows its ordinary icon instead.
+#[cfg(target_os = "windows")]
+pub fn thumbnail(source: &Source) -> Result<image::RgbaImage, &'static str> {
+	thumbnail_windows::capture(source)
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn thumbnail(_source: &Source) -> Result<image::RgbaImage, &'static str> {
+	Err("Picker thumbnails are unavailable on this platform")
 }
 
 pub struct Worker {

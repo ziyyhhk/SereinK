@@ -9,7 +9,7 @@ use model::{
 	Id,
 	guild_folders::{Folder, Settings},
 };
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, time::Instant};
 
 #[derive(Default)]
 pub(super) struct FolderUi {
@@ -298,8 +298,9 @@ fn guild_voice(
 
 impl MessagingUi {
 	fn guild_rail_name(&mut self, response: &egui::Response, state: &State, guild: &model::Guild) {
+		let count = state.guild_count(guild.id);
 		let voice = guild_voice(state, guild.id, false);
-		if voice.clone().next().is_none() {
+		if voice.clone().next().is_none() && count.is_none() {
 			design::rail_name(response, &guild.name);
 			return;
 		}
@@ -307,9 +308,10 @@ impl MessagingUi {
 			.ctx
 			.input(|input| input.pointer.is_decidedly_dragging());
 		// Its own id: the default `response.id.with("popup")` is the right-click menu's, and one
-		// area cannot be a tooltip and a menu in the same frame.
+		// area cannot be a tooltip and a menu in the same frame. The card is non-interactive,
+		// so it never takes a click or dismisses the context menu.
 		egui::Popup::from_response(response)
-			.id(response.id.with("voice-rail-name"))
+			.id(response.id.with("guild-rail-card"))
 			.kind(egui::PopupKind::Tooltip)
 			.align(egui::RectAlign::RIGHT)
 			.open(
@@ -323,6 +325,14 @@ impl MessagingUi {
 			.show(|ui| {
 				ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
 				ui.label(design::semibold(ui, &guild.name, 14.0));
+				if let Some(count) = count {
+					let online = count.online.to_string();
+					let members = count.members.to_string();
+					ui.label(crate::i18n::translate_args(
+						"guild-rail-counts",
+						&[("online", &online), ("members", &members)],
+					));
+				}
 				for (icon, streaming) in [(Icon::Speaker, false), (Icon::ScreenShare, true)] {
 					let entries = guild_voice(state, guild.id, streaming);
 					if entries.clone().next().is_none() {
@@ -499,6 +509,17 @@ impl MessagingUi {
 							}
 							rail_badge(ui, response.id, response.rect, count, colors.base);
 							self.guild_rail_name(&response, state, guild);
+							let dragging = ui
+								.ctx()
+								.input(|input| input.pointer.is_decidedly_dragging());
+							if !dragging
+								&& !response.context_menu_opened()
+								&& (response.contains_pointer()
+									|| response.hovered() || response.has_focus())
+								&& let Some(command) = state.hover_guild_counts(id, Instant::now())
+							{
+								commands.push(command);
+							}
 							self.preload.guild(&response, state, id);
 							if response.clicked() {
 								self.guild = Some(id);
@@ -716,6 +737,12 @@ impl MessagingUi {
 										"guild-folders-server-folders-group-with-server",
 									),
 									|ui| {
+										// SereinK: make the merge action self-explanatory; the folder
+										// is created here and expands in the rail once it has two servers.
+										ui.label(crate::i18n::translate(
+											"guild-folders-server-folders-group-hint",
+										));
+										ui.separator();
 										for guild in state.guilds.iter().filter(|g| g.id != id) {
 											if ui.button(&guild.name).clicked() {
 												change = Some(Edit::Drop(

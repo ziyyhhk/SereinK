@@ -905,6 +905,30 @@ pub fn debug_member_list_check() {
 	assert!(active.synced && !active.awaiting_sync && active.people().next().is_none());
 }
 
+/// Counts from an already decoded `GUILD_MEMBER_LIST_UPDATE`, without touching the active
+/// member list. `groups` are list sections: `count` is their member rows, while the group
+/// header rows the sidebar counts are only list positions, never people. The raw
+/// `member_count` wins when present; otherwise the group member rows are the sole total.
+fn member_update_counts(update: &MemberUpdate) -> Option<(u32, u32)> {
+	let groups = update.groups.as_ref()?;
+	let online = groups
+		.iter()
+		.find(|group| group.id == "online")?
+		.count
+		.try_into()
+		.unwrap_or(u32::MAX);
+	let members = update
+		.member_count
+		.or_else(|| {
+			groups
+				.iter()
+				.try_fold(0u64, |total, group| total.checked_add(group.count))
+		})?
+		.try_into()
+		.unwrap_or(u32::MAX);
+	Some((members, online))
+}
+
 impl ActiveMembers {
 	fn new(subscription: MemberSubscription) -> Self {
 		let (start, slots, lazy) = if subscription.thread {
@@ -2383,6 +2407,17 @@ async fn run_session(
 										}
 									}
 									"GUILD_MEMBER_LIST_UPDATE" => {
+										// The same decoded update feeds the bounded rail tooltip cache.
+										// This is independent of the active member-list subscription.
+										if let Ok(update) = decode::<MemberUpdate>(packet.d.get().as_bytes())
+											&& let Some((members, online)) = member_update_counts(&update)
+										{
+											emit(Event::GuildCounts {
+												guild: update.guild_id,
+												members: Some(members),
+												online: Some(online),
+											})?;
+										}
 										if let Some(active)=&mut active_members && !active.subscription.thread {
 											let decoded = decode::<MemberUpdate>(packet.d.get().as_bytes());
 											if decoded.is_err() {

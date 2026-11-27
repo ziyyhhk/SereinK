@@ -1491,6 +1491,7 @@ guild-folders-server-folders-folder-name-and-color = Folder name and color…
 guild-folders-server-folders-folder-settings = Folder Settings
 # Context: server_folders
 guild-folders-server-folders-group-with-server = Group with server
+guild-folders-server-folders-group-hint = Choose a server to put both in a folder
 # Context: server_folders
 guild-folders-server-folders-move-down = Move down
 # Context: server_folders
@@ -1513,6 +1514,10 @@ guild-folders-server-folders-sync = Sync…
 guild-folders-server-folders-syncing-server-folders-with-discord = Syncing server folders with Discord
 # Context: server_folders
 guild-folders-server-folders-ungroup-servers = Ungroup servers
+
+## crates/ui/src/guild_folders.rs
+# Context: guild rail tooltip; same wording style as Discord's invite member description
+guild-rail-counts = ● { $online } online · { $members } members
 
 ## crates/ui/src/invites.rs
 # Context: show

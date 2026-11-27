@@ -4338,6 +4338,7 @@ impl Desktop {
 				Command::Voice(_)
 				| Command::CancelProfile
 				| Command::CancelSearch
+				| Command::GuildCounts { .. }
 				| Command::Prefetch(_) => return,
 				Command::ThreadStarter {
 					thread,

@@ -58,7 +58,10 @@ mod view_revisions;
 pub mod voice;
 use model::*;
 use session_cache::Timeline;
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+	collections::{BTreeMap, BTreeSet},
+	time::{Duration, Instant},
+};
 use trail::Place;
 
 pub const MAX_DRAFT_BYTES: usize = 2 * 1024 * 1024;
@@ -71,6 +74,10 @@ pub const MAX_NAV: usize = model::account::MAX_ENTRIES;
 /// Mark-all-read pairs per command (16 KiB); the rest stay unread for another choice.
 pub const MAX_BULK_ACK: usize = 1024;
 const MAX_VIEWED_SERVERS: usize = 1024;
+/// Guild tooltip counts are session-local: at most this many guilds, each refreshed no
+/// more than once per `GUILD_COUNTS_TTL`.
+pub const MAX_GUILD_COUNTS: usize = 256;
+const GUILD_COUNTS_TTL: Duration = Duration::from_secs(5 * 60);
 pub const MAX_MEMBER_PRESENCE_BYTES: usize = 128 * 1024;
 pub const MAX_EVENT_BYTES: usize = 4 * 1024 * 1024;
 pub const EVENT_SLOTS: usize = 8; // UI drain batch; reliable events share a 32 MiB byte budget.
@@ -127,6 +134,10 @@ pub enum Command {
 			model::guild_folders::Settings,
 		)>,
 	),
+	/// One bounded read of the existing guild profile for tooltip counts (unofficial).
+	GuildCounts {
+		guild: Id,
+	},
 	GroupAction {
 		action: group_actions::Action,
 		request: u64,
@@ -527,6 +538,13 @@ pub enum Event {
 		result: Result<Id, auth::Failure>,
 	},
 	GuildFolders(Result<model::guild_folders::Settings, auth::Failure>),
+	/// Guild counts from a decoded member-list update or the bounded profile read. Both
+	/// numbers stay optional so an unavailable count is never replaced with a guess.
+	GuildCounts {
+		guild: Id,
+		members: Option<u32>,
+		online: Option<u32>,
+	},
 	/// Discord says another session (or this one) changed account settings.
 	AccountSettings {
 		status: bool,
@@ -773,6 +791,95 @@ pub struct ReadingCursor {
 	pub inset: f32,
 }
 
+/// One guild's member counts for its rail tooltip. Values are only ever inserted from a
+/// decoded member-list update or the bounded profile read; missing data stays missing.
+#[derive(Clone, Copy)]
+pub struct GuildCount {
+	pub members: u32,
+	pub online: u32,
+	pub updated: Instant,
+}
+
+/// Session-local guild count cache. Both the entries and the one-shot request markers are
+/// capped; inserting past the cap evicts the oldest guild first.
+#[derive(Default)]
+pub struct GuildCounts {
+	entries: BTreeMap<Id, (GuildCount, u64)>,
+	attempts: BTreeMap<Id, (Instant, u64)>,
+	next: u64,
+}
+
+impl GuildCounts {
+	pub fn get(&self, guild: Id) -> Option<GuildCount> {
+		self.entries.get(&guild).map(|(count, _)| *count)
+	}
+
+	fn insert(&mut self, guild: Id, members: u32, online: u32, now: Instant) {
+		let seq = if let Some((_, seq)) = self.entries.get(&guild) {
+			*seq
+		} else {
+			let seq = self.next;
+			self.next = self.next.wrapping_add(1);
+			seq
+		};
+		self.entries.insert(
+			guild,
+			(
+				GuildCount {
+					members,
+					online,
+					updated: now,
+				},
+				seq,
+			),
+		);
+		while self.entries.len() > MAX_GUILD_COUNTS {
+			let Some(oldest) = self
+				.entries
+				.iter()
+				.min_by_key(|(_, (_, seq))| *seq)
+				.map(|(id, _)| *id)
+			else {
+				break;
+			};
+			self.entries.remove(&oldest);
+		}
+	}
+
+	fn fresh(&self, guild: Id, now: Instant) -> bool {
+		self.entries.get(&guild).is_some_and(|(count, _)| {
+			now.saturating_duration_since(count.updated) < GUILD_COUNTS_TTL
+		})
+	}
+
+	/// One profile read per guild per TTL. Marking the attempt even when the read returns
+	/// nothing keeps a hover from retrying on every frame.
+	fn admit(&mut self, guild: Id, now: Instant) -> bool {
+		if self
+			.attempts
+			.get(&guild)
+			.is_some_and(|(at, _)| now.saturating_duration_since(*at) < GUILD_COUNTS_TTL)
+		{
+			return false;
+		}
+		let seq = self.next;
+		self.next = self.next.wrapping_add(1);
+		self.attempts.insert(guild, (now, seq));
+		while self.attempts.len() > MAX_GUILD_COUNTS {
+			let Some(oldest) = self
+				.attempts
+				.iter()
+				.min_by_key(|(_, (_, seq))| *seq)
+				.map(|(id, _)| *id)
+			else {
+				break;
+			};
+			self.attempts.remove(&oldest);
+		}
+		true
+	}
+}
+
 pub struct State {
 	/// The signed-in account's Discord `premium_type`; 0 until READY reports one.
 	pub premium_type: u8,
@@ -863,6 +970,8 @@ pub struct State {
 	pub shared_presence_users: BTreeSet<Id>,
 	pub member_request: u64,
 	pub guilds: Vec<Guild>,
+	/// Bounded guild tooltip counts; gateway-fed first, with one profile read on hover.
+	pub guild_counts: GuildCounts,
 	pub channels: Vec<Channel>,
 	#[doc(hidden)]
 	pub navigation_index: NavigationIndex,
@@ -1097,6 +1206,7 @@ impl Default for State {
 			shared_presence_users: BTreeSet::new(),
 			member_request: 0,
 			guilds: vec![],
+			guild_counts: GuildCounts::default(),
 			channels: vec![],
 			navigation_index: NavigationIndex::default(),
 			selected: None,
@@ -1222,6 +1332,24 @@ impl State {
 			.collect();
 		self.navigation_index.guild_stamp.set(Some(stamp));
 		index.get(&id).and_then(|index| self.guilds.get(*index))
+	}
+
+	/// A reported count only. A guild with no data keeps its tooltip name-only.
+	pub fn guild_count(&self, guild: Id) -> Option<GuildCount> {
+		self.guild_counts.get(guild)
+	}
+
+	/// The one bounded profile read a rail hover may send. A fresh count needs no read, and
+	/// a guild already tried this TTL is not retried on every frame of the same hover.
+	pub fn hover_guild_counts(&mut self, guild: Id, now: Instant) -> Option<Command> {
+		if guild.0 == 0
+			|| self.guild(guild).is_none()
+			|| self.guild_counts.fresh(guild, now)
+			|| !self.guild_counts.admit(guild, now)
+		{
+			return None;
+		}
+		Some(Command::GuildCounts { guild })
 	}
 
 	pub fn logout(&mut self) {
@@ -2969,6 +3097,17 @@ impl State {
 			}
 			Event::GuildFolders(result) => {
 				self.apply_guild_folders(result);
+				Ok(())
+			}
+			Event::GuildCounts {
+				guild,
+				members,
+				online,
+			} => {
+				if let (Some(members), Some(online)) = (members, online) {
+					self.guild_counts
+						.insert(guild, members, online, Instant::now());
+				}
 				Ok(())
 			}
 			Event::AccountSettings { folders, .. } => {
@@ -6336,6 +6475,60 @@ mod tests {
 			generation: state.generation,
 			event,
 		});
+	}
+	#[test]
+	fn guild_counts_only_cache_reported_numbers_and_stay_bounded() {
+		let mut state = State {
+			guilds: (1..=2)
+				.map(|id| Guild {
+					banner: None,
+					default_message_notifications: None,
+					emojis: None,
+					stickers: None,
+					id: Id(id),
+					icon: None,
+					name: format!("Synthetic {id}"),
+				})
+				.collect(),
+			..State::default()
+		};
+		let now = Instant::now();
+		apply(
+			&mut state,
+			Event::GuildCounts {
+				guild: Id(1),
+				members: Some(340),
+				online: Some(12),
+			},
+		);
+		let count = state.guild_count(Id(1)).unwrap();
+		assert_eq!((count.members, count.online), (340, 12));
+		// A partially reported update must not invent the missing number.
+		apply(
+			&mut state,
+			Event::GuildCounts {
+				guild: Id(2),
+				members: Some(9),
+				online: None,
+			},
+		);
+		assert!(state.guild_count(Id(2)).is_none());
+		// Hover admits one read per guild per TTL; a fresh count needs none.
+		assert!(matches!(
+			state.hover_guild_counts(Id(2), now),
+			Some(Command::GuildCounts { guild: Id(2) })
+		));
+		assert!(state.hover_guild_counts(Id(2), now).is_none());
+		assert!(state.hover_guild_counts(Id(1), now).is_none());
+		assert!(state.hover_guild_counts(Id(3), now).is_none());
+		// Entries and request markers are capped, and the oldest insertion is evicted.
+		for id in 3..=(MAX_GUILD_COUNTS as u64 + 4) {
+			state.guild_counts.insert(Id(id), 1, 1, now);
+		}
+		assert_eq!(state.guild_counts.entries.len(), MAX_GUILD_COUNTS);
+		assert_eq!(state.guild_counts.attempts.len(), 1);
+		assert!(state.guild_count(Id(1)).is_none());
+		assert!(state.guild_count(Id(MAX_GUILD_COUNTS as u64 + 4)).is_some());
 	}
 	pub(super) fn message(id: u64) -> Message {
 		Message {

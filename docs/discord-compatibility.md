@@ -719,6 +719,14 @@ These routes are wired for normal-account use but live interoperability remains
 unverified. The offline server-settings preview changes synthetic RAM only.
 Selected icons are prepared off the render thread; only Save uploads them.
 
+Server rail tooltips (November 27, 2026) show a guild's name and, when known, its
+member and online counts. Counts come from the already decoded unofficial
+`GUILD_MEMBER_LIST_UPDATE`, or from one bounded read of the same observed guild
+profile route on first hover (five-minute per-guild TTL, at most 256 cached
+guilds). A missing count leaves the name alone; no number is ever guessed. The
+profile route's count fields on a normal account are **unverified** and no live
+account was used for this feature.
+
 Safety Setup (also Manage Server) edits the documented `verification_level`
 (0–4) and `explicit_content_filter` (0–2) fields through the same guild route.
 Servers with the `COMMUNITY` feature cannot choose verification None or partial

@@ -23,6 +23,65 @@ pub(crate) struct LiveShare {
 	pub fps: u32,
 }
 
+/// Upper bound on one-shot thumbnails kept in GPU memory by the picker.
+pub const MAX_THUMBNAILS: usize = 24;
+
+/// Source categories shown when the platform offers both windows and whole screens.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SourceTab {
+	#[default]
+	Applications,
+	EntireScreen,
+}
+
+/// Bounded LRU of picker thumbnails. Most recently inserted first, so eviction is a
+/// `truncate` at the tail; dropping a handle releases its texture with no renderer work here.
+#[derive(Default)]
+pub struct ThumbnailCache {
+	entries: Vec<(SourceId, egui::TextureHandle)>,
+}
+
+impl ThumbnailCache {
+	/// Uploads or updates one thumbnail, then bounds the cache to `MAX_THUMBNAILS` textures.
+	pub fn insert(&mut self, ctx: &egui::Context, id: SourceId, image: egui::ColorImage) {
+		if let Some(index) = self
+			.entries
+			.iter()
+			.position(|(existing, _)| *existing == id)
+		{
+			self.entries[index]
+				.1
+				.set(image, egui::TextureOptions::LINEAR);
+			let entry = self.entries.remove(index);
+			self.entries.insert(0, entry);
+		} else {
+			let texture = ctx.load_texture(
+				format!("screen-thumb-{id:?}"),
+				image,
+				egui::TextureOptions::LINEAR,
+			);
+			self.entries.insert(0, (id, texture));
+		}
+		self.entries.truncate(MAX_THUMBNAILS);
+	}
+
+	pub fn get(&self, id: SourceId) -> Option<&egui::TextureHandle> {
+		self.entries
+			.iter()
+			.find(|(existing, _)| *existing == id)
+			.map(|(_, texture)| texture)
+	}
+
+	pub fn clear(&mut self) {
+		self.entries.clear();
+	}
+
+	#[cfg(test)]
+	fn len(&self) -> usize {
+		self.entries.len()
+	}
+}
+
 pub struct ScreenUi {
 	pub context: Option<(u64, Id, u64)>,
 	pub open: bool,
@@ -42,6 +101,10 @@ pub struct ScreenUi {
 	pub preview: Option<egui::TextureHandle>,
 	/// The share is running and the local picture is intentionally not updating.
 	pub preview_paused: bool,
+	/// One-shot picker previews; unrelated to the live preview of an active share.
+	pub thumbnails: ThumbnailCache,
+	/// Which category of sources the picker is showing, when both exist.
+	pub source_tab: SourceTab,
 	resolution: Resolution,
 	/// Selection the current resolution was chosen for. `None` until sources arrive.
 	quality_for: Option<SourceId>,
@@ -66,6 +129,8 @@ impl Default for ScreenUi {
 			supported: false,
 			preview: None,
 			preview_paused: false,
+			thumbnails: ThumbnailCache::default(),
+			source_tab: SourceTab::Applications,
 			resolution: Resolution::Source,
 			quality_for: None,
 			fps: 30,
@@ -88,6 +153,7 @@ impl ScreenUi {
 		self.selected = None;
 		self.quality_for = None;
 		self.sources.clear();
+		self.thumbnails.clear();
 		if state.demo {
 			self.sources = if cfg!(target_os = "macos") {
 				vec![Source {
@@ -116,6 +182,11 @@ impl ScreenUi {
 				]
 			};
 			self.selected = self.sources.first().map(|source| source.id);
+			self.source_tab = if matches!(self.selected, Some(SourceId::Window(_))) {
+				SourceTab::Applications
+			} else {
+				SourceTab::EntireScreen
+			};
 			self.status = "Offline preview · no screen is captured".into();
 		} else {
 			self.refresh_requested = true;
@@ -192,6 +263,7 @@ impl ScreenUi {
 			self.preview = None;
 			self.open = false;
 			self.sources.clear();
+			self.thumbnails.clear();
 			self.selected = None;
 			self.quality_for = None;
 			self.request = None;
@@ -211,7 +283,7 @@ impl ScreenUi {
 		.subtitle(crate::i18n::translate(
 			"screen-show-choose-what-people-in-this-call-can-see",
 		))
-		.width(520.0)
+		.width(600.0)
 		.show(ctx, |d| {
 			d.scroll(260.0, |ui| self.body(ui, state));
 			d.footer(|ui| {
@@ -276,16 +348,37 @@ impl ScreenUi {
 					self.selected = None;
 					self.quality_for = None;
 					self.sources.clear();
+					self.thumbnails.clear();
 					self.refresh_requested = true;
 					self.status = "Looking for screens and windows…".into();
 				}
 			});
 		});
 		ui.add_space(6.0);
+		// Tabs only add value where both categories exist. A single-category platform (the
+		// macOS system picker, the Linux portal) keeps its original ungrouped list.
+		let grouped = source_tabs(&self.sources);
+		if grouped {
+			if let Some(index) = crate::design::segmented(
+				ui,
+				&["Applications", "Entire Screen"],
+				match self.source_tab {
+					SourceTab::Applications => 0,
+					SourceTab::EntireScreen => 1,
+				},
+			) {
+				self.source_tab = if index == 0 {
+					SourceTab::Applications
+				} else {
+					SourceTab::EntireScreen
+				};
+			}
+			ui.add_space(6.0);
+		}
 		egui::ScrollArea::vertical()
 			.id_salt("screen-sources")
-			.max_height(196.0)
-			.show(ui, |ui| self.source_list(ui));
+			.max_height(248.0)
+			.show(ui, |ui| self.source_list(ui, grouped));
 		self.align_quality();
 		let (width, height, refresh) = self.geometry();
 		ui.add_space(14.0);
@@ -386,8 +479,8 @@ impl ScreenUi {
 		}
 	}
 
-	/// Selectable source rows; the caller bounds the height so options stay visible.
-	fn source_list(&mut self, ui: &mut egui::Ui) {
+	/// Selectable source cards; the caller bounds the height so options stay visible.
+	fn source_list(&mut self, ui: &mut egui::Ui, grouped: bool) {
 		let colors = crate::design::palette(ui);
 		if self.sources.is_empty() {
 			egui::Frame::new()
@@ -409,9 +502,12 @@ impl ScreenUi {
 				});
 		}
 		for source in &self.sources {
+			if grouped && is_window(source) != (self.source_tab == SourceTab::Applications) {
+				continue;
+			}
 			let selected = self.selected == Some(source.id);
 			let (rect, response) = ui
-				.allocate_exact_size(egui::vec2(ui.available_width(), 48.0), egui::Sense::click());
+				.allocate_exact_size(egui::vec2(ui.available_width(), 64.0), egui::Sense::click());
 			let fill = if selected {
 				colors.accent.gamma_multiply(0.18)
 			} else if response.hovered() || response.has_focus() {
@@ -429,24 +525,38 @@ impl ScreenUi {
 				);
 			}
 			let display = matches!(source.id, SourceId::Display(_) | SourceId::X11Desktop);
-			crate::icons::paint(
-				ui.painter(),
-				if display {
-					crate::icons::Icon::Television
-				} else {
-					crate::icons::Icon::ScreenShare
-				},
-				egui::Rect::from_center_size(
-					egui::pos2(rect.left() + 26.0, rect.center().y),
-					egui::Vec2::splat(20.0),
-				),
-				if selected {
-					colors.accent
-				} else {
-					colors.muted
-				},
+			let icon = if display {
+				crate::icons::Icon::Television
+			} else {
+				crate::icons::Icon::ScreenShare
+			};
+			let thumbnail = egui::Rect::from_center_size(
+				egui::pos2(rect.left() + 58.0, rect.center().y),
+				egui::vec2(96.0, 54.0),
 			);
-			let text_left = rect.left() + 46.0;
+			if let Some(texture) = self.thumbnails.get(source.id) {
+				ui.painter()
+					.with_clip_rect(rect.intersect(ui.painter().clip_rect()))
+					.image(
+						texture.id(),
+						thumbnail,
+						egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
+						egui::Color32::WHITE,
+					);
+			} else {
+				// Protected or minimized windows have no thumbnail; keep the existing icon.
+				crate::icons::paint(
+					ui.painter(),
+					icon,
+					egui::Rect::from_center_size(thumbnail.center(), egui::Vec2::splat(24.0)),
+					if selected {
+						colors.accent
+					} else {
+						colors.muted
+					},
+				);
+			}
+			let text_left = rect.left() + 116.0;
 			let text_width = (rect.right() - 36.0 - text_left).max(40.0);
 			let source_name = if source.id == SourceId::SystemPicker {
 				crate::i18n::translate("screen-macos-system-picker")
@@ -499,6 +609,15 @@ impl ScreenUi {
 			ui.add_space(4.0);
 		}
 	}
+}
+
+fn is_window(source: &Source) -> bool {
+	matches!(source.id, SourceId::Window(_))
+}
+
+/// Whether both picker categories have sources to show; a single category stays ungrouped.
+fn source_tabs(sources: &[Source]) -> bool {
+	sources.iter().any(is_window) && sources.iter().any(|source| !is_window(source))
 }
 
 fn preferred_resolution(offered: &[Resolution]) -> Resolution {
@@ -557,6 +676,28 @@ fn segment(ui: &mut egui::Ui, label: &str, selected: bool) -> egui::Response {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn thumbnail_cache_evicts_the_least_recent_source() {
+		let ctx = egui::Context::default();
+		let mut cache = ThumbnailCache::default();
+		let image = || egui::ColorImage::filled([1, 1], egui::Color32::BLACK);
+		for id in 0..(MAX_THUMBNAILS + 3) as u64 {
+			cache.insert(&ctx, SourceId::Window(id), image());
+		}
+		assert_eq!(cache.len(), MAX_THUMBNAILS);
+		assert!(cache.get(SourceId::Window(0)).is_none());
+		assert!(
+			cache
+				.get(SourceId::Window((MAX_THUMBNAILS + 2) as u64))
+				.is_some()
+		);
+		// Re-uploading an existing id refreshes it without growing the cache.
+		cache.insert(&ctx, SourceId::Window(1), image());
+		assert_eq!(cache.len(), MAX_THUMBNAILS);
+		cache.clear();
+		assert_eq!(cache.len(), 0);
+	}
 
 	#[test]
 	fn stale_source_cannot_start_capture() {

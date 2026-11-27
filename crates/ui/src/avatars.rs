@@ -39,11 +39,13 @@ struct Animation {
 const EMOJI_TEXTURES: usize = 1024;
 const EMOJI_TEXTURE_BYTES: usize = 16 * 1024 * 1024;
 const TEXTURES: usize = 512;
-const TEXTURE_BYTES: usize = 64 * 1024 * 1024;
-const IDLE_TEXTURES: Duration = Duration::from_secs(60);
+// SereinK: smaller LRU bounds. Textures still visible are never evicted; idle ones are
+// re-decoded from the bounded disk cache when they are needed again.
+const TEXTURE_BYTES: usize = 48 * 1024 * 1024;
+const IDLE_TEXTURES: Duration = Duration::from_secs(30);
 const SOURCE_EDGE: usize = 128;
-const SOURCE_BYTES: usize = 48 * 1024 * 1024;
-const FIT_BYTES: usize = 16 * 1024 * 1024;
+const SOURCE_BYTES: usize = 24 * 1024 * 1024;
+const FIT_BYTES: usize = 8 * 1024 * 1024;
 const FITS_PER_IMAGE: usize = 4;
 /// Longest edge for string-keyed artwork: stickers, picker previews, banners and activity art.
 pub const EMBED_EDGE: u32 = 512;

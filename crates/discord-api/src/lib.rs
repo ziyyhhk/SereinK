@@ -12,6 +12,7 @@ pub mod external_assets;
 mod forum;
 mod gif_favorites;
 mod group_actions;
+mod guild_counts;
 mod guild_folders;
 mod interactions;
 pub mod login;
@@ -1446,6 +1447,14 @@ impl DiscordApi {
 				Some((base, settings)) => self.save_guild_folders(base, settings).await,
 				None => self.guild_folders().await,
 			}),
+			Command::GuildCounts { guild } => {
+				let counts = self.guild_counts(guild).await;
+				Event::GuildCounts {
+					guild,
+					members: counts.map(|(members, _)| members),
+					online: counts.map(|(_, online)| online),
+				}
+			}
 			Command::ChannelAction {
 				guild,
 				channel,

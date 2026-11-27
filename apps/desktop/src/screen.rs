@@ -75,6 +75,14 @@ struct SourceScan {
 	receive: mpsc::Receiver<Result<Vec<screen::Source>, &'static str>>,
 }
 
+/// One bounded batch of one-shot thumbnails. `None` ends the batch so a worker that captured
+/// nothing still releases its slot instead of being restarted every frame.
+struct ThumbnailScan {
+	generation: u64,
+	context: Option<(u64, Id, u64)>,
+	receive: mpsc::Receiver<Option<(screen::SourceId, image::RgbaImage)>>,
+}
+
 #[derive(Default)]
 pub(super) struct Screen {
 	pending: Option<Pending>,
@@ -82,6 +90,7 @@ pub(super) struct Screen {
 	closing: Option<Closing>,
 	retiring: Option<mpsc::Receiver<Result<(), Cow<'static, str>>>>,
 	source_scan: Option<SourceScan>,
+	thumbnail_scan: Option<ThumbnailScan>,
 	command: Option<Command>,
 	sequence: u64,
 	/// Owned when it carries a run-time detail such as a Windows error code.
@@ -102,7 +111,59 @@ impl Screen {
 		self.viewer_cue = false;
 		// Keep one in-flight OS enumeration tracked until it completes.
 		self.retire_live();
+		self.thumbnail_scan = None;
 		self.status = "Screen sharing stopped".into();
+	}
+
+	/// Loads one-shot picker thumbnails on one bounded worker. Only Windows has a GDI path;
+	/// other platforms keep their icons. The worker sends at most `MAX_THUMBNAILS` images plus
+	/// one end marker through a small channel, so nothing grows with the number of sources.
+	fn queue_thumbnails(
+		&mut self,
+		sources: &[screen::Source],
+		state: &State,
+		ctx: &egui::Context,
+		supported: bool,
+		context: Option<(u64, Id, u64)>,
+	) {
+		if !cfg!(target_os = "windows") || state.demo || !supported || self.thumbnail_scan.is_some()
+		{
+			return;
+		}
+		let wanted: Vec<screen::Source> = sources
+			.iter()
+			.take(ui::screen::MAX_THUMBNAILS)
+			.cloned()
+			.collect();
+		if wanted.is_empty() {
+			return;
+		}
+		let (send, receive) = mpsc::sync_channel(2);
+		let wake = ctx.clone();
+		match std::thread::Builder::new()
+			.name("screen-thumbnails".into())
+			.spawn(move || {
+				for source in wanted {
+					let Ok(image) = discord_voice::screen::thumbnail(&source) else {
+						continue;
+					};
+					if send.send(Some((source.id, image))).is_err() {
+						break;
+					}
+					wake.request_repaint();
+				}
+				let _ = send.send(None);
+				wake.request_repaint();
+			}) {
+			Ok(_) => {
+				self.thumbnail_scan = Some(ThumbnailScan {
+					generation: state.generation,
+					context,
+					receive,
+				});
+			}
+			Err(_) => note("thumbnail_scan", "worker could not start"),
+		}
 	}
 
 	fn retire_live(&mut self) {
@@ -268,6 +329,8 @@ impl Screen {
 			ui.screen.supported = false;
 			ui.screen.preview = None;
 			ui.screen.preview_paused = false;
+			ui.screen.thumbnails.clear();
+			self.thumbnail_scan = None;
 			ui.screen.capture_status = None;
 			return None;
 		}
@@ -279,6 +342,8 @@ impl Screen {
 		}
 		if !ui.screen.open && ui.screen.request.is_none() && self.context().is_none() {
 			ui.screen.sources.clear();
+			ui.screen.thumbnails.clear();
+			self.thumbnail_scan = None;
 			ui.screen.selected = None;
 		}
 
@@ -332,6 +397,22 @@ impl Screen {
 								.any(|source| source.id == *selected)
 						})
 						.or_else(|| ui.screen.sources.first().map(|source| source.id));
+					ui.screen.source_tab = if ui
+						.screen
+						.selected
+						.is_some_and(|id| matches!(id, screen::SourceId::Window(_)))
+					{
+						ui::screen::SourceTab::Applications
+					} else {
+						ui::screen::SourceTab::EntireScreen
+					};
+					self.queue_thumbnails(
+						&ui.screen.sources,
+						state,
+						ctx,
+						ui.screen.supported,
+						ui.screen.context,
+					);
 					self.status = if ui.screen.sources.is_empty() {
 						"No shareable screens or windows were found".into()
 					} else if cfg!(target_os = "linux") {
@@ -350,6 +431,24 @@ impl Screen {
 					self.status = "Screen source discovery stopped".into();
 					self.source_scan = None;
 				}
+				Err(mpsc::TryRecvError::Empty) => {}
+			}
+		}
+		if let Some(scan) = &self.thumbnail_scan {
+			let stale = scan.generation != state.generation
+				|| scan.context != ui.screen.context
+				|| !ui.screen.open;
+			match scan.receive.try_recv() {
+				Ok(_) if stale => self.thumbnail_scan = None,
+				Ok(Some((id, image))) => {
+					let image = egui::ColorImage::from_rgba_unmultiplied(
+						[image.width() as usize, image.height() as usize],
+						image.as_raw(),
+					);
+					ui.screen.thumbnails.insert(ctx, id, image);
+				}
+				Ok(None) | Err(mpsc::TryRecvError::Disconnected) => self.thumbnail_scan = None,
+				Err(mpsc::TryRecvError::Empty) if stale => self.thumbnail_scan = None,
 				Err(mpsc::TryRecvError::Empty) => {}
 			}
 		}

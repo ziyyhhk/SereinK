@@ -867,6 +867,21 @@ impl Connection {
                                 })));
                                 continue;
                             }
+                            // SereinK: a hover-triggered guild count read is a GET, not a write.
+                            // Without this branch it fell through to the single sequential
+                            // write queue and could hold its mutex (and rate-limit waits) in
+                            // front of the owner's next message send.
+                            if matches!(command, Command::GuildCounts { .. }) {
+                                let api = api.clone();
+                                let emit = emit.clone();
+                                let wake = wake.clone();
+                                tokio::spawn(async move {
+                                    let event = api.execute(command).await;
+                                    let _ = emit(event);
+                                    wake.request_repaint();
+                                });
+                                continue;
+                            }
                             if matches!(command,Command::Profile{..}) {
                                 drop(profile.take());
                                 let api=api.clone();let emit=emit.clone();let finished=finished.clone();let wake=wake.clone();

@@ -3672,6 +3672,8 @@ theme-editor-appearance-switch-editing = Düzenleme
 # Context: appearance_switch
 theme-editor-appearance-switch-light = Açık
 # Context: color_input
+theme-editor-color-input-alpha = Alfa: %0 saydam, %100 opak
+# Context: color_input
 theme-editor-color-input-use-rrggbb-or-rrggbbaa = #RRGGBB veya #RRGGBBAA kullanın
 # Context: color_override
 theme-editor-color-override-reset = Sıfırla
@@ -3767,6 +3769,8 @@ theme-editor-show-creator-name-is-required = Yaratıcının adı gerekli.
 # Context: show
 theme-editor-show-export-theme = Temayı dışa aktar
 # Context: show
+theme-editor-show-export-theme-local = Bu cihaza bir .serein-extension paket dosyası kaydeder. Dışa aktarma temayı yayınlamaz.
+# Context: show
 theme-editor-show-fill-area = Alanı doldur
 # Context: show
 theme-editor-show-fit-entire-image = Resmin tamamını sığdır
@@ -3774,6 +3778,12 @@ theme-editor-show-fit-entire-image = Resmin tamamını sığdır
 theme-editor-show-how-your-theme-appears-in-the-gallery = Temanızın galeride nasıl göründüğü.
 # Context: show
 theme-editor-show-image-opacity = Görüntü opaklığı
+# Context: show
+theme-editor-show-image-target = Görsel alanı
+# Context: show
+theme-editor-show-image-target-chat = Sohbet alanı
+# Context: show
+theme-editor-show-image-target-window = Tüm pencere
 # Context: show
 # Context: show
 theme-editor-show-license = Lisans
@@ -3785,6 +3795,20 @@ theme-editor-show-more-colors = Daha fazla renk
 theme-editor-show-only-share-images-you-own-or-have-permission-to-use = Yalnızca sahip olduğunuz veya kullanma izniniz olan görselleri paylaşın. Gerekli ilişkilendirmeyi koruyun.
 # Context: show
 theme-editor-show-override-the-default-appearance-setting-for-this-theme = Bu tema için varsayılan Görünüm ayarını geçersiz kılın.
+# Context: show
+theme-editor-show-preview-in-app = Uygulamada önizle
+# Context: show
+theme-editor-show-preview-in-app-explanation = Değişiklikler çalışan uygulamaya anında uygulanır. Bu yerel bir önizlemedir; kaydetmek için Kaydet ve uygula'yı kullanın.
+# Context: show
+theme-editor-show-publish-instructions = Pull request'te extensions/ altına dışa aktarılan .serein-extension paketini, kaynak kodu ve yeniden üretilebilir derleme yönergelerini ekleyin.
+# Context: show
+theme-editor-show-publish-issue-title = Tema kataloğu başvurusu
+# Context: show
+theme-editor-show-publish-note = Katalogda yayınlama, incelenmiş bir pull request gerektirir.
+# Context: show
+theme-editor-show-publish-opens-browser = GitHub'ı tarayıcıda önceden doldurulmuş bir istekle açar.
+# Context: show
+theme-editor-show-publish-theme = Temayı yayınla
 # Context: show
 theme-editor-show-requires-transparency-blur-in-appearance-then-an-app-restart = Görünümde Şeffaflık ve bulanıklık, ardından uygulamanın yeniden başlatılması gerekir.
 # Context: show

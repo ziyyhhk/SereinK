@@ -3672,6 +3672,8 @@ theme-editor-appearance-switch-editing = 編集
 # Context: appearance_switch
 theme-editor-appearance-switch-light = ライト
 # Context: color_input
+theme-editor-color-input-alpha = アルファ: 0% は透明、100% は不透明
+# Context: color_input
 theme-editor-color-input-use-rrggbb-or-rrggbbaa = #RRGGBB または #RRGGBBAA を使用してください
 # Context: color_override
 theme-editor-color-override-reset = リセット
@@ -3767,6 +3769,8 @@ theme-editor-show-creator-name-is-required = 作成者名は必須です。
 # Context: show
 theme-editor-show-export-theme = テーマのエクスポート
 # Context: show
+theme-editor-show-export-theme-local = このデバイスに .serein-extension パッケージファイルを保存します。エクスポートしてもテーマは公開されません。
+# Context: show
 theme-editor-show-fill-area = 塗りつぶし領域
 # Context: show
 theme-editor-show-fit-entire-image = 画像全体をフィットさせる
@@ -3774,6 +3778,12 @@ theme-editor-show-fit-entire-image = 画像全体をフィットさせる
 theme-editor-show-how-your-theme-appears-in-the-gallery = テーマがギャラリーにどのように表示されるか。
 # Context: show
 theme-editor-show-image-opacity = 画像の不透明度
+# Context: show
+theme-editor-show-image-target = 画像の適用範囲
+# Context: show
+theme-editor-show-image-target-chat = チャット領域
+# Context: show
+theme-editor-show-image-target-window = ウィンドウ全体
 # Context: show
 # Context: show
 theme-editor-show-license = ライセンス
@@ -3785,6 +3795,20 @@ theme-editor-show-more-colors = より多くの色
 theme-editor-show-only-share-images-you-own-or-have-permission-to-use = 自分が所有する画像、または使用許可を得ている画像のみを共有してください。必要な帰属を保持してください。
 # Context: show
 theme-editor-show-override-the-default-appearance-setting-for-this-theme = このテーマのデフォルトの外観設定をオーバーライドします。
+# Context: show
+theme-editor-show-preview-in-app = アプリでプレビュー
+# Context: show
+theme-editor-show-preview-in-app-explanation = 編集内容を実行中のアプリに適用します。これはローカルプレビューです。保存するには「保存して適用」を使用してください。
+# Context: show
+theme-editor-show-publish-instructions = エクスポートした .serein-extension パッケージ、ソース、再現可能なビルド手順をプルリクエストの extensions/ に添付してください。
+# Context: show
+theme-editor-show-publish-issue-title = テーマカタログへの登録申請
+# Context: show
+theme-editor-show-publish-note = カタログへの公開にはレビュー済みのプルリクエストが必要です。
+# Context: show
+theme-editor-show-publish-opens-browser = ブラウザで GitHub を開き、入力済みのリクエストを表示します。
+# Context: show
+theme-editor-show-publish-theme = テーマを公開
 # Context: show
 theme-editor-show-requires-transparency-blur-in-appearance-then-an-app-restart = 外観で透明性とぼかしを設定してからアプリを再起動する必要があります。
 # Context: show

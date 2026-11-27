@@ -3796,6 +3796,8 @@ theme-editor-appearance-switch-editing = Editing
 # Context: appearance_switch
 theme-editor-appearance-switch-light = Light
 # Context: color_input
+theme-editor-color-input-alpha = Alpha: 0% is transparent, 100% is opaque
+# Context: color_input
 theme-editor-color-input-use-rrggbb-or-rrggbbaa = Use #RRGGBB or #RRGGBBAA
 # Context: color_override
 theme-editor-color-override-reset = Reset
@@ -3891,6 +3893,8 @@ theme-editor-show-creator-name-is-required = Creator name is required.
 # Context: show
 theme-editor-show-export-theme = Export theme
 # Context: show
+theme-editor-show-export-theme-local = Saves a .serein-extension package file on this device. Exporting does not publish the theme.
+# Context: show
 theme-editor-show-fill-area = Fill area
 # Context: show
 theme-editor-show-fit-entire-image = Fit entire image
@@ -3898,6 +3902,12 @@ theme-editor-show-fit-entire-image = Fit entire image
 theme-editor-show-how-your-theme-appears-in-the-gallery = How your theme appears in the gallery.
 # Context: show
 theme-editor-show-image-opacity = Image opacity
+# Context: show
+theme-editor-show-image-target = Image area
+# Context: show
+theme-editor-show-image-target-chat = Chat area
+# Context: show
+theme-editor-show-image-target-window = Whole window
 # Context: show
 # Context: show
 theme-editor-show-license = License
@@ -3909,6 +3919,20 @@ theme-editor-show-more-colors = More colors
 theme-editor-show-only-share-images-you-own-or-have-permission-to-use = Only share images you own or have permission to use. Keep required attribution.
 # Context: show
 theme-editor-show-override-the-default-appearance-setting-for-this-theme = Override the default Appearance setting for this theme.
+# Context: show
+theme-editor-show-preview-in-app = Preview in app
+# Context: show
+theme-editor-show-preview-in-app-explanation = Apply edits to the running app as you make them. This is a local preview; use Save and apply to keep them.
+# Context: show
+theme-editor-show-publish-instructions = Attach the exported .serein-extension package, its source and reproducible build instructions under extensions/ in a pull request.
+# Context: show
+theme-editor-show-publish-issue-title = Theme catalog submission
+# Context: show
+theme-editor-show-publish-note = Catalog publication requires a reviewed pull request.
+# Context: show
+theme-editor-show-publish-opens-browser = Opens GitHub in your browser with a prefilled request.
+# Context: show
+theme-editor-show-publish-theme = Publish theme
 # Context: show
 theme-editor-show-requires-transparency-blur-in-appearance-then-an-app-restart = Requires Transparency & blur in Appearance, then an app restart.
 # Context: show

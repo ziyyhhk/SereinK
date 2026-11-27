@@ -3730,6 +3730,8 @@ theme-editor-appearance-switch-editing = 편집 중
 # Context: appearance_switch
 theme-editor-appearance-switch-light = 밝게
 # Context: color_input
+theme-editor-color-input-alpha = 알파: 0%는 투명하고 100%는 불투명합니다.
+# Context: color_input
 theme-editor-color-input-use-rrggbb-or-rrggbbaa = #RRGGBB 또는 #RRGGBBAA 사용
 # Context: color_override
 theme-editor-color-override-reset = 초기화
@@ -3825,6 +3827,8 @@ theme-editor-show-creator-name-is-required = 제작자 이름이 필요합니다
 # Context: show
 theme-editor-show-export-theme = 테마 내보내기
 # Context: show
+theme-editor-show-export-theme-local = 이 기기에 .serein-extension 패키지 파일을 저장합니다. 내보내기는 테마를 게시하지 않습니다.
+# Context: show
 theme-editor-show-fill-area = 영역 채우기
 # Context: show
 theme-editor-show-fit-entire-image = 전체 이미지 맞추기
@@ -3832,6 +3836,12 @@ theme-editor-show-fit-entire-image = 전체 이미지 맞추기
 theme-editor-show-how-your-theme-appears-in-the-gallery = 갤러리에 표시되는 테마의 모습입니다.
 # Context: show
 theme-editor-show-image-opacity = 이미지 불투명도
+# Context: show
+theme-editor-show-image-target = 이미지 적용 영역
+# Context: show
+theme-editor-show-image-target-chat = 채팅 영역
+# Context: show
+theme-editor-show-image-target-window = 창 전체
 # Context: show
 # Context: show
 theme-editor-show-license = 라이선스
@@ -3843,6 +3853,20 @@ theme-editor-show-more-colors = 색상 더 보기
 theme-editor-show-only-share-images-you-own-or-have-permission-to-use = 소유하거나 사용 허가를 받은 이미지만 공유하세요. 필요한 출처 표시를 유지하세요.
 # Context: show
 theme-editor-show-override-the-default-appearance-setting-for-this-theme = 이 테마의 기본 외관 설정을 재정의합니다.
+# Context: show
+theme-editor-show-preview-in-app = 앱에서 미리보기
+# Context: show
+theme-editor-show-preview-in-app-explanation = 편집 내용을 실행 중인 앱에 즉시 적용합니다. 로컬 미리보기이며, 저장하려면 저장 및 적용을 사용하세요.
+# Context: show
+theme-editor-show-publish-instructions = 내보낸 .serein-extension 패키지와 소스 및 재현 가능한 빌드 지침을 풀 리퀘스트의 extensions/ 아래에 첨부하세요.
+# Context: show
+theme-editor-show-publish-issue-title = 테마 카탈로그 등록 요청
+# Context: show
+theme-editor-show-publish-note = 카탈로그에 게시하려면 검토된 풀 리퀘스트가 필요합니다.
+# Context: show
+theme-editor-show-publish-opens-browser = 브라우저에서 GitHub를 열고 요청 내용을 미리 채웁니다.
+# Context: show
+theme-editor-show-publish-theme = 테마 게시
 # Context: show
 theme-editor-show-requires-transparency-blur-in-appearance-then-an-app-restart = 외관에서 투명도 및 흐림 효과를 켠 후 앱을 다시 시작해야 합니다.
 # Context: show

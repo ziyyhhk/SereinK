@@ -3787,6 +3787,8 @@ theme-editor-appearance-switch-editing = Chỉnh sửa
 # Context: appearance_switch
 theme-editor-appearance-switch-light = Ánh sáng
 # Context: color_input
+theme-editor-color-input-alpha = Alpha: 0% là trong suốt, 100% là không trong suốt
+# Context: color_input
 theme-editor-color-input-use-rrggbb-or-rrggbbaa = Sử dụng #RRGGBB hoặc #RRGGBBAA
 # Context: color_override
 theme-editor-color-override-reset = Đặt lại
@@ -3882,6 +3884,8 @@ theme-editor-show-creator-name-is-required = Tên người sáng tạo là bắt
 # Context: show
 theme-editor-show-export-theme = Xuất chủ đề
 # Context: show
+theme-editor-show-export-theme-local = Lưu tệp gói .serein-extension vào thiết bị này. Xuất không công bố chủ đề.
+# Context: show
 theme-editor-show-fill-area = Điền vào khu vực
 # Context: show
 theme-editor-show-fit-entire-image = Phù hợp với toàn bộ hình ảnh
@@ -3889,6 +3893,12 @@ theme-editor-show-fit-entire-image = Phù hợp với toàn bộ hình ảnh
 theme-editor-show-how-your-theme-appears-in-the-gallery = Cách chủ đề của bạn xuất hiện trong thư viện.
 # Context: show
 theme-editor-show-image-opacity = Độ mờ của hình ảnh
+# Context: show
+theme-editor-show-image-target = Khu vực áp dụng hình ảnh
+# Context: show
+theme-editor-show-image-target-chat = Khu vực trò chuyện
+# Context: show
+theme-editor-show-image-target-window = Toàn bộ cửa sổ
 # Context: show
 # Context: show
 theme-editor-show-license = Giấy phép
@@ -3900,6 +3910,20 @@ theme-editor-show-more-colors = Nhiều màu sắc hơn
 theme-editor-show-only-share-images-you-own-or-have-permission-to-use = Chỉ chia sẻ hình ảnh bạn sở hữu hoặc được phép sử dụng. Giữ thuộc tính bắt buộc.
 # Context: show
 theme-editor-show-override-the-default-appearance-setting-for-this-theme = Ghi đè cài đặt Giao diện mặc định cho chủ đề này.
+# Context: show
+theme-editor-show-preview-in-app = Xem trước trong ứng dụng
+# Context: show
+theme-editor-show-preview-in-app-explanation = Thay đổi được áp dụng ngay vào ứng dụng đang chạy. Đây là bản xem trước cục bộ; dùng Lưu và áp dụng để giữ lại.
+# Context: show
+theme-editor-show-publish-instructions = Trong pull request, thêm gói .serein-extension đã xuất, mã nguồn và hướng dẫn xây dựng có thể lặp lại trong extensions/.
+# Context: show
+theme-editor-show-publish-issue-title = Gửi chủ đề vào danh mục
+# Context: show
+theme-editor-show-publish-note = Việc công bố trong danh mục cần một pull request đã được xem xét.
+# Context: show
+theme-editor-show-publish-opens-browser = Mở GitHub trong trình duyệt với yêu cầu được điền sẵn.
+# Context: show
+theme-editor-show-publish-theme = Công bố chủ đề
 # Context: show
 theme-editor-show-requires-transparency-blur-in-appearance-then-an-app-restart = Yêu cầu Độ trong suốt và độ mờ trong Giao diện, sau đó khởi động lại ứng dụng.
 # Context: show

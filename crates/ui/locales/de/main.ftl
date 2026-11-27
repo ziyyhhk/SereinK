@@ -3674,6 +3674,8 @@ theme-editor-appearance-switch-editing = Bearbeitung
 # Context: appearance_switch
 theme-editor-appearance-switch-light = Hell
 # Context: color_input
+theme-editor-color-input-alpha = Alpha: 0 % ist transparent, 100 % ist deckend
+# Context: color_input
 theme-editor-color-input-use-rrggbb-or-rrggbbaa = Verwenden Sie #RRGGBB oder #RRGGBBAA
 # Context: color_override
 theme-editor-color-override-reset = Zurücksetzen
@@ -3769,6 +3771,8 @@ theme-editor-show-creator-name-is-required = Der Name des Erstellers ist erforde
 # Context: show
 theme-editor-show-export-theme = Thema exportieren
 # Context: show
+theme-editor-show-export-theme-local = Speichert eine .serein-extension-Paketdatei auf diesem Gerät. Beim Exportieren wird das Theme nicht veröffentlicht.
+# Context: show
 theme-editor-show-fill-area = Bereich füllen
 # Context: show
 theme-editor-show-fit-entire-image = Gesamtes Bild anpassen
@@ -3776,6 +3780,12 @@ theme-editor-show-fit-entire-image = Gesamtes Bild anpassen
 theme-editor-show-how-your-theme-appears-in-the-gallery = Wie Ihr Thema in der Galerie angezeigt wird.
 # Context: show
 theme-editor-show-image-opacity = Bildopazität
+# Context: show
+theme-editor-show-image-target = Bildbereich
+# Context: show
+theme-editor-show-image-target-chat = Chatbereich
+# Context: show
+theme-editor-show-image-target-window = Ganzes Fenster
 # Context: show
 # Context: show
 theme-editor-show-license = Lizenz
@@ -3787,6 +3797,20 @@ theme-editor-show-more-colors = Mehr Farben
 theme-editor-show-only-share-images-you-own-or-have-permission-to-use = Geben Sie nur Bilder weiter, die Ihnen gehören oder zu deren Verwendung Sie berechtigt sind. Behalten Sie die erforderliche Quellenangabe bei.
 # Context: show
 theme-editor-show-override-the-default-appearance-setting-for-this-theme = Überschreiben Sie die Standardeinstellung für das Erscheinungsbild dieses Themas.
+# Context: show
+theme-editor-show-preview-in-app = In der App Vorschau
+# Context: show
+theme-editor-show-preview-in-app-explanation = Änderungen werden sofort in der laufenden App angezeigt. Dies ist eine lokale Vorschau; zum Speichern "Speichern und anwenden" verwenden.
+# Context: show
+theme-editor-show-publish-instructions = Füge das exportierte .serein-extension-Paket, den Quellcode und reproduzierbare Build-Anweisungen in einem Pull Request unter extensions/ hinzu.
+# Context: show
+theme-editor-show-publish-issue-title = Einreichung für den Theme-Katalog
+# Context: show
+theme-editor-show-publish-note = Die Veröffentlichung im Katalog erfordert einen geprüften Pull Request.
+# Context: show
+theme-editor-show-publish-opens-browser = Öffnet GitHub im Browser mit einem vorbefüllten Antrag.
+# Context: show
+theme-editor-show-publish-theme = Theme veröffentlichen
 # Context: show
 theme-editor-show-requires-transparency-blur-in-appearance-then-an-app-restart = Erfordert Transparenz und Unschärfe im Erscheinungsbild und anschließend einen Neustart der App.
 # Context: show

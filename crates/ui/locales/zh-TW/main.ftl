@@ -3705,6 +3705,8 @@ theme-editor-appearance-switch-editing = 編輯中
 # Context: appearance_switch
 theme-editor-appearance-switch-light = 淺色
 # Context: color_input
+theme-editor-color-input-alpha = 透明度：0% 為透明，100% 為不透明
+# Context: color_input
 theme-editor-color-input-use-rrggbb-or-rrggbbaa = 請使用 #RRGGBB 或 #RRGGBBAA
 # Context: color_override
 theme-editor-color-override-reset = 重設
@@ -3800,6 +3802,8 @@ theme-editor-show-creator-name-is-required = 需要填寫建立者名稱。
 # Context: show
 theme-editor-show-export-theme = 匯出主題
 # Context: show
+theme-editor-show-export-theme-local = 將 .serein-extension 套件檔儲存到本機。匯出不會發佈主題。
+# Context: show
 theme-editor-show-fill-area = 填滿區域
 # Context: show
 theme-editor-show-fit-entire-image = 顯示整張圖片
@@ -3807,6 +3811,12 @@ theme-editor-show-fit-entire-image = 顯示整張圖片
 theme-editor-show-how-your-theme-appears-in-the-gallery = 主題在圖庫中的呈現方式。
 # Context: show
 theme-editor-show-image-opacity = 圖片不透明度
+# Context: show
+theme-editor-show-image-target = 圖片套用範圍
+# Context: show
+theme-editor-show-image-target-chat = 聊天區域
+# Context: show
+theme-editor-show-image-target-window = 整個視窗
 # Context: show
 # Context: show
 theme-editor-show-license = 授權條款
@@ -3818,6 +3828,20 @@ theme-editor-show-more-colors = 更多顏色
 theme-editor-show-only-share-images-you-own-or-have-permission-to-use = 只分享你擁有或獲准使用的圖片，並保留必要的出處標示。
 # Context: show
 theme-editor-show-override-the-default-appearance-setting-for-this-theme = 這個主題會覆寫「外觀」的預設設定。
+# Context: show
+theme-editor-show-preview-in-app = 在應用程式中預覽
+# Context: show
+theme-editor-show-preview-in-app-explanation = 編輯內容會即時套用到執行中的應用程式。這只是本機預覽；請使用「儲存並套用」來保留變更。
+# Context: show
+theme-editor-show-publish-instructions = 在拉取請求的 extensions/ 中附上匯出的 .serein-extension 套件、原始碼與可重現的建置說明。
+# Context: show
+theme-editor-show-publish-issue-title = 主題目錄提交
+# Context: show
+theme-editor-show-publish-note = 發佈至目錄需要經過審核的拉取請求。
+# Context: show
+theme-editor-show-publish-opens-browser = 在瀏覽器中開啟 GitHub，並預先填入請求內容。
+# Context: show
+theme-editor-show-publish-theme = 發佈主題
 # Context: show
 theme-editor-show-requires-transparency-blur-in-appearance-then-an-app-restart = 需在「外觀」開「透明度與模糊」，並重啟應用。
 # Context: show

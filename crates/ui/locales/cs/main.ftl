@@ -3705,6 +3705,8 @@ theme-editor-appearance-switch-editing = Editace
 # Context: appearance_switch
 theme-editor-appearance-switch-light = Světlý
 # Context: color_input
+theme-editor-color-input-alpha = Alfa: 0 % je průhledná, 100 % je neprůhledná
+# Context: color_input
 theme-editor-color-input-use-rrggbb-or-rrggbbaa = Použijte #RRGGBB nebo #RRGGBBAA
 # Context: color_override
 theme-editor-color-override-reset = Resetovat
@@ -3800,6 +3802,8 @@ theme-editor-show-creator-name-is-required = Jméno tvůrce je povinné.
 # Context: show
 theme-editor-show-export-theme = Export motivu
 # Context: show
+theme-editor-show-export-theme-local = Uloží soubor balíčku .serein-extension do tohoto zařízení. Export téma nezveřejní.
+# Context: show
 theme-editor-show-fill-area = Vyplňte oblast
 # Context: show
 theme-editor-show-fit-entire-image = Přizpůsobit celý obrázek
@@ -3807,6 +3811,12 @@ theme-editor-show-fit-entire-image = Přizpůsobit celý obrázek
 theme-editor-show-how-your-theme-appears-in-the-gallery = Jak se váš motiv zobrazuje v galerii.
 # Context: show
 theme-editor-show-image-opacity = Neprůhlednost obrazu
+# Context: show
+theme-editor-show-image-target = Oblast obrázku
+# Context: show
+theme-editor-show-image-target-chat = Oblast chatu
+# Context: show
+theme-editor-show-image-target-window = Celé okno
 # Context: show
 # Context: show
 theme-editor-show-license = Licence
@@ -3818,6 +3828,20 @@ theme-editor-show-more-colors = Více barev
 theme-editor-show-only-share-images-you-own-or-have-permission-to-use = Sdílejte pouze obrázky, které vlastníte nebo máte oprávnění k použití. Ponechte požadovanou atribuci.
 # Context: show
 theme-editor-show-override-the-default-appearance-setting-for-this-theme = Přepsat výchozí nastavení vzhledu pro tento motiv.
+# Context: show
+theme-editor-show-preview-in-app = Náhled v aplikaci
+# Context: show
+theme-editor-show-preview-in-app-explanation = Změny se okamžitě projeví v běžící aplikaci. Jde o místní náhled; uložte je pomocí Uložit a použít.
+# Context: show
+theme-editor-show-publish-instructions = Do pull requestu přidejte pod extensions/ exportovaný balíček .serein-extension, zdrojový kód a reprodukovatelné pokyny k sestavení.
+# Context: show
+theme-editor-show-publish-issue-title = Návrh na zařazení tématu do katalogu
+# Context: show
+theme-editor-show-publish-note = Zveřejnění v katalogu vyžaduje schválený pull request.
+# Context: show
+theme-editor-show-publish-opens-browser = Otevře GitHub v prohlížeči s předvyplněnou žádostí.
+# Context: show
+theme-editor-show-publish-theme = Zveřejnit téma
 # Context: show
 theme-editor-show-requires-transparency-blur-in-appearance-then-an-app-restart = Vyžaduje průhlednost a rozmazání ve vzhledu a poté restartování aplikace.
 # Context: show

@@ -3705,6 +3705,8 @@ theme-editor-appearance-switch-editing = 编辑中
 # Context: appearance_switch
 theme-editor-appearance-switch-light = 浅色
 # Context: color_input
+theme-editor-color-input-alpha = 透明度：0% 为透明，100% 为不透明
+# Context: color_input
 theme-editor-color-input-use-rrggbb-or-rrggbbaa = 请使用 #RRGGBB 或 #RRGGBBAA
 # Context: color_override
 theme-editor-color-override-reset = 重置
@@ -3800,6 +3802,8 @@ theme-editor-show-creator-name-is-required = 创作者名称必填。
 # Context: show
 theme-editor-show-export-theme = 导出主题
 # Context: show
+theme-editor-show-export-theme-local = 将 .serein-extension 包文件保存到本机。导出不会发布主题。
+# Context: show
 theme-editor-show-fill-area = 填充区域
 # Context: show
 theme-editor-show-fit-entire-image = 显示完整图片
@@ -3807,6 +3811,12 @@ theme-editor-show-fit-entire-image = 显示完整图片
 theme-editor-show-how-your-theme-appears-in-the-gallery = 主题在图库中的显示效果。
 # Context: show
 theme-editor-show-image-opacity = 图片不透明度
+# Context: show
+theme-editor-show-image-target = 图片应用区域
+# Context: show
+theme-editor-show-image-target-chat = 聊天区域
+# Context: show
+theme-editor-show-image-target-window = 整个窗口
 # Context: show
 # Context: show
 theme-editor-show-license = 许可
@@ -3818,6 +3828,20 @@ theme-editor-show-more-colors = 更多颜色
 theme-editor-show-only-share-images-you-own-or-have-permission-to-use = 只分享你拥有或获准使用的图片，并保留必要的署名。
 # Context: show
 theme-editor-show-override-the-default-appearance-setting-for-this-theme = 此主题会覆盖「外观」的默认设置。
+# Context: show
+theme-editor-show-preview-in-app = 在应用中预览
+# Context: show
+theme-editor-show-preview-in-app-explanation = 编辑内容会即时应用到正在运行的应用。这只是本地预览；请使用“保存并应用”来保留更改。
+# Context: show
+theme-editor-show-publish-instructions = 在拉取请求的 extensions/ 中附上导出的 .serein-extension 包、源代码和可复现的构建说明。
+# Context: show
+theme-editor-show-publish-issue-title = 主题目录提交
+# Context: show
+theme-editor-show-publish-note = 发布到目录需要经过审核的拉取请求。
+# Context: show
+theme-editor-show-publish-opens-browser = 在浏览器中打开 GitHub，并预填请求内容。
+# Context: show
+theme-editor-show-publish-theme = 发布主题
 # Context: show
 theme-editor-show-requires-transparency-blur-in-appearance-then-an-app-restart = 需在「外观」开启「透明度与模糊」，并重启应用。
 # Context: show

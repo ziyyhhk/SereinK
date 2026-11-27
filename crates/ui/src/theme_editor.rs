@@ -564,18 +564,52 @@ impl ThemeEditor {
 								background.opacity = 100;
 								background.sections = Some(SectionOpacity::default());
 								changed = true;
-							} else {
-								changed |= design::slider_row(
-									ui,
-									"theme-editor-show-image-opacity",
-									None,
-									&mut background.opacity,
-									0..=100,
-									"%",
-								)
-								.changed();
 							}
 						}
+						changed |= design::slider_row(
+							ui,
+							"theme-editor-show-image-opacity",
+							None,
+							&mut background.opacity,
+							0..=100,
+							"%",
+						)
+						.changed();
+						changed |= row(ui, "theme-editor-show-image-target", |ui| {
+							let mut changed = false;
+							crate::design::Select::from_id_salt("image-target")
+								.selected_text(crate::i18n::translate_if_key(
+									&(match background.target {
+										BackgroundTarget::Window => crate::i18n::translate(
+											"theme-editor-show-image-target-window",
+										),
+										BackgroundTarget::Chat => crate::i18n::translate(
+											"theme-editor-show-image-target-chat",
+										),
+									}),
+								))
+								.show_ui(ui, |ui| {
+									changed |= ui
+										.selectable_value(
+											&mut background.target,
+											BackgroundTarget::Window,
+											crate::i18n::translate(
+												"theme-editor-show-image-target-window",
+											),
+										)
+										.changed();
+									changed |= ui
+										.selectable_value(
+											&mut background.target,
+											BackgroundTarget::Chat,
+											crate::i18n::translate(
+												"theme-editor-show-image-target-chat",
+											),
+										)
+										.changed();
+								});
+							changed
+						});
 						changed |= row(ui, "Image fit", |ui| {
 							let mut changed = false;
 							crate::design::Select::from_id_salt("image-fit")
@@ -687,6 +721,7 @@ impl ThemeEditor {
 							"theme-editor-show-additional-colors-app-controls-and-sharing-details",
 						)),
 					);
+					let mut preview_just_enabled = false;
 					{
 						let theme = self
 							.package
@@ -838,6 +873,20 @@ impl ThemeEditor {
 										changed = true;
 									}
 								}
+								ui.add_space(8.0);
+								design::card_divider(ui);
+								let mut preview = self.preview;
+								if design::switch(
+									ui,
+									"theme-editor-show-preview-in-app",
+									Some("theme-editor-show-preview-in-app-explanation"),
+									&mut preview,
+								)
+								.changed()
+								{
+									self.preview = preview;
+									preview_just_enabled = preview;
+								}
 							});
 						}
 						ui.add_space(12.0);
@@ -891,6 +940,9 @@ impl ThemeEditor {
 								}
 							});
 						}
+					}
+					if preview_just_enabled {
+						requests.push(self.preview_request());
 					}
 					ui.add_space(12.0);
 					design::section(
@@ -985,6 +1037,31 @@ impl ThemeEditor {
 								self.validation_error = Some((tab, message));
 							}
 						}
+						design::hint(
+							ui,
+							&crate::i18n::translate("theme-editor-show-export-theme-local"),
+						);
+						ui.add_space(8.0);
+						if dialog::action(
+							ui,
+							"theme-editor-show-publish-theme",
+							dialog::Action::Outline,
+						)
+						.clicked()
+						{
+							ui.ctx()
+								.open_url(egui::OpenUrl::new_tab(publish_request_url(
+									&self.package.manifest,
+								)));
+						}
+						design::hint(
+							ui,
+							&crate::i18n::translate("theme-editor-show-publish-note"),
+						);
+						design::hint(
+							ui,
+							&crate::i18n::translate("theme-editor-show-publish-opens-browser"),
+						);
 					});
 				}
 			}
@@ -1502,6 +1579,39 @@ fn hex(color: egui::Color32) -> String {
 	let [r, g, b, a] = color.to_srgba_unmultiplied();
 	format!("#{r:02X}{g:02X}{b:02X}{a:02X}")
 }
+/// Prefilled GitHub request for catalog publication. This only builds text; the browser opens it
+/// when the user activates the Publish button, and no success is claimed in the editor.
+fn publish_request_url(manifest: &Manifest) -> String {
+	let title = format!(
+		"{}: {}",
+		crate::i18n::translate("theme-editor-show-publish-issue-title"),
+		manifest.name
+	);
+	let body = format!(
+		"{}\n\n{}: {}\n{}: {}\n{}: {}\n{}: {}\n{}: {}",
+		crate::i18n::translate("theme-editor-show-publish-instructions"),
+		crate::i18n::translate("theme-editor-show-theme-name"),
+		manifest.name,
+		crate::i18n::translate("theme-editor-show-version"),
+		manifest.version,
+		crate::i18n::translate("theme-editor-show-created-by"),
+		manifest.author,
+		crate::i18n::translate("theme-editor-show-license"),
+		manifest.license,
+		crate::i18n::translate("theme-editor-show-source-url"),
+		if manifest.source.is_empty() {
+			"-".to_owned()
+		} else {
+			manifest.source.clone()
+		},
+	);
+	url::Url::parse_with_params(
+		"https://github.com/ViceVerse-cz/Serein/issues/new",
+		&[("title", title.as_str()), ("body", body.as_str())],
+	)
+	.map(|url| url.to_string())
+	.unwrap_or_else(|_| "https://github.com/ViceVerse-cz/Serein/issues/new".to_owned())
+}
 fn colors(p: design::Palette) -> [(&'static str, egui::Color32); 18] {
 	[
 		("base", p.base),
@@ -1526,19 +1636,20 @@ fn colors(p: design::Palette) -> [(&'static str, egui::Color32); 18] {
 }
 fn color_input(ui: &mut egui::Ui, value: &mut String) -> bool {
 	ui.allocate_ui_with_layout(
-		egui::vec2(180.0, 42.0),
+		egui::vec2(248.0, 42.0),
 		egui::Layout::left_to_right(egui::Align::Center),
 		|ui| {
 			let mut color = extensions::parse_color(value)
 				.map(rgba)
 				.unwrap_or(egui::Color32::TRANSPARENT);
-			let mut changed = ui.color_edit_button_srgba(&mut color).changed();
-			if changed {
+			let color_changed = ui.color_edit_button_srgba(&mut color).changed();
+			if color_changed {
 				*value = hex(color);
 			}
+			let mut changed = color_changed;
 			changed |= ui
 				.allocate_ui_with_layout(
-					egui::vec2(132.0, 42.0),
+					egui::vec2(96.0, 42.0),
 					egui::Layout::left_to_right(egui::Align::Center),
 					|ui| {
 						design::input(
@@ -1552,6 +1663,25 @@ fn color_input(ui: &mut egui::Ui, value: &mut String) -> bool {
 					},
 				)
 				.inner;
+			let parsed = extensions::parse_color(value).ok();
+			let mut alpha = parsed.map_or(100, |[_, _, _, a]| (u16::from(a) * 100 + 127) / 255);
+			let alpha_response = ui
+				.add(
+					egui::DragValue::new(&mut alpha)
+						.range(0..=100)
+						.speed(1.0)
+						.prefix("A")
+						.suffix("%")
+						.update_while_editing(false),
+				)
+				.on_hover_text(crate::i18n::translate("theme-editor-color-input-alpha"));
+			if alpha_response.changed()
+				&& let Some([r, g, b, _]) = parsed
+			{
+				let a = ((u16::from(alpha) * 255 + 50) / 100) as u8;
+				*value = format!("#{r:02X}{g:02X}{b:02X}{a:02X}");
+				changed = true;
+			}
 			if extensions::parse_color(value).is_err() {
 				let (rect, response) =
 					ui.allocate_exact_size(egui::Vec2::splat(16.0), egui::Sense::hover());

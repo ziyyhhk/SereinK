@@ -296,6 +296,19 @@ fn guild_voice(
 		.filter(move |entry| entry.guild == guild && (!streaming || entry.participant.streaming))
 }
 
+/// Thousands separators so large server populations stay readable on one line.
+fn grouped(value: u32) -> String {
+	let digits = value.to_string();
+	let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+	for (index, digit) in digits.chars().enumerate() {
+		if index > 0 && (digits.len() - index) % 3 == 0 {
+			out.push(',');
+		}
+		out.push(digit);
+	}
+	out
+}
+
 impl MessagingUi {
 	fn guild_rail_name(&mut self, response: &egui::Response, state: &State, guild: &model::Guild) {
 		let count = state.guild_count(guild.id);
@@ -320,14 +333,14 @@ impl MessagingUi {
 					&& (response.contains_pointer() || response.hovered() || response.has_focus()),
 			)
 			.gap(8.0)
-			.width(200.0)
+			.width(280.0)
 			.interactable(false)
 			.show(|ui| {
 				ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
 				ui.label(design::semibold(ui, &guild.name, 14.0));
 				if let Some(count) = count {
-					let online = count.online.to_string();
-					let members = count.members.to_string();
+					let online = grouped(count.online);
+					let members = grouped(count.members);
 					ui.label(crate::i18n::translate_args(
 						"guild-rail-counts",
 						&[("online", &online), ("members", &members)],

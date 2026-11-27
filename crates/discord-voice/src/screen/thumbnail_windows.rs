@@ -6,14 +6,13 @@
 
 use crate::screen::{Source, SourceId};
 use std::mem::size_of;
-use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Gdi::{
 	BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleBitmap, CreateCompatibleDC, DIB_RGB_COLORS,
 	DeleteDC, DeleteObject, GetDC, GetDIBits, GetMonitorInfoW, HBITMAP, HDC, HGDIOBJ, HMONITOR,
 	MONITORINFO, ReleaseDC, SRCCOPY, SelectObject, StretchBlt,
 };
-use windows::Win32::Storage::Xps::{PRINT_WINDOW_FLAGS, PrintWindow};
-
+use windows::Win32::UI::WindowsAndMessaging::{GetWindowRect, IsIconic};
 /// Thumbnail size uploaded to the picker. Bounds both the cache and the texture upload.
 const THUMB_WIDTH: u32 = 320;
 const THUMB_HEIGHT: u32 = 180;
@@ -21,8 +20,6 @@ const THUMB_HEIGHT: u32 = 180;
 /// the picker already has an icon to fall back to.
 const MAX_SOURCE_WIDTH: u32 = 3840;
 const MAX_SOURCE_HEIGHT: u32 = 2160;
-/// `PW_RENDERFULLCONTENT`: include DirectComposition content where the OS supports it.
-const RENDER_FULL_CONTENT: PRINT_WINDOW_FLAGS = PRINT_WINDOW_FLAGS(2);
 
 struct Dc(HDC);
 
@@ -194,21 +191,36 @@ fn display(id: u64) -> Result<image::RgbaImage, &'static str> {
 	read_surface(&small, THUMB_WIDTH, THUMB_HEIGHT)
 }
 
-fn window(id: u64, width: u32, height: u32) -> Result<image::RgbaImage, &'static str> {
+/// SereinK: capture the window's *visible* rectangle from the desktop, not `PrintWindow`.
+/// PrintWindow returns false or a black frame for most DirectComposition/Chromium and game
+/// windows on current Windows, which left the picker showing only icons. A desktop blit of the
+/// window rect shows exactly what the owner would see, and costs one small GDI copy.
+fn window(id: u64, _width: u32, _height: u32) -> Result<image::RgbaImage, &'static str> {
 	if id == 0 {
 		return Err("Window is unavailable");
 	}
 	let hwnd = HWND(id as usize as *mut core::ffi::c_void);
-	let full = memory_surface(width, height)?;
-	// SAFETY: `hwnd` came from the enumerated window and `full.dc` owns a bitmap of its
-	// reported size. PrintWindow draws one frame into that bitmap; it does not start a
-	// Graphics Capture session or retain the window.
-	let printed = unsafe { PrintWindow(hwnd, full.dc.0, RENDER_FULL_CONTENT) };
-	if !printed.as_bool() {
-		return Err("Window thumbnail could not be captured");
+	// SAFETY: the handle came from enumeration and is only queried, never retained.
+	if unsafe { IsIconic(hwnd) }.as_bool() {
+		return Err("Minimized windows have no visible thumbnail");
+	}
+	let mut rect = RECT::default();
+	// SAFETY: `rect` is a live, sized struct owned by this call.
+	if !unsafe { GetWindowRect(hwnd, &mut rect) }.as_bool() {
+		return Err("Window is no longer available");
+	}
+	let width = (rect.right - rect.left).max(0) as u32;
+	let height = (rect.bottom - rect.top).max(0) as u32;
+	if width == 0 || height == 0 || width > MAX_SOURCE_WIDTH || height > MAX_SOURCE_HEIGHT {
+		return Err("Window has no shareable area");
 	}
 	let small = memory_surface(THUMB_WIDTH, THUMB_HEIGHT)?;
-	// SAFETY: both DCs are live and the source is the full-size surface just printed.
+	// SAFETY: a null HWND returns the desktop DC spanning all monitors; it is released below.
+	let screen = unsafe { GetDC(None) };
+	if screen.0.is_null() {
+		return Err("Screen device context is unavailable");
+	}
+	// SAFETY: both DCs are live and the coordinates came from GetWindowRect.
 	let copied = unsafe {
 		StretchBlt(
 			small.dc.0,
@@ -216,16 +228,20 @@ fn window(id: u64, width: u32, height: u32) -> Result<image::RgbaImage, &'static
 			0,
 			THUMB_WIDTH as i32,
 			THUMB_HEIGHT as i32,
-			Some(full.dc.0),
-			0,
-			0,
+			Some(screen),
+			rect.left,
+			rect.top,
 			width as i32,
 			height as i32,
 			SRCCOPY,
 		)
 	};
+	// SAFETY: release the desktop DC acquired above.
+	unsafe {
+		let _ = ReleaseDC(None, screen);
+	}
 	if !copied.as_bool() {
-		return Err("Window thumbnail could not be scaled");
+		return Err("Window thumbnail could not be read");
 	}
 	let image = read_surface(&small, THUMB_WIDTH, THUMB_HEIGHT)?;
 	if blank(&image) {

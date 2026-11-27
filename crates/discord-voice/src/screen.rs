@@ -169,6 +169,9 @@ impl Worker {
 			.spawn(move || {
 				// Declared first so it is released last, after the pipeline and encoder.
 				let _teardown = teardown;
+				// SereinK: sharing must never outrank painting; yield to the UI thread on a
+				// machine that has too few cores to run both at full speed.
+				lower_priority();
 				// The MFT event poll and capture pacing sleep 1 ms at a time.
 				let _resolution = crate::timer::Resolution::acquire();
 				let finished_ready = worker_ready.clone();
@@ -377,20 +380,12 @@ fn encode_loop(
 					slot.take();
 				}
 			} else {
-				let image = preview_frame(frame)?;
-				if let Ok(mut slot) = preview.try_lock() {
-					*slot = Some(image);
-				}
-				wake();
+				push_preview(preview, frame, wake)?;
 			}
 		} else if resumed && let Some(frame) = &latest_frame {
 			// A change-driven capture does not emit again while the picture is still.
 			// The encode path already kept that frame.
-			let image = preview_frame(frame)?;
-			if let Ok(mut slot) = preview.try_lock() {
-				*slot = Some(image);
-			}
-			wake();
+			push_preview(preview, frame, wake)?;
 		}
 		let encode = retain_screen_frame(
 			&mut latest_frame,
@@ -524,13 +519,26 @@ impl ScreenEncoder {
 		.ok();
 		#[cfg(target_os = "windows")]
 		let hardware = crate::video_encode::hardware::Encoder::new(config).ok();
-		let software = if hardware.is_none() {
-			Some(encoder(settings, bitrate)?)
-		} else {
+		let hardware_active = hardware.is_some();
+		let software = if hardware_active {
 			None
+		} else {
+			Some(encoder(settings, bitrate)?)
 		};
+		// SereinK: name the path once per process, like the GPU adapter line.
+		static REPORTED: AtomicBool = AtomicBool::new(false);
+		if !REPORTED.swap(true, Ordering::Relaxed) {
+			eprintln!(
+				"[Serein] screen share encoder: {}",
+				if hardware_active {
+					"hardware H.264"
+				} else {
+					"software OpenH264"
+				}
+			);
+		}
 		Ok(Self {
-			diagnostics: crate::diagnostics::EncoderRegistration::new(true, hardware.is_some()),
+			diagnostics: crate::diagnostics::EncoderRegistration::new(true, hardware_active),
 			software,
 			i420: Vec::new(),
 			hardware,
@@ -663,8 +671,34 @@ pub(super) fn encoder(settings: Settings, bitrate: u32) -> Result<Encoder, &'sta
 		.map_err(|_| "Screen video encoder is unavailable")
 }
 
+/// SereinK: drop this worker below the UI thread's priority so sharing cannot starve painting.
+/// A no-op on platforms without a simple thread-priority call.
+#[allow(unsafe_code)]
+fn lower_priority() {
+	#[cfg(target_os = "windows")]
+	{
+		use windows::Win32::System::Threading::{
+			GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL,
+		};
+		// SAFETY: `GetCurrentThread` returns a pseudo-handle valid for the calling thread.
+		unsafe {
+			let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+		}
+	}
+	#[cfg(all(unix, not(target_os = "macos")))]
+	{
+		// SAFETY: adjusting own scheduling priority; a failure just keeps the current one.
+		unsafe {
+			libc::nice(5);
+		}
+	}
+}
+
 fn encoder_threads() -> u16 {
-	std::thread::available_parallelism().map_or(2, |count| count.get().clamp(2, 8) as u16)
+	// SereinK: leave a core for capture, the UI and the transport; a saturated low-core CPU
+	// stalls the whole app during a share. Never ask OpenH264 for more than three threads.
+	let cores = std::thread::available_parallelism().map_or(2, |count| count.get());
+	cores.saturating_sub(1).clamp(1, 3) as u16
 }
 
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
@@ -736,8 +770,18 @@ fn validate_frame(frame: &RawFrame) -> Result<(usize, usize), &'static str> {
 }
 
 pub(super) fn preview_frame(frame: &RawFrame) -> Result<image::RgbaImage, &'static str> {
-	let (row_bytes, _) = validate_frame(frame)?;
 	let mut image = image::RgbaImage::new(frame.width, frame.height);
+	preview_frame_into(&mut image, frame)?;
+	Ok(image)
+}
+
+/// SereinK: fill a reused buffer instead of allocating a fresh multi-megabyte image per frame.
+/// Only reallocate when the source size changes.
+fn preview_frame_into(image: &mut image::RgbaImage, frame: &RawFrame) -> Result<(), &'static str> {
+	let (row_bytes, _) = validate_frame(frame)?;
+	if image.dimensions() != (frame.width, frame.height) {
+		*image = image::RgbaImage::new(frame.width, frame.height);
+	}
 	for (y, row) in image.chunks_mut(frame.width as usize * 4).enumerate() {
 		let start = y * frame.stride;
 		let (dst_pixels, _) = row.as_chunks_mut::<4>();
@@ -746,7 +790,24 @@ pub(super) fn preview_frame(frame: &RawFrame) -> Result<image::RgbaImage, &'stat
 			*dst = [src[2], src[1], src[0], 255];
 		}
 	}
-	Ok(image)
+	Ok(())
+}
+
+/// SereinK: put the preview into the existing slot, recycling the buffer egui handed back.
+/// Skipping a frame whose lock is busy is fine; the newest frame wins next time.
+fn push_preview(
+	preview: &Mutex<Option<image::RgbaImage>>,
+	frame: &RawFrame,
+	wake: &impl Fn(),
+) -> Result<(), &'static str> {
+	let Ok(mut slot) = preview.try_lock() else {
+		return Ok(());
+	};
+	let mut image = slot.take().unwrap_or_default();
+	preview_frame_into(&mut image, frame)?;
+	*slot = Some(image);
+	wake();
+	Ok(())
 }
 
 #[cfg(any(test, target_os = "macos"))]

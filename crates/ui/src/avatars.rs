@@ -15,7 +15,9 @@ pub(crate) use media::{Quality, Surface};
 
 pub type GifFrames = Vec<(Duration, std::sync::Arc<ColorImage>)>;
 const ANIMATIONS: usize = 128;
-const ANIMATION_BYTES: usize = 128 * 1024 * 1024;
+// SereinK: decoded RGBA frames are the largest cache here; a 48 MiB LRU still holds many
+// animated avatars while halving worst-case resident memory on small machines.
+const ANIMATION_BYTES: usize = 48 * 1024 * 1024;
 const ANIMATION_INTERVAL: Duration = Duration::from_millis(16);
 /// Decoded frames unplayed for this long are released; the still stays, and the frames are decoded
 /// again from the disk cache once the artwork would play. Off-screen GIFs and hover-only avatars

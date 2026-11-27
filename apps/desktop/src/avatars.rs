@@ -26,7 +26,8 @@ const ANIMATION_CANVAS: u32 = 2048;
 // GIF decoding can hold a persistent canvas, a frame and a composited canvas.
 const ANIMATION_ALLOC: u64 = 3 * 2048 * 2048 * 4;
 const QUEUED: usize = 1024;
-const RESULT_BYTES: usize = 128 * 1024 * 1024;
+// SereinK: bound total in-flight decoded image bytes; the per-image caps above still apply.
+const RESULT_BYTES: usize = 64 * 1024 * 1024;
 fn is_animated_key(key: &str) -> bool {
 	if key.starts_with("anim:") {
 		return true;

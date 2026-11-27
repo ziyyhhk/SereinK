@@ -179,10 +179,7 @@ impl MessagingUi {
 		)
 		.show(ctx);
 		if let Some(choice) = choice {
-			// SereinK: a full UI pass on every refresh measured 25-30% CPU on Windows.
-			// Keep the prompt's answer recorded, but do not start the repaint loop there.
-			self.steady_refresh_rate =
-				cfg!(not(target_os = "windows")) && choice == dialog::Choice::Confirmed;
+			self.steady_refresh_rate = choice == dialog::Choice::Confirmed;
 			self.steady_refresh_prompted = true;
 		}
 	}

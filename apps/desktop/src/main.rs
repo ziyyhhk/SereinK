@@ -29,6 +29,7 @@ mod extension_message_content;
 mod extension_start_screen;
 mod extensions;
 mod font_import;
+mod frame_stats;
 mod game_activity;
 mod game_mentions;
 mod gpu;
@@ -1083,6 +1084,8 @@ struct Desktop {
 	/// Last invite counter a local Rich Presence client published, so it opens exactly once.
 	rpc_invite_seen: u64,
 	pointer: pointer::Pointer,
+	/// Opt-in frame timing (`SEREINK_STATS=1`); disabled costs one branch per frame.
+	frame_stats: frame_stats::Stats,
 	downloads: downloads::Downloads,
 	audio: audio::Audio,
 	/// Whether the last ui pass found the playing audio's card in the timeline. Only
@@ -2655,6 +2658,7 @@ impl Desktop {
 			messaging,
 			rpc_invite_seen: 0,
 			pointer: pointer::Pointer::default(),
+			frame_stats: frame_stats::Stats::new(),
 			downloads: downloads::Downloads::default(),
 			audio: audio::Audio::default(),
 			audio_in_timeline: false,
@@ -6040,6 +6044,7 @@ impl eframe::App for Desktop {
 		matches!(event, winit::event::DeviceEvent::MouseMotion { .. }).then_some(false)
 	}
 	fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+		self.frame_stats.frame();
 		// Before the pass begins, so the whole frame resolves System to the same theme.
 		self.sync_system_theme(ctx);
 		if self.maximize_after_show
@@ -6174,6 +6179,7 @@ impl eframe::App for Desktop {
 		self.video.active() || self.voice.shows_video()
 	}
 	fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+		self.frame_stats.pass();
 		// Last frame's shapes are painted; video textures retired since then can go.
 		gpu_video::collect();
 		// `--demo-full-repaints` keeps a repaint per picture, to measure against.

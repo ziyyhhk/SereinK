@@ -74,18 +74,24 @@ fn backend_policy(
 	environment: Option<wgpu::Backends>,
 	enabled: wgpu::Backends,
 ) -> (wgpu::Backends, Option<wgpu::Backend>) {
+	// SereinK: a `WGPU_BACKEND` override must not pin the client to a software rasterizer.
+	// `WGPU_BACKEND=dx12` is honoured even when the DX12 driver only exposes the WARP CPU
+	// rasterizer, while the same GPU presents through OpenGL. Measured on Intel HD 5500:
+	// DX12/WARP idled at 79% of a core and reached 178% while the pointer moved; OpenGL idled
+	// at 17%, peaked at 67%, and kept up with the cursor. Keep GL as an extra candidate on
+	// Windows so the ranking can reach real hardware. A working DX12 driver still wins, since
+	// hardware outranks the GL tiebreak.
+	let environment = environment.map(|backends| {
+		if cfg!(target_os = "windows") && !backends.contains(wgpu::Backends::GL) {
+			backends | wgpu::Backends::GL
+		} else {
+			backends
+		}
+	});
 	if let Some(backends) = environment {
 		return (backends, None);
 	}
 	// Preserve automatic startup policy; Vulkan on Windows requires an explicit opt-in.
-	//
-	// SereinK: on Windows always enumerate Direct3D *and* OpenGL. `enabled_backend_features()`
-	// does not report the GL backend for this build even though it is compiled and working
-	// (verified with `WGPU_BACKEND=gl`, which picks the real Intel adapter), so intersecting the
-	// candidates with it silently removed OpenGL. On GPUs whose DX12 driver only exposes the
-	// WARP software rasterizer that left the CPU as the only renderer, and every frame cost
-	// tens of milliseconds. The adapter ranking still prefers a hardware native backend, so
-	// DX12 wins on machines that have a real one.
 	let defaults = if cfg!(target_os = "windows") {
 		wgpu::Backends::DX12 | wgpu::Backends::GL
 	} else {
@@ -248,7 +254,15 @@ mod tests {
 		assert!(candidates.contains(wgpu::Backends::GL));
 		assert_eq!(
 			backend_policy(GraphicsApi::OpenGl, Some(wgpu::Backends::VULKAN), enabled),
-			(wgpu::Backends::VULKAN, None)
+			(
+				wgpu::Backends::VULKAN
+					| if cfg!(target_os = "windows") {
+						wgpu::Backends::GL
+					} else {
+						wgpu::Backends::empty()
+					},
+				None
+			)
 		);
 		assert_eq!(
 			backend_policy(GraphicsApi::DirectX12, None, enabled),

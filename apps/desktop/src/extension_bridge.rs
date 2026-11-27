@@ -325,12 +325,44 @@ fn read_saved_background() -> Result<Option<PickedBackground>, String> {
 mod background_video {
 	use super::*;
 	use crate::gpu_video::{Frame, Wake};
-	use platform::video::{Decoder, Sample};
+	use platform::video::{Decoder, Layout, Picture, Sample};
 	use std::{
 		sync::atomic::{AtomicBool, Ordering},
 		task::Poll,
 		thread,
 	};
+
+	/// Downscale on the decode worker, not the UI thread, so a 4K backdrop never uploads
+	/// four million pixels per picture on an integrated GPU.
+	fn background_size(picture: Picture) -> Picture {
+		let (width, height) = picture.display_size();
+		if width <= MAX_BACKGROUND_EDGE && height <= MAX_BACKGROUND_EDGE && picture.rotation == 0 {
+			return picture;
+		}
+		let Some((width, height, rgba)) = picture.to_rgba() else {
+			return picture;
+		};
+		let Some(source) = image::RgbaImage::from_raw(width, height, rgba) else {
+			return picture;
+		};
+		let scale = MAX_BACKGROUND_EDGE as f32 / width.max(height) as f32;
+		let target_width = ((width as f32 * scale) as u32).max(1).max(2) & !1;
+		let target_height = ((height as f32 * scale) as u32).max(1).max(2) & !1;
+		let resized = image::imageops::resize(
+			&source,
+			target_width,
+			target_height,
+			image::imageops::FilterType::Triangle,
+		);
+		Picture {
+			width: target_width,
+			height: target_height,
+			layout: Layout::Rgba,
+			color: picture.color,
+			rotation: 0,
+			data: resized.into_raw(),
+		}
+	}
 
 	pub(super) struct Slot {
 		pub(super) frame: Option<Frame>,
@@ -370,10 +402,12 @@ mod background_video {
 		}
 	}
 
-	/// At most twenty published pictures a second, so a visible background asks for a bounded
-	/// periodic repaint even when the source is high frame rate.
-	const MIN_FRAME_GAP: Duration = Duration::from_millis(50);
+	/// SereinK: ten pictures a second is plenty for a backdrop. Full-resolution uploads and
+	/// full UI repaints at 20 Hz were stuttering on low-core integrated GPUs.
+	const MIN_FRAME_GAP: Duration = Duration::from_millis(100);
 	const HIDDEN_POLL: Duration = Duration::from_millis(200);
+	/// A backdrop never needs more pixels than this; downscale before the GPU upload.
+	const MAX_BACKGROUND_EDGE: u32 = 960;
 	const FIRST_FRAME_DEADLINE: Duration = Duration::from_secs(10);
 
 	pub(super) fn start(path: PathBuf, wake: Wake, window: Arc<winit::window::Window>) -> Control {
@@ -415,8 +449,11 @@ mod background_video {
 				if control.cancelled.load(Ordering::Acquire) {
 					return;
 				}
-				let visible =
-					window.is_visible() != Some(false) && window.is_minimized() != Some(true);
+				// SereinK: stop decoding and uploading while the owner is in another app (a game
+				// in particular). A background video must never compete with the focused window.
+				let visible = window.is_visible() != Some(false)
+					&& window.is_minimized() != Some(true)
+					&& window.is_focused() != Some(false);
 				if !visible || control.paused.load(Ordering::Acquire) {
 					thread::park_timeout(HIDDEN_POLL);
 					continue;
@@ -450,7 +487,7 @@ mod background_video {
 						if slot.frame.is_some() {
 							continue;
 						}
-						slot.frame = Some(Frame::Packed(picture));
+						slot.frame = Some(Frame::Packed(background_size(picture)));
 						published = Instant::now();
 						drop(slot);
 						wake.picture();

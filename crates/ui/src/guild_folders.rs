@@ -16,6 +16,8 @@ pub(super) struct FolderUi {
 	expanded: BTreeSet<u64>,
 	/// Collapsed folders whose servers stay listed until the close animation finishes.
 	closing: BTreeSet<u64>,
+	/// Folder whose interactive server flyout is currently open beside the rail.
+	flyout: Option<u64>,
 	editor: Option<(u64, String, [u8; 3])>,
 	generation: u64,
 	key: Option<(u64, u64)>,
@@ -94,6 +96,14 @@ impl FolderUi {
 			self.closing.remove(&id);
 		}
 		self.key = None;
+	}
+	/// A removed folder must not leave its flyout anchored to a stale id.
+	fn clear_stale_flyout(&mut self, settings: Option<&Settings>) {
+		if self.flyout.is_some_and(|id| {
+			!settings.is_some_and(|settings| settings.folders.iter().any(|f| f.id == Some(id)))
+		}) {
+			self.flyout = None;
+		}
 	}
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -410,6 +420,8 @@ impl MessagingUi {
 			self.folder_ui.key = None;
 		}
 		self.folder_ui.sync_rows(state);
+		self.folder_ui
+			.clear_stale_flyout(state.guild_folders.as_ref());
 		let colors = design::palette(ui);
 		let enabled = state.guild_folders.is_some()
 			&& !state.folders_pending
@@ -428,6 +440,9 @@ impl MessagingUi {
 		// The latest folder row's openness, and the clipped child `Ui` its servers slide out of.
 		let mut openness = (0, 1.0);
 		let mut reveal: Option<(u64, egui::Ui, f32, f32)> = None;
+		// Captured in the loop so the flyout can be emitted after it, without fighting the
+		// mutable borrows of the rail widgets and the reveal `Ui`.
+		let mut flyout_anchor: Option<(u64, egui::Response)> = None;
 		for index in 0..self.folder_ui.rows.len() {
 			let (item, group) = self.folder_ui.rows[index];
 			if let Item::Folder(id) = item {
@@ -644,11 +659,21 @@ impl MessagingUi {
 								self.folder_ui.toggle(id);
 								self.expanded_folders =
 									self.folder_ui.expanded.iter().copied().take(256).collect();
+								// Expanding a folder opens its flyout; collapsing the folder that
+								// owns the flyout closes it without touching other folders.
+								if self.folder_ui.expanded.contains(&id) {
+									self.folder_ui.flyout = Some(id);
+								} else if self.folder_ui.flyout == Some(id) {
+									self.folder_ui.flyout = None;
+								}
 							}
 							design::rail_name(
 								&response,
 								format!("{name} · {} servers", folder.guild_ids.len()),
 							);
+							if self.folder_ui.flyout == Some(id) {
+								flyout_anchor = Some((id, response.clone()));
+							}
 							response
 						}
 					};
@@ -925,6 +950,55 @@ impl MessagingUi {
 			&& let Some(command) = state.load_guild_folders()
 		{
 			commands.push(command);
+		}
+		if let Some((folder_id, response)) = flyout_anchor {
+			let mut open = self.folder_ui.flyout == Some(folder_id);
+			let folder = state
+				.guild_folders
+				.as_ref()
+				.and_then(|settings| settings.folders.iter().find(|f| f.id == Some(folder_id)));
+			let name = folder
+				.and_then(|f| f.name.clone())
+				.unwrap_or_else(|| "Server folder".to_owned());
+			let guilds: Vec<_> = folder
+				.map(|f| {
+					f.guild_ids
+						.iter()
+						.filter_map(|id| state.guild(*id))
+						.cloned()
+						.collect()
+				})
+				.unwrap_or_default();
+			egui::Popup::from_response(&response)
+				.id(egui::Id::unique(("rail-folder-flyout", folder_id)))
+				.kind(egui::PopupKind::Popup)
+				.align(egui::RectAlign::RIGHT_START)
+				.gap(8.0)
+				.open_bool(&mut open)
+				.close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+				.show(|ui| {
+					ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
+					ui.label(design::semibold(ui, &name, 14.0));
+					ui.separator();
+					for guild in &guilds {
+						ui.horizontal(|ui| {
+							let selected = self.guild == Some(guild.id);
+							let response = self
+								.avatars
+								.show_guild_sized(ui, guild, selected, state.demo, 32.0);
+							ui.label(&guild.name);
+							if response.clicked() {
+								self.guild = Some(guild.id);
+								if let Some(command) = state.select_guild(guild.id) {
+									commands.push(command);
+								}
+							}
+						});
+					}
+				});
+			if !open {
+				self.folder_ui.flyout = None;
+			}
 		}
 		let mut close = false;
 		if let Some((id, name, color)) = &mut self.folder_ui.editor {
@@ -1579,5 +1653,28 @@ mod tests {
 			!has_voice_badge_failed,
 			"Collapsed folder must not render a voice badge when call phase is Failed"
 		);
+	}
+
+	#[test]
+	fn removed_folder_closes_its_flyout() {
+		let settings = Settings {
+			folders: vec![Folder {
+				id: Some(7),
+				guild_ids: vec![Id(10)],
+				..Default::default()
+			}],
+			..Default::default()
+		};
+		let mut folders = FolderUi {
+			flyout: Some(7),
+			..Default::default()
+		};
+		folders.clear_stale_flyout(Some(&settings));
+		assert_eq!(folders.flyout, Some(7));
+		folders.clear_stale_flyout(Some(&Settings::default()));
+		assert_eq!(folders.flyout, None);
+		folders.flyout = Some(7);
+		folders.clear_stale_flyout(None);
+		assert_eq!(folders.flyout, None);
 	}
 }

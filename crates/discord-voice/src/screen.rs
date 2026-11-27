@@ -100,6 +100,7 @@ pub fn sources() -> Result<Vec<Source>, &'static str> {
 		let mut sources = vec![Source {
 			id: SourceId::Portal,
 			name: "Choose in the system picker".into(),
+			process: None,
 			width: 0,
 			height: 0,
 			refresh_hz: 0,
@@ -108,6 +109,7 @@ pub fn sources() -> Result<Vec<Source>, &'static str> {
 			sources.push(Source {
 				id: SourceId::X11Desktop,
 				name: "Entire X11 desktop · all monitors · no portal".into(),
+				process: None,
 				width: 0,
 				height: 0,
 				refresh_hz: 0,

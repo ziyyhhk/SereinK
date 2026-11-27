@@ -12,6 +12,10 @@ pub(super) const RAIL_AVATAR: f32 = 42.0;
 /// Inset from the rail edge; centres a tile in the column.
 const RAIL_MARGIN: i8 = ((RAIL_WIDTH - RAIL_TILE) / 2.0) as i8;
 
+/// Generation, relationship view, presence epoch, gateway connection, friend knowledge,
+/// presence loss, READY-presence warning and channel count: everything the label depends on.
+type OnlineKey = (u64, u64, u64, bool, bool, bool, bool, usize);
+
 #[derive(Default)]
 pub(super) struct RailCache {
 	key: Option<(u64, u64, bool, Option<Id>)>,
@@ -21,6 +25,9 @@ pub(super) struct RailCache {
 	guild_badges: Box<[(Id, (bool, u32))]>,
 	direct: Box<[Id]>,
 	voice_guilds: Box<[Id]>,
+	// Presence churn must not rebuild the rail badges, so the label count has its own key.
+	online_key: Option<OnlineKey>,
+	online_count: Option<u32>,
 }
 impl RailCache {
 	pub(super) fn sync(&mut self, state: &State) -> bool {
@@ -61,6 +68,51 @@ impl RailCache {
 		self.direct = state.unread_directs(call).into_boxed_slice();
 		self.key = Some(key);
 		true
+	}
+	/// Friends with online/idle/dnd presence, or `None` while presence cannot be trusted.
+	/// Mirrors the Friends Online list's key so presence traffic only recomputes this
+	/// bounded count, never the whole rail.
+	pub(super) fn online_friends(&mut self, state: &State) -> Option<u32> {
+		let key = (
+			state.generation,
+			state.relationship_view(),
+			state.direct_presence_epoch(),
+			state.gateway_connected,
+			state.friends_known(),
+			state.direct_presence_lossy,
+			state.startup_warnings.presence,
+			state.channels.len(),
+		);
+		if self.online_key == Some(key) {
+			return self.online_count;
+		}
+		// A missing record means offline only while the bounded store covered every friend
+		// and DM recipient. Otherwise a small count would be misleading.
+		let trusted = state.gateway_connected
+			&& state.friends_known()
+			&& !state.direct_presence_lossy
+			&& !state.startup_warnings.presence
+			&& state.friends().count()
+				+ state
+					.channels
+					.iter()
+					.filter(|channel| channel.guild.is_none() && matches!(channel.kind, 1 | 3))
+					.map(|channel| channel.recipients.len())
+					.sum::<usize>()
+				<= client_core::presence::MAX_DIRECT_PRESENCES;
+		self.online_count = trusted.then(|| {
+			state
+				.friends()
+				.filter(|user| {
+					matches!(
+						crate::profiles::presence(state, user.id, None).0,
+						Some("online" | "idle" | "dnd")
+					)
+				})
+				.count() as u32
+		});
+		self.online_key = Some(key);
+		self.online_count
 	}
 	pub(super) fn guild_badge(&self, guild: Id) -> (bool, u32) {
 		self.guild_badges
@@ -307,6 +359,7 @@ impl MessagingUi {
 		let colors = design::palette(ui);
 		let mut selected = None;
 		self.rail_cache.sync(state);
+		let online = self.rail_cache.online_friends(state);
 		egui::Panel::left("guilds")
 			.resizable(false)
 			.exact_size(RAIL_WIDTH)
@@ -383,6 +436,26 @@ impl MessagingUi {
 						commands.push(command);
 					}
 					self.search.open = false;
+				}
+				// Discord reserves a small strip under Home for the online-friend count. The
+				// tile itself stays put, so its hit box does not move under the pointer.
+				let spacing = ui.spacing().item_spacing.y;
+				ui.spacing_mut().item_spacing.y = 2.0;
+				let (strip, _) =
+					ui.allocate_exact_size(egui::vec2(RAIL_TILE, 12.0), egui::Sense::hover());
+				ui.spacing_mut().item_spacing.y = spacing;
+				if let Some(count) = online {
+					ui.painter().text(
+						strip.center(),
+						Align2::CENTER_CENTER,
+						crate::i18n::translate_count(
+							"notifications-notification-rail-friends-online",
+							count as usize,
+							&[],
+						),
+						FontId::new(9.0, crate::design::semibold_family(ui.ctx())),
+						colors.muted,
+					);
 				}
 				self.scroll
 					.attach(

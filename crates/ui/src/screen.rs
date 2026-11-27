@@ -26,12 +26,20 @@ pub(crate) struct LiveShare {
 /// Upper bound on one-shot thumbnails kept in GPU memory by the picker.
 pub const MAX_THUMBNAILS: usize = 24;
 
+/// Picker card geometry: a 16:9 still and room for the app name below it. Two cards and the
+/// gap between them fit the widened dialog's content width.
+const CARD_WIDTH: f32 = 320.0;
+const THUMB_HEIGHT: f32 = 180.0;
+const CARD_HEIGHT: f32 = 224.0;
+
 /// Source categories shown when the platform offers both windows and whole screens.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SourceTab {
 	#[default]
 	Applications,
 	EntireScreen,
+	/// No camera or device capture exists today; this tab shows an honest empty state.
+	Devices,
 }
 
 /// Bounded LRU of picker thumbnails. Most recently inserted first, so eviction is a
@@ -159,6 +167,7 @@ impl ScreenUi {
 				vec![Source {
 					id: SourceId::SystemPicker,
 					name: "Choose with the macOS system picker".into(),
+					process: None,
 					width: 0,
 					height: 0,
 					refresh_hz: 0,
@@ -168,6 +177,7 @@ impl ScreenUi {
 					Source {
 						id: SourceId::Display(1),
 						name: "Display 1 · Synthetic preview".into(),
+						process: None,
 						width: 2560,
 						height: 1440,
 						refresh_hz: 165,
@@ -175,6 +185,7 @@ impl ScreenUi {
 					Source {
 						id: SourceId::Window(2),
 						name: "Project notes · Synthetic window".into(),
+						process: None,
 						width: 1280,
 						height: 720,
 						refresh_hz: 60,
@@ -283,9 +294,9 @@ impl ScreenUi {
 		.subtitle(crate::i18n::translate(
 			"screen-show-choose-what-people-in-this-call-can-see",
 		))
-		.width(600.0)
+		.width(720.0)
 		.show(ctx, |d| {
-			d.scroll(260.0, |ui| self.body(ui, state));
+			d.scroll(220.0, |ui| self.body(ui, state));
 			d.footer(|ui| {
 				let allowed = !state.demo
 					&& self.supported
@@ -355,30 +366,28 @@ impl ScreenUi {
 			});
 		});
 		ui.add_space(6.0);
-		// Tabs only add value where both categories exist. A single-category platform (the
-		// macOS system picker, the Linux portal) keeps its original ungrouped list.
-		let grouped = source_tabs(&self.sources);
-		if grouped {
-			if let Some(index) = crate::design::segmented(
-				ui,
-				&["Applications", "Entire Screen"],
-				match self.source_tab {
-					SourceTab::Applications => 0,
-					SourceTab::EntireScreen => 1,
-				},
-			) {
-				self.source_tab = if index == 0 {
-					SourceTab::Applications
-				} else {
-					SourceTab::EntireScreen
-				};
-			}
-			ui.add_space(6.0);
+		// The three categories are always shown; a platform with only one kind of source
+		// leaves the others on an honest empty state instead of hiding the tab.
+		if let Some(index) = crate::design::segmented(
+			ui,
+			&["Applications", "Entire Screen", "Devices"],
+			match self.source_tab {
+				SourceTab::Applications => 0,
+				SourceTab::EntireScreen => 1,
+				SourceTab::Devices => 2,
+			},
+		) {
+			self.source_tab = match index {
+				0 => SourceTab::Applications,
+				1 => SourceTab::EntireScreen,
+				_ => SourceTab::Devices,
+			};
 		}
+		ui.add_space(6.0);
 		egui::ScrollArea::vertical()
 			.id_salt("screen-sources")
-			.max_height(248.0)
-			.show(ui, |ui| self.source_list(ui, grouped));
+			.max_height(470.0)
+			.show(ui, |ui| self.source_list(ui));
 		self.align_quality();
 		let (width, height, refresh) = self.geometry();
 		ui.add_space(14.0);
@@ -479,10 +488,24 @@ impl ScreenUi {
 		}
 	}
 
-	/// Selectable source cards; the caller bounds the height so options stay visible.
-	fn source_list(&mut self, ui: &mut egui::Ui, grouped: bool) {
+	/// Two selectable cards per row; the caller bounds the height so options stay visible.
+	fn source_list(&mut self, ui: &mut egui::Ui) {
 		let colors = crate::design::palette(ui);
-		if self.sources.is_empty() {
+		let visible: Vec<&Source> = self
+			.sources
+			.iter()
+			.filter(|source| match self.source_tab {
+				SourceTab::Applications => is_window(source),
+				SourceTab::EntireScreen => !is_window(source),
+				SourceTab::Devices => false,
+			})
+			.collect();
+		if visible.is_empty() {
+			let message = if self.source_tab == SourceTab::Devices {
+				"No devices are available to share".to_owned()
+			} else {
+				crate::i18n::translate("screen-source-list-no-screens-or-windows-are-available-yet")
+			};
 			egui::Frame::new()
 				.fill(colors.base)
 				.corner_radius(8)
@@ -491,123 +514,32 @@ impl ScreenUi {
 					ui.set_width(ui.available_width());
 					ui.add(
 						egui::Label::new(
-							egui::RichText::new(crate::i18n::translate(
-								"screen-source-list-no-screens-or-windows-are-available-yet",
-							))
-							.size(13.0)
-							.color(colors.muted),
+							egui::RichText::new(message).size(13.0).color(colors.muted),
 						)
 						.wrap(),
 					);
 				});
+			return;
 		}
-		for source in &self.sources {
-			if grouped && is_window(source) != (self.source_tab == SourceTab::Applications) {
-				continue;
-			}
-			let selected = self.selected == Some(source.id);
-			let (rect, response) = ui
-				.allocate_exact_size(egui::vec2(ui.available_width(), 64.0), egui::Sense::click());
-			let fill = if selected {
-				colors.accent.gamma_multiply(0.18)
-			} else if response.hovered() || response.has_focus() {
-				colors.hover
-			} else {
-				colors.base
-			};
-			ui.painter().rect_filled(rect, 8, fill);
-			if selected {
-				ui.painter().rect_stroke(
-					rect,
-					8,
-					egui::Stroke::new(1.0, colors.accent),
-					egui::StrokeKind::Inside,
-				);
-			}
-			let display = matches!(source.id, SourceId::Display(_) | SourceId::X11Desktop);
-			let icon = if display {
-				crate::icons::Icon::Television
-			} else {
-				crate::icons::Icon::ScreenShare
-			};
-			let thumbnail = egui::Rect::from_center_size(
-				egui::pos2(rect.left() + 58.0, rect.center().y),
-				egui::vec2(96.0, 54.0),
-			);
-			if let Some(texture) = self.thumbnails.get(source.id) {
-				ui.painter()
-					.with_clip_rect(rect.intersect(ui.painter().clip_rect()))
-					.image(
-						texture.id(),
-						thumbnail,
-						egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
-						egui::Color32::WHITE,
-					);
-			} else {
-				// Protected or minimized windows have no thumbnail; keep the existing icon.
-				crate::icons::paint(
-					ui.painter(),
-					icon,
-					egui::Rect::from_center_size(thumbnail.center(), egui::Vec2::splat(24.0)),
-					if selected {
-						colors.accent
-					} else {
-						colors.muted
-					},
-				);
-			}
-			let text_left = rect.left() + 116.0;
-			let text_width = (rect.right() - 36.0 - text_left).max(40.0);
-			let source_name = if source.id == SourceId::SystemPicker {
-				crate::i18n::translate("screen-macos-system-picker")
-			} else {
-				source.name.clone()
-			};
-			let name = ui.painter().layout(
-				source_name.clone(),
-				egui::FontId::new(14.0, crate::design::medium_family(ui.ctx())),
-				colors.text_strong,
-				text_width,
-			);
-			let kind = ui.painter().layout_no_wrap(
-				match source.id {
-					SourceId::Display(_) | SourceId::X11Desktop => "Screen".to_owned(),
-					SourceId::Window(_) => "Window".to_owned(),
-					SourceId::SystemPicker => {
-						crate::i18n::translate("screen-macos-system-picker-kind")
+		let mut selected = self.selected;
+		for row in visible.chunks(2) {
+			ui.horizontal(|ui| {
+				ui.spacing_mut().item_spacing = egui::vec2(12.0, 0.0);
+				for source in row {
+					if source_card(
+						ui,
+						*source,
+						&self.thumbnails,
+						colors,
+						selected == Some(source.id),
+					) {
+						selected = Some(source.id);
 					}
-					#[allow(unreachable_patterns)] // Portal may be absent outside Linux.
-					_ => "System permission dialog".to_owned(),
-				},
-				egui::FontId::proportional(11.0),
-				colors.muted,
-			);
-			let total = name.size().y + kind.size().y;
-			let mut y = rect.center().y - total * 0.5;
-			ui.painter()
-				.galley(egui::pos2(text_left, y), name, colors.text_strong);
-			y += total - kind.size().y;
-			ui.painter()
-				.galley(egui::pos2(text_left, y), kind, colors.muted);
-			if selected {
-				crate::icons::paint(
-					ui.painter(),
-					crate::icons::Icon::Check,
-					egui::Rect::from_center_size(
-						egui::pos2(rect.right() - 20.0, rect.center().y),
-						egui::Vec2::splat(16.0),
-					),
-					colors.accent,
-				);
-			}
-			response.widget_info(|| {
-				egui::WidgetInfo::selected(egui::Role::RadioButton, true, selected, &source_name)
+				}
 			});
-			if response.clicked() {
-				self.selected = Some(source.id);
-			}
-			ui.add_space(4.0);
+			ui.add_space(10.0);
 		}
+		self.selected = selected;
 	}
 }
 
@@ -615,9 +547,108 @@ fn is_window(source: &Source) -> bool {
 	matches!(source.id, SourceId::Window(_))
 }
 
-/// Whether both picker categories have sources to show; a single category stays ungrouped.
-fn source_tabs(sources: &[Source]) -> bool {
-	sources.iter().any(is_window) && sources.iter().any(|source| !is_window(source))
+/// One Discord-sized 16:9 still with the owning app's name (or the source name) underneath.
+/// Returns whether this card was clicked; selection itself belongs to the caller.
+fn source_card(
+	ui: &mut egui::Ui,
+	source: &Source,
+	thumbnails: &ThumbnailCache,
+	colors: crate::design::Palette,
+	selected: bool,
+) -> bool {
+	let (rect, response) =
+		ui.allocate_exact_size(egui::vec2(CARD_WIDTH, CARD_HEIGHT), egui::Sense::click());
+	let fill = if selected {
+		colors.accent.gamma_multiply(0.18)
+	} else if response.hovered() || response.has_focus() {
+		colors.hover
+	} else {
+		colors.base
+	};
+	ui.painter().rect_filled(rect, 8, fill);
+	if selected {
+		ui.painter().rect_stroke(
+			rect,
+			8,
+			egui::Stroke::new(1.0, colors.accent),
+			egui::StrokeKind::Inside,
+		);
+	}
+	let thumbnail = egui::Rect::from_min_size(rect.min, egui::vec2(CARD_WIDTH, THUMB_HEIGHT));
+	if let Some(texture) = thumbnails.get(source.id) {
+		ui.painter()
+			.with_clip_rect(rect.intersect(ui.painter().clip_rect()))
+			.image(
+				texture.id(),
+				thumbnail,
+				egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
+				egui::Color32::WHITE,
+			);
+	} else {
+		// Protected or minimized windows have no thumbnail; keep the existing icon.
+		let icon = if matches!(source.id, SourceId::Display(_) | SourceId::X11Desktop) {
+			crate::icons::Icon::Television
+		} else {
+			crate::icons::Icon::ScreenShare
+		};
+		crate::icons::paint(
+			ui.painter(),
+			icon,
+			egui::Rect::from_center_size(thumbnail.center(), egui::Vec2::splat(32.0)),
+			if selected {
+				colors.accent
+			} else {
+				colors.muted
+			},
+		);
+	}
+	if selected {
+		crate::icons::paint(
+			ui.painter(),
+			crate::icons::Icon::Check,
+			egui::Rect::from_center_size(
+				egui::pos2(rect.right() - 20.0, rect.top() + 20.0),
+				egui::Vec2::splat(18.0),
+			),
+			colors.accent,
+		);
+	}
+	let source_name = if source.id == SourceId::SystemPicker {
+		crate::i18n::translate("screen-macos-system-picker")
+	} else {
+		source.name.clone()
+	};
+	let primary = source
+		.process
+		.clone()
+		.unwrap_or_else(|| source_name.clone());
+	let label_rect = egui::Rect::from_min_size(
+		egui::pos2(rect.left(), rect.top() + THUMB_HEIGHT + 6.0),
+		egui::vec2(CARD_WIDTH, CARD_HEIGHT - THUMB_HEIGHT - 6.0),
+	);
+	let painter = ui
+		.painter()
+		.with_clip_rect(label_rect.intersect(ui.painter().clip_rect()));
+	let primary_galley = painter.layout_no_wrap(
+		primary.clone(),
+		egui::FontId::new(13.0, crate::design::medium_family(ui.ctx())),
+		colors.text_strong,
+	);
+	let primary_height = primary_galley.size().y;
+	painter.galley(label_rect.min, primary_galley, colors.text_strong);
+	if source.process.is_some() {
+		let secondary =
+			painter.layout_no_wrap(source_name, egui::FontId::proportional(11.0), colors.muted);
+		painter.galley(
+			egui::pos2(label_rect.left(), label_rect.top() + primary_height + 2.0),
+			secondary,
+			colors.muted,
+		);
+	}
+	response.widget_info(|| {
+		egui::WidgetInfo::selected(egui::Role::RadioButton, true, selected, &primary)
+	});
+	response.clicked()
 }
 
 fn preferred_resolution(offered: &[Resolution]) -> Resolution {
@@ -709,6 +740,7 @@ mod tests {
 		picker.sources.push(Source {
 			id: SourceId::Window(7),
 			name: "Synthetic window".into(),
+			process: None,
 			width: 1920,
 			height: 1080,
 			refresh_hz: 60,
@@ -823,6 +855,7 @@ mod tests {
 			sources: vec![Source {
 				id: SourceId::Portal,
 				name: "Choose in the system picker".into(),
+				process: None,
 				width: 0,
 				height: 0,
 				refresh_hz: 0,

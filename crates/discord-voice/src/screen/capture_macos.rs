@@ -35,6 +35,7 @@ pub(crate) fn sources() -> Result<Vec<Source>, &'static str> {
 		return Ok(vec![Source {
 			id: SourceId::SystemPicker,
 			name: "Choose with the macOS system picker".into(),
+			process: None,
 			width: 0,
 			height: 0,
 			refresh_hz: 0,
@@ -58,6 +59,7 @@ pub(crate) fn sources() -> Result<Vec<Source>, &'static str> {
 		sources.push(Source {
 			id: SourceId::Display(u64::from(display.display_id)),
 			name: format!("Display {}", display.display_id),
+			process: None,
 			width,
 			height,
 			refresh_hz: 0,
@@ -97,6 +99,7 @@ pub(crate) fn sources() -> Result<Vec<Source>, &'static str> {
 		sources.push(Source {
 			id: SourceId::Window(u64::from(window.window_id)),
 			name: bounded_name(name),
+			process: None,
 			width,
 			height,
 			refresh_hz: 0,

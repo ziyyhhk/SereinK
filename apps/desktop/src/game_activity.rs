@@ -840,6 +840,37 @@ async fn scan<A: Applications>(
 	}
 }
 
+/// SereinK: Discord's credential-free detectable list does not always include Roblox, so the
+/// client showed no activity while the real Discord client did. Match Roblox's executable by
+/// basename or install path and publish a bounded fallback. A user record can rename or hide it,
+/// and an application from Discord's list or from the registry is used when available.
+fn roblox(executable: &str, registered: &[RegisteredGame], games: &Index) -> Option<RunningGame> {
+	let base = executable.rsplit('/').next()?;
+	let lower = executable.to_ascii_lowercase();
+	let known = base.eq_ignore_ascii_case("RobloxPlayerBeta.exe")
+		|| base.eq_ignore_ascii_case("Roblox.exe")
+		|| lower.contains("/roblox/");
+	if !known {
+		return None;
+	}
+	let custom = registered
+		.iter()
+		.find(|game| game.executable == executable || game.executable.eq_ignore_ascii_case(base));
+	if custom.is_some_and(|game| game.hidden) {
+		return None;
+	}
+	let name = custom.map_or_else(|| "Roblox".to_owned(), |game| game.name.clone());
+	let application = custom
+		.and_then(|game| game.application)
+		.or_else(|| games.find_title(&name));
+	Some(RunningGame {
+		executable: executable.to_owned(),
+		name,
+		application,
+		renamed: custom.is_some(),
+	})
+}
+
 /// Registered games outrank Discord's list, removed ones are never reported, and keeping the
 /// running match stable avoids flapping between two matching processes.
 fn choose(
@@ -888,18 +919,21 @@ fn choose(
 				}),
 			},
 			None => {
-				let Some((id, name)) = games.find(path) else {
+				if let Some((id, name)) = games.find(path) {
+					let named = registered.iter().find(|game| game.application == Some(id));
+					if named.is_some_and(|game| game.hidden) {
+						continue;
+					}
+					RunningGame {
+						executable,
+						name: named.map_or(name, |game| game.name.clone()),
+						application: Some(id),
+						renamed: named.is_some(),
+					}
+				} else if let Some(found) = roblox(&executable, registered, games) {
+					found
+				} else {
 					continue;
-				};
-				let named = registered.iter().find(|game| game.application == Some(id));
-				if named.is_some_and(|game| game.hidden) {
-					continue;
-				}
-				RunningGame {
-					executable,
-					name: named.map_or(name, |game| game.name.clone()),
-					application: Some(id),
-					renamed: named.is_some(),
 				}
 			}
 		};
@@ -1465,6 +1499,15 @@ mod tests {
 				.is_none()
 		);
 		assert_eq!(display_activity(&activity).image, None);
+
+		// SereinK: Roblox is detected even when Discord's detectable list has no rule for it.
+		let empty = Index::new(&[]);
+		let roblox_path =
+			"C:/Users/me/AppData/Local/Roblox/Versions/v2/RobloxPlayerBeta.exe".to_owned();
+		let found = choose(&empty, &[], &[roblox_path.clone()], None).unwrap();
+		assert_eq!((found.name.as_str(), found.application), ("Roblox", None));
+		let hidden_roblox = [own("RobloxPlayerBeta.exe", "Roblox", None, true)];
+		assert!(choose(&empty, &hidden_roblox, &[roblox_path], None).is_none());
 
 		// Bare-name records written before Windows scans reported paths: a real detection
 		// and a manual game still match, a same-named program in another directory does not.

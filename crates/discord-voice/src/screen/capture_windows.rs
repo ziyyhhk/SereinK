@@ -49,6 +49,7 @@ pub(crate) fn sources() -> Result<Vec<Source>, &'static str> {
 		sources.push(Source {
 			id: SourceId::Display(monitor_id(&monitor)),
 			name: bounded_name(name),
+			process: None,
 			width,
 			height,
 			refresh_hz: monitor.refresh_rate().unwrap_or(0),
@@ -79,6 +80,7 @@ pub(crate) fn sources() -> Result<Vec<Source>, &'static str> {
 		sources.push(Source {
 			id: SourceId::Window(window_id(&window)),
 			name: bounded_name(title),
+			process: window.process_name().ok().map(bounded_name),
 			width,
 			height,
 			refresh_hz: window

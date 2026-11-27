@@ -30,6 +30,8 @@ impl SourceId {
 pub struct Source {
 	pub id: SourceId,
 	pub name: String,
+	/// Owning application of a window, when the platform reports one. Bounded like `name`.
+	pub process: Option<String>,
 	/// Native pixel size. Zero means the platform has not reported one yet.
 	pub width: u32,
 	pub height: u32,

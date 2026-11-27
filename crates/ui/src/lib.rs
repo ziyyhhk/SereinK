@@ -1229,7 +1229,7 @@ impl MessagingUi {
 					voice_channel: None,
 					channel: None,
 					embed: model::Embed {
-						title: Some("Serein community".into()),
+						title: Some("SereinK community".into()),
 						..Default::default()
 					},
 				})),

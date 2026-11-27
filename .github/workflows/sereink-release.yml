@@ -47,6 +47,9 @@ jobs:
           Copy-Item LICENSE-MIT dist\LICENSE-MIT
           Copy-Item target\release\serein.exe "portable\SereinK-$env:VERSION-portable.exe"
 
+      - name: Install NSIS
+        run: choco install nsis -y --no-progress
+
       - name: Build Windows installer
         run: |
           $makensis = @(

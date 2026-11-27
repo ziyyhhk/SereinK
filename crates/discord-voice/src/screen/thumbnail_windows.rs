@@ -206,7 +206,7 @@ fn window(id: u64, _width: u32, _height: u32) -> Result<image::RgbaImage, &'stat
 	}
 	let mut rect = RECT::default();
 	// SAFETY: `rect` is a live, sized struct owned by this call.
-	if !unsafe { GetWindowRect(hwnd, &mut rect) }.as_bool() {
+	if unsafe { GetWindowRect(hwnd, &mut rect) }.is_err() {
 		return Err("Window is no longer available");
 	}
 	let width = (rect.right - rect.left).max(0) as u32;

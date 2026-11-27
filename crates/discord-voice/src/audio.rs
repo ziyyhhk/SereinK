@@ -14,6 +14,10 @@ use std::sync::{
 };
 use std::time::{Duration, Instant};
 
+/// SereinK: 8 x 20 ms frames were too little slack when the UI or a capture worker stalled;
+/// 16 x 20 ms = 320 ms of playout tolerance, still bounded and still a small allocation.
+const PLAYBACK_SLOTS: usize = 16;
+
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct Devices {
 	pub input: Option<String>,
@@ -161,6 +165,23 @@ impl Gate {
 			&& !self.stopped.load(Ordering::Acquire)
 	}
 }
+/// SereinK: keep the thread feeding the sound card ahead of UI and encoder work. A 20 ms
+/// CPAL callback cannot wait behind a repaint or a WGC capture without dropping audio.
+#[cfg(target_os = "windows")]
+#[allow(unsafe_code)]
+fn boost_audio_thread() {
+	use windows::Win32::System::Threading::{
+		GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL,
+	};
+	// SAFETY: the pseudo-handle from GetCurrentThread is valid for this thread.
+	unsafe {
+		let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
+	}
+}
+
+#[cfg(not(target_os = "windows"))]
+fn boost_audio_thread() {}
+
 pub struct Audio {
 	pub gate: Arc<Gate>,
 	settings: tokio::sync::watch::Sender<Devices>,
@@ -208,6 +229,7 @@ impl Audio {
 		let thread = std::thread::Builder::new()
 			.name("voice-audio".into())
 			.spawn(move || {
+				boost_audio_thread();
 				let mut metrics = Metrics::new(Scope::Audio);
 				let mut streams: Option<(u64, Streams)> = None;
 				let mut echo = echo::Echo::new();
@@ -704,7 +726,7 @@ impl Streams {
 			}
 			config
 		};
-		let (output_write, output_read) = rtrb::RingBuffer::new(8);
+		let (output_write, output_read) = rtrb::RingBuffer::new(PLAYBACK_SLOTS);
 		let (reference_write, reference_read) = rtrb::RingBuffer::new(8);
 		let render = Playback::new(output_config.sample_rate(), output_read, reference_write);
 		let output_stream = match output_config.sample_format() {
@@ -1115,7 +1137,7 @@ impl Playback {
 		}
 	}
 	fn reset(&mut self) {
-		for _ in 0..8 {
+		for _ in 0..PLAYBACK_SLOTS {
 			if self.input.pop().is_err() {
 				break;
 			}
@@ -1130,7 +1152,7 @@ impl Playback {
 	fn pull(&mut self, at: Option<Instant>) -> f32 {
 		if self.index == 960 {
 			self.frame = [0.0; 960];
-			for _ in 0..8 {
+			for _ in 0..PLAYBACK_SLOTS {
 				let Ok(frame) = self.input.pop() else {
 					self.gaps[0] += 1;
 					break;
@@ -1604,8 +1626,8 @@ mod tests {
 			}
 			assert!((47_040..=48_000).contains(&count));
 		}
-		let (mut send, receive) = rtrb::RingBuffer::new(8);
-		for _ in 0..8 {
+		let (mut send, receive) = rtrb::RingBuffer::new(PLAYBACK_SLOTS);
+		for _ in 0..PLAYBACK_SLOTS {
 			send.push([0.5; 960].into()).unwrap();
 		}
 		assert!(send.push([0.5; 960].into()).is_err());

@@ -1,0 +1,89 @@
+name: SereinK Release (installer)
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release version, e.g. 1.0.0-sereink
+        required: true
+        type: string
+        default: 1.0.0-sereink
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: perf/sereink
+
+      - name: Install pinned Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.99.1
+
+      - name: Cache cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: sereink-release
+
+      - name: Build release binary (fat LTO, official recipe)
+        run: cargo build --release -p serein --no-default-features
+
+      - name: Stage installer payload
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          New-Item -ItemType Directory -Force dist-installer | Out-Null
+          New-Item -ItemType Directory -Force portable | Out-Null
+          Copy-Item target\release\serein.exe dist\serein.exe
+          Copy-Item LICENSE-MIT dist\LICENSE-MIT
+          Copy-Item target\release\serein.exe "portable\SereinK-$env:VERSION-portable.exe"
+
+      - name: Build Windows installer
+        run: |
+          $makensis = @(
+            "C:\Program Files (x86)\NSIS\makensis.exe",
+            "C:\Program Files\NSIS\makensis.exe"
+          ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $makensis) { $makensis = "makensis" }
+          & $makensis -NOCD "-DVERSION=$env:VERSION" "-DDIST_DIR=dist" "-DOUTPUT_DIR=dist-installer" packaging\windows\installer.nsi
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-ChildItem dist-installer
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: SereinK-windows-x64
+          path: |
+            dist-installer\*.exe
+            portable\*.exe
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $notes = @"
+          SereinK $env:VERSION — Windows x64.
+
+          - Per-user installer: SereinK-$env:VERSION-setup.exe (no admin rights required)
+          - Portable: SereinK-$env:VERSION-portable.exe
+
+          Includes the GPU adapter fix, folder flyout, large share previews, online friend count,
+          custom image/video backgrounds, and full "SereinK" rebrand.
+          "@
+          gh release create "v$env:VERSION" `
+            --title "SereinK $env:VERSION" `
+            --notes $notes `
+            --target ${{ github.ref_name }} `
+            "dist-installer\SereinK-$env:VERSION-setup.exe" `
+            "portable\SereinK-$env:VERSION-portable.exe"

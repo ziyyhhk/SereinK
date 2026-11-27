@@ -3481,6 +3481,12 @@ settings-activity-no-matching-programs = Es laufen keine passenden Programme.
 # Context: activity_settings
 settings-activity-add-game = Spiel hinzufügen
 # Context: appearance_settings
+settings-appearance-custom-background = Eigener Fensterhintergrund
+# Context: appearance_settings
+settings-appearance-custom-background-choose = Bild auswählen
+# Context: appearance_settings
+settings-appearance-custom-background-hint = PNG, JPEG oder JFIF bis 2 MiB. Privat auf diesem Gerät gespeichert; ein Design mit Fensterbild hat Vorrang.
+# Context: appearance_settings
 settings-appearance-settings-accent = Akzent
 # Context: appearance_settings
 # Context: appearance_settings

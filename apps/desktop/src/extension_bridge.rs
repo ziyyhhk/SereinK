@@ -8,6 +8,7 @@ use extensions::{
 };
 use std::{
 	collections::{BTreeMap, BTreeSet, VecDeque},
+	fs,
 	path::PathBuf,
 	sync::{Arc, mpsc},
 	time::{Duration, Instant},
@@ -170,7 +171,77 @@ type PickedBackground = (Vec<u8>, Arc<egui::ColorImage>);
 enum ThemePickerResult {
 	Image(Result<Option<PickedBackground>, String>),
 	Cover(Result<Option<PickedBackground>, String>),
+	/// Owner-selected window image, decoded and written off the UI thread.
+	CustomBackground(Result<Option<PickedBackground>, String>),
+	/// Saved private asset decoded on startup.
+	SavedBackground(Result<Option<PickedBackground>, String>),
 	Export(Option<PathBuf>, Box<extensions::Package>),
+}
+
+/// Only one owner background is stored. The id is a short token, never a source path.
+const CUSTOM_BACKGROUND_ID: &str = "custom";
+const CUSTOM_BACKGROUND_ERROR: &str = "Custom background could not be read.";
+
+fn custom_background_path() -> Result<PathBuf, String> {
+	let root = local_store::data_dir()
+		.map_err(|_| "Application data directory is unavailable.".to_owned())?;
+	Ok(root.join("backgrounds").join("custom.jpg"))
+}
+
+/// Writes the bounded encoded bytes to one private file beside the other device-local data.
+fn write_custom_background(bytes: &[u8]) -> Result<(), String> {
+	let path = custom_background_path()?;
+	let parent = path
+		.parent()
+		.ok_or_else(|| "Application data directory is unavailable.".to_owned())?;
+	fs::create_dir_all(parent)
+		.map_err(|_| "Cannot create private background storage.".to_owned())?;
+	#[cfg(unix)]
+	{
+		use std::os::unix::fs::PermissionsExt;
+		fs::set_permissions(parent, fs::Permissions::from_mode(0o700))
+			.map_err(|_| "Cannot protect private background storage.".to_owned())?;
+	}
+	let temporary = path.with_extension("partial");
+	let result: Result<(), String> = (|| {
+		let mut options = fs::OpenOptions::new();
+		options.write(true).create(true).truncate(true);
+		#[cfg(unix)]
+		{
+			use std::os::unix::fs::OpenOptionsExt;
+			options.mode(0o600);
+		}
+		let mut file = options
+			.open(&temporary)
+			.map_err(|_| "Cannot save the custom background.".to_owned())?;
+		use std::io::Write;
+		file.write_all(bytes)
+			.map_err(|_| "Cannot save the custom background.".to_owned())?;
+		file.sync_all()
+			.map_err(|_| "Cannot finish the custom background.".to_owned())?;
+		drop(file);
+		fs::rename(&temporary, &path)
+			.map_err(|_| "Cannot replace the custom background.".to_owned())
+	})();
+	if result.is_err() {
+		let _ = fs::remove_file(&temporary);
+	}
+	result
+}
+
+fn remove_custom_background() {
+	if let Ok(path) = custom_background_path() {
+		let _ = fs::remove_file(path);
+	}
+}
+
+fn read_saved_background() -> Result<Option<PickedBackground>, String> {
+	let path = custom_background_path()?;
+	if !path.exists() {
+		return Ok(None);
+	}
+	let (bytes, image) = crate::extensions::read_background(&path)?;
+	Ok(Some((bytes, Arc::new(image))))
 }
 #[derive(Default)]
 pub struct Bridge {
@@ -190,6 +261,10 @@ pub struct Bridge {
 	picker: Option<mpsc::Receiver<Option<PathBuf>>>,
 	theme_picker: Option<mpsc::Receiver<ThemePickerResult>>,
 	theme_preview: Option<(Box<extensions::Theme>, Option<Arc<egui::ColorImage>>)>,
+	/// Decoded owner background; the theme path is separate so a chat-target theme still works.
+	custom_background: Option<Arc<egui::ColorImage>>,
+	/// Whether an in-flight owner picker result still belongs to the current request.
+	custom_background_pick: bool,
 	message_events: VecDeque<QueuedEvent>,
 	message_event_at: Option<Instant>,
 	message_events_dropped: bool,
@@ -584,6 +659,7 @@ impl Bridge {
 		}
 		self.picker = None;
 		self.theme_picker = None;
+		self.custom_background_pick = false;
 		self.theme_preview = None;
 		self.ticks.clear();
 		self.transitions.clear();
@@ -661,6 +737,7 @@ impl Bridge {
 			self.pending.retain(|_, pending| pending.cleanup);
 			self.picker = None;
 			self.theme_picker = None;
+			self.custom_background_pick = false;
 			self.theme_preview = None;
 			self.ticks.clear();
 			self.transitions.clear();
@@ -1044,6 +1121,42 @@ impl Bridge {
 						ThemePickerResult::Cover(Err(error)) => {
 							messaging.extensions.report_error(error)
 						}
+						ThemePickerResult::CustomBackground(Ok(Some((_, image))))
+							if self.custom_background_pick =>
+						{
+							self.custom_background_pick = false;
+							self.custom_background = Some(image);
+							messaging.set_custom_background(true, Some(CUSTOM_BACKGROUND_ID));
+							messaging.set_custom_background_status("");
+							self.apply_theme(ctx);
+						}
+						ThemePickerResult::CustomBackground(Ok(None))
+							if self.custom_background_pick =>
+						{
+							self.custom_background_pick = false;
+							messaging.set_custom_background_status("");
+						}
+						ThemePickerResult::SavedBackground(Ok(Some((_, image)))) => {
+							let (enabled, id) = messaging.custom_background();
+							if enabled && id == Some(CUSTOM_BACKGROUND_ID) {
+								self.custom_background = Some(image);
+								self.apply_theme(ctx);
+							}
+						}
+						ThemePickerResult::SavedBackground(Ok(None))
+						| ThemePickerResult::SavedBackground(Err(_)) => {
+							self.custom_background = None;
+							messaging.set_custom_background(false, None);
+							messaging.set_custom_background_status(CUSTOM_BACKGROUND_ERROR);
+							self.apply_theme(ctx);
+						}
+						ThemePickerResult::CustomBackground(Err(_))
+							if self.custom_background_pick =>
+						{
+							self.custom_background_pick = false;
+							messaging.set_custom_background_status(CUSTOM_BACKGROUND_ERROR);
+						}
+						ThemePickerResult::CustomBackground(_) => {}
 						ThemePickerResult::Export(Some(path), package) => self.submit(
 							Job::ExportTheme { path, package },
 							None,
@@ -1061,6 +1174,19 @@ impl Bridge {
 						.report_error("Theme file selection ended.".into());
 				}
 				Err(mpsc::TryRecvError::Empty) => {}
+			}
+		}
+		self.sync_custom_background(ctx, runtime, messaging);
+		if let Some(pick) = messaging.take_custom_background_request() {
+			if pick {
+				self.pick_custom_background(ctx, runtime, window);
+			} else {
+				self.custom_background_pick = false;
+				self.custom_background = None;
+				remove_custom_background();
+				messaging.set_custom_background(false, None);
+				messaging.set_custom_background_status("");
+				self.apply_theme(ctx);
 			}
 		}
 		for request in std::mem::take(&mut messaging.extensions.requests) {
@@ -1889,6 +2015,67 @@ impl Bridge {
 			);
 		}
 	}
+	/// Reconciles the bounded preference with the one decoded owner image. The saved asset is
+	/// read off the UI thread and only when the preference actually asks for it.
+	fn sync_custom_background(
+		&mut self,
+		ctx: &egui::Context,
+		runtime: &tokio::runtime::Runtime,
+		messaging: &mut ui::MessagingUi,
+	) {
+		let (enabled, id) = messaging.custom_background();
+		if !enabled || id != Some(CUSTOM_BACKGROUND_ID) {
+			if self.custom_background.take().is_some() {
+				self.apply_theme(ctx);
+			}
+			return;
+		}
+		if self.custom_background.is_some() || self.theme_picker.is_some() {
+			return;
+		}
+		let (send, receive) = mpsc::sync_channel(1);
+		let ctx = ctx.clone();
+		runtime.spawn(async move {
+			let result = tokio::task::spawn_blocking(read_saved_background)
+				.await
+				.unwrap_or_else(|_| Err(CUSTOM_BACKGROUND_ERROR.to_owned()));
+			let _ = send.send(ThemePickerResult::SavedBackground(result));
+			ctx.request_repaint();
+		});
+		self.theme_picker = Some(receive);
+	}
+
+	fn pick_custom_background(
+		&mut self,
+		ctx: &egui::Context,
+		runtime: &tokio::runtime::Runtime,
+		window: &Arc<winit::window::Window>,
+	) {
+		if self.theme_picker.is_some() {
+			return;
+		}
+		let (send, receive) = mpsc::sync_channel(1);
+		let future = platform::save::theme_background_source(window.clone());
+		let ctx = ctx.clone();
+		self.custom_background_pick = true;
+		runtime.spawn(async move {
+			let result = if let Some(path) = future.await {
+				tokio::task::spawn_blocking(move || {
+					let (bytes, image) = crate::extensions::read_background(&path)?;
+					write_custom_background(&bytes)?;
+					Ok(Some((bytes, Arc::new(image))))
+				})
+				.await
+				.unwrap_or_else(|_| Err("Background image worker failed.".into()))
+			} else {
+				Ok(None)
+			};
+			let _ = send.send(ThemePickerResult::CustomBackground(result));
+			ctx.request_repaint();
+		});
+		self.theme_picker = Some(receive);
+	}
+
 	fn apply_theme(&self, ctx: &egui::Context) {
 		// Explicit theme first, then enabled plugin appearances in stable ID order.
 		let mut entries: Vec<_> = self
@@ -1935,6 +2122,9 @@ impl Bridge {
 				|(_, image)| image.clone(),
 			),
 		);
+		// Both images stay loaded: the design layer gives a theme's Window background priority,
+		// then the owner's picture, and still lets a Chat-target theme paint its own image.
+		ui::design::set_user_background_image(ctx, self.custom_background.clone());
 		ui::design::apply(ctx);
 	}
 }

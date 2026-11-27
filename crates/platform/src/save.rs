@@ -39,7 +39,7 @@ pub fn theme_background_source(
 	let dialog = rfd::AsyncFileDialog::new()
 		.set_parent(parent.as_ref())
 		.set_title("Choose theme background")
-		.add_filter("Static images", &["png", "jpg", "jpeg"])
+		.add_filter("Static images", &["png", "jpg", "jpeg", "jfif"])
 		.pick_file();
 	async move {
 		let file = dialog.await?;

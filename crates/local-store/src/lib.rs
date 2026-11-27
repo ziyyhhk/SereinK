@@ -119,6 +119,12 @@ pub struct AppPreferences {
 	pub transparency_blur: bool,
 	pub transparency: u8,
 	pub blur: u8,
+	/// Owner-selected window background. Only a flag and a short asset id are saved here;
+	/// the image itself lives in a private bounded file in the application data directory.
+	#[serde(default)]
+	pub custom_background: bool,
+	#[serde(default)]
+	pub custom_background_id: Option<String>,
 	#[serde(default)]
 	pub voice_noise_suppression: bool,
 	/// Absent in older preferences; migrate using the legacy suppression setting.
@@ -186,6 +192,8 @@ impl Default for AppPreferences {
 			transparency_blur: false,
 			transparency: 15,
 			blur: 50,
+			custom_background: false,
+			custom_background_id: None,
 			voice_noise_suppression: true,
 			voice_processing: Some(model::voice_settings::VoiceProcessing::default()),
 			voice_push_to_talk: false,
@@ -222,7 +230,16 @@ impl AppPreferences {
 						.all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
 			}) && self.transparency <= 100
 			&& self.blur <= 100
-			&& self.input_percent <= 200
+			&& match (&self.custom_background_id, self.custom_background) {
+				(None, false) => true,
+				(Some(id), true) => {
+					!id.is_empty()
+						&& id.len() <= 64 && id
+						.bytes()
+						.all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+				}
+				_ => false,
+			} && self.input_percent <= 200
 			&& self.output_percent <= 200
 			&& self
 				.voice_processing
@@ -758,7 +775,8 @@ impl LocalStore {
 		)?;
 		Ok(())
 	}
-	/// Application-wide opt-in; an absent override never enables activity sharing.
+	/// SereinK: on by default, like Discord's "Display current activity" setting. An absent
+	/// row means the owner never chose otherwise; an explicit row stores their choice.
 	pub fn game_activity_enabled(&self) -> Result<bool> {
 		let stored = self
 			.0
@@ -774,22 +792,17 @@ impl LocalStore {
 			)
 			.optional()?;
 		match stored {
-			None => Ok(false),
+			None => Ok(true),
 			Some(Some(enabled)) => Ok(enabled),
 			Some(None) => Err(StoreError::Incompatible),
 		}
 	}
 	pub fn save_game_activity_enabled(&self, enabled: bool) -> Result<()> {
-		if enabled {
-			self.0.execute(
-				"INSERT INTO game_activity(singleton,enabled) VALUES(1,1)
-                ON CONFLICT(singleton) DO UPDATE SET enabled=1",
-				[],
-			)?;
-		} else {
-			self.0
-				.execute("DELETE FROM game_activity WHERE singleton=1", [])?;
-		}
+		self.0.execute(
+			"INSERT INTO game_activity(singleton,enabled) VALUES(1,?1)
+            ON CONFLICT(singleton) DO UPDATE SET enabled=excluded.enabled",
+			[i32::from(enabled)],
+		)?;
 		Ok(())
 	}
 	/// Application-wide opt-out; an absent override keeps the tray icon enabled.
@@ -2496,6 +2509,16 @@ mod tests {
 		value.voice_input = None;
 		value.language = Some("../cs".into());
 		assert!(store.save_app_preferences(&value).is_err());
+		value.language = None;
+		value.custom_background = true;
+		value.custom_background_id = Some("custom".into());
+		assert!(value.is_valid());
+		value.custom_background_id = Some("../private/custom.jpg".into());
+		assert!(store.save_app_preferences(&value).is_err());
+		value.custom_background_id = Some("x".repeat(65));
+		assert!(store.save_app_preferences(&value).is_err());
+		value.custom_background = false;
+		value.custom_background_id = None;
 
 		{
 			let store = LocalStore::initialize(Connection::open_in_memory().unwrap()).unwrap();
@@ -2860,7 +2883,7 @@ mod tests {
 	}
 
 	#[test]
-	fn game_activity_defaults_migrates_reopens_and_survives_logout() {
+	fn game_activity_defaults_on_migrates_reopens_and_survives_logout() {
 		let root = std::env::temp_dir().join(format!(
 			"serein-synthetic-game-activity-{}",
 			std::process::id()
@@ -2868,13 +2891,13 @@ mod tests {
 		std::fs::create_dir_all(&root).unwrap();
 		let path = root.join("test.sqlite3");
 		let mut store = LocalStore::open(&path).unwrap();
-		assert!(!store.game_activity_enabled().unwrap());
+		assert!(store.game_activity_enabled().unwrap());
 		store.save_draft(Id(1), Id(2), "Synthetic draft").unwrap();
 		store.0.execute_batch("DROP TABLE game_activity;").unwrap();
 		drop(store);
 
 		let store = LocalStore::open(&path).unwrap();
-		assert!(!store.game_activity_enabled().unwrap());
+		assert!(store.game_activity_enabled().unwrap());
 		store.save_game_activity_enabled(true).unwrap();
 		drop(store);
 		let mut store = LocalStore::open(&path).unwrap();
@@ -2894,7 +2917,7 @@ mod tests {
 			.0
 			.query_row("SELECT count(*) FROM game_activity", [], |row| row.get(0))
 			.unwrap();
-		assert_eq!(count, 0);
+		assert_eq!(count, 1);
 		drop(store);
 		let store = LocalStore::open(&path).unwrap();
 		assert!(!store.game_activity_enabled().unwrap());

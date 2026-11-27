@@ -3482,6 +3482,12 @@ settings-activity-no-matching-programs = 一致するプログラムは実行さ
 # Context: activity_settings
 settings-activity-add-game = ゲームを追加
 # Context: appearance_settings
+settings-appearance-custom-background = カスタムウィンドウ背景
+# Context: appearance_settings
+settings-appearance-custom-background-choose = 画像を選択
+# Context: appearance_settings
+settings-appearance-custom-background-hint = 2 MiB までの PNG、JPEG、JFIF。このデバイスにプライベートに保存されます。ウィンドウ画像を持つテーマが優先されます。
+# Context: appearance_settings
 settings-appearance-settings-accent = アクセント
 # Context: appearance_settings
 # Context: appearance_settings

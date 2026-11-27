@@ -14,6 +14,12 @@ pub(super) struct Settings {
 	pub(super) notifications: crate::notification_settings::Navigation,
 	pub(super) messaging_permissions: crate::messaging_permissions::Navigation,
 	pub(super) games: crate::registered_games::Page,
+	/// Owner-selected window background: a bounded flag and asset id, never a path or bytes.
+	custom_background: bool,
+	custom_background_id: Option<String>,
+	custom_background_status: &'static str,
+	/// `Some(true)` picks a new image, `Some(false)` clears the current one.
+	custom_background_request: Option<bool>,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -148,7 +154,7 @@ impl Page {
 				"general windows macos linux login menu bar startup autostart automatically open minimized minimize close tray background title bar caption window buttons decorations borderless tiling graphics gpu adapter render discrete integrated hardware acceleration performance battery vrr variable refresh rate steady refresh rate g-sync gsync freesync adaptive sync flicker flickering steady frame rate fps vsync"
 			}
 			Self::Appearance => {
-				"appearance customization font typography import ttf otf primary accent hex window effects transparency blur gradient names cosmetics decorations theme dark light system mode zoom scale layout sidebar width people members member list reset colour color preset"
+				"appearance customization font typography import ttf otf primary accent hex window effects transparency blur gradient names cosmetics decorations theme dark light system mode zoom scale layout sidebar width people members member list reset colour color preset background image custom jfif jpeg"
 			}
 			Self::Chat => {
 				"chat messages media reading animate animated gifs autoplay hide image links confirm confirmation external browser smooth scrolling scroll speed motion trackpad wheel hidden channels channel list reset emoji emojis nitro fake suggestions autocomplete locked emoticons chat box automatically convert"
@@ -209,6 +215,38 @@ fn gpu_description(language: Language, preference: model::GpuPreference) -> Stri
 }
 
 impl MessagingUi {
+	/// Device-local custom background preference. The id is a short asset token, never a path.
+	pub fn custom_background(&self) -> (bool, Option<&str>) {
+		(
+			self.settings.custom_background,
+			self.settings.custom_background_id.as_deref(),
+		)
+	}
+
+	/// Restores or records the custom background asset; invalid ids are dropped.
+	pub fn set_custom_background(&mut self, enabled: bool, id: Option<&str>) {
+		let id = id
+			.filter(|id| {
+				!id.is_empty()
+					&& id.len() <= 64
+					&& id
+						.bytes()
+						.all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+			})
+			.map(str::to_owned);
+		self.settings.custom_background_id = id.clone();
+		self.settings.custom_background = enabled && id.is_some();
+	}
+
+	pub fn set_custom_background_status(&mut self, status: &'static str) {
+		self.settings.custom_background_status = status;
+	}
+
+	/// `Some(true)` asks the host to pick an image; `Some(false)` asks it to clear one.
+	pub fn take_custom_background_request(&mut self) -> Option<bool> {
+		self.settings.custom_background_request.take()
+	}
+
 	pub(super) fn open_extension_settings(&mut self, view: extensions::AppView) {
 		self.settings.page = match view {
 			extensions::AppView::Settings => Page::General,
@@ -1136,8 +1174,43 @@ impl MessagingUi {
 				}
 			},
 		);
+		self.custom_background_settings(ui);
 		self.cosmetic_settings(ui);
 		self.layout_settings(ui, demo);
+	}
+
+	/// Owner-only background image. The picker runs in the native host; this page only holds
+	/// a bounded flag and asset id, and asks the host to pick or clear the private file.
+	fn custom_background_settings(&mut self, ui: &mut egui::Ui) {
+		let enabled = self.settings.custom_background;
+		let status = self.settings.custom_background_status;
+		design::row(
+			ui,
+			"settings-appearance-custom-background",
+			Some("settings-appearance-custom-background-hint"),
+			|ui| {
+				if enabled
+					&& design::text_action(
+						ui,
+						&crate::i18n::translate("settings-appearance-settings-reset"),
+					)
+					.clicked()
+				{
+					self.settings.custom_background_request = Some(false);
+				}
+				if design::text_action(
+					ui,
+					&crate::i18n::translate("settings-appearance-custom-background-choose"),
+				)
+				.clicked()
+				{
+					self.settings.custom_background_request = Some(true);
+				}
+			},
+		);
+		if !status.is_empty() {
+			design::hint(ui, status);
+		}
 	}
 
 	/// Primary colour picker with its reset; shared by Settings > Appearance and setup.

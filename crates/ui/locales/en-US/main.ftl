@@ -3603,6 +3603,12 @@ settings-activity-no-matching-programs = No matching programs are running.
 # Context: activity_settings
 settings-activity-add-game = Add Game
 # Context: appearance_settings
+settings-appearance-custom-background = Custom window background
+# Context: appearance_settings
+settings-appearance-custom-background-choose = Choose image
+# Context: appearance_settings
+settings-appearance-custom-background-hint = PNG, JPEG or JFIF up to 2 MiB. Stored privately on this device; a theme with a window image takes precedence.
+# Context: appearance_settings
 settings-appearance-settings-accent = Accent
 # Context: appearance_settings
 # Context: appearance_settings

@@ -3481,6 +3481,12 @@ settings-activity-no-matching-programs = No hay programas coincidentes en ejecuc
 # Context: activity_settings
 settings-activity-add-game = Añadir juego
 # Context: appearance_settings
+settings-appearance-custom-background = Fondo de ventana personalizado
+# Context: appearance_settings
+settings-appearance-custom-background-choose = Elegir imagen
+# Context: appearance_settings
+settings-appearance-custom-background-hint = PNG, JPEG o JFIF de hasta 2 MiB. Guardado de forma privada en este dispositivo; un tema con imagen de ventana tiene prioridad.
+# Context: appearance_settings
 settings-appearance-settings-accent = Acento
 # Context: appearance_settings
 # Context: appearance_settings

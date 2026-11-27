@@ -3541,6 +3541,12 @@ settings-activity-no-matching-programs = 일치하는 실행 중 프로그램이
 # Context: activity_settings
 settings-activity-add-game = 게임 추가
 # Context: appearance_settings
+settings-appearance-custom-background = 사용자 지정 창 배경
+# Context: appearance_settings
+settings-appearance-custom-background-choose = 이미지 선택
+# Context: appearance_settings
+settings-appearance-custom-background-hint = 최대 2MiB의 PNG, JPEG, JFIF. 이 기기에 비공개로 저장되며 창 배경 이미지가 있는 테마가 우선합니다.
+# Context: appearance_settings
 settings-appearance-settings-accent = 강조색
 # Context: appearance_settings
 # Context: appearance_settings

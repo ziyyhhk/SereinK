@@ -3594,6 +3594,12 @@ settings-appearance-menu-mode = Chế độ
 # Context: appearance_menu
 settings-appearance-menu-theme = chủ đề
 # Context: appearance_settings
+settings-appearance-custom-background = Nền cửa sổ tùy chỉnh
+# Context: appearance_settings
+settings-appearance-custom-background-choose = Chọn hình ảnh
+# Context: appearance_settings
+settings-appearance-custom-background-hint = PNG, JPEG hoặc JFIF tối đa 2 MiB. Được lưu riêng trên thiết bị này; giao diện có hình nền cửa sổ được ưu tiên.
+# Context: appearance_settings
 settings-appearance-settings-accent = Giọng
 # Context: appearance_settings
 # Context: appearance_settings

@@ -3481,6 +3481,12 @@ settings-activity-no-matching-programs = Nenhum programa correspondente está em
 # Context: activity_settings
 settings-activity-add-game = Adicionar jogo
 # Context: appearance_settings
+settings-appearance-custom-background = Plano de fundo personalizado da janela
+# Context: appearance_settings
+settings-appearance-custom-background-choose = Escolher imagem
+# Context: appearance_settings
+settings-appearance-custom-background-hint = PNG, JPEG ou JFIF de até 2 MiB. Salvo de forma privada neste dispositivo; um tema com imagem de janela tem prioridade.
+# Context: appearance_settings
 settings-appearance-settings-accent = Sotaque
 # Context: appearance_settings
 # Context: appearance_settings

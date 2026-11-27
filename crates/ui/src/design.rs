@@ -395,11 +395,25 @@ struct ExtensionPalette {
 	backdrop: Option<[Color32; 2]>,
 	background: Option<extensions::Background>,
 }
+type BackgroundTexture = (std::sync::Arc<egui::ColorImage>, egui::TextureHandle);
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BackgroundSource {
+	Theme,
+	User,
+}
+/// The owner's picture is brighter than a theme's subtle backdrop but still keeps text legible.
+const USER_BACKGROUND: extensions::Background = extensions::Background {
+	opacity: 45,
+	fit: extensions::BackgroundFit::Cover,
+	target: extensions::BackgroundTarget::Window,
+	sections: None,
+};
 thread_local! {
 	static EXTENSION_THEME: std::cell::Cell<Option<[ExtensionPalette; 2]>> = const { std::cell::Cell::new(None) };
 	static EXTENSION_STYLE: std::cell::Cell<extensions::ThemeStyle> = std::cell::Cell::new(extensions::ThemeStyle::default());
 	static WINDOW_EFFECTS: std::cell::Cell<(bool, u8, u8)> = const { std::cell::Cell::new((false, 15, 50)) };
-	static BACKGROUND_IMAGE: std::cell::RefCell<Option<(std::sync::Arc<egui::ColorImage>, egui::TextureHandle)>> = const { std::cell::RefCell::new(None) };
+	static BACKGROUND_IMAGE: std::cell::RefCell<Option<BackgroundTexture>> = const { std::cell::RefCell::new(None) };
+	static USER_BACKGROUND_IMAGE: std::cell::RefCell<Option<BackgroundTexture>> = const { std::cell::RefCell::new(None) };
 }
 
 /// Transparency always covers every surface: rail, sidebars, headers, chat and composer.
@@ -487,8 +501,13 @@ pub fn set_extension_theme(theme: Option<&extensions::Theme>) {
 }
 
 /// Upload only a changed worker-decoded image; slider changes reuse the texture.
-pub fn set_background_image(ctx: &egui::Context, image: Option<std::sync::Arc<egui::ColorImage>>) {
-	BACKGROUND_IMAGE.with(|current| {
+fn load_background(
+	ctx: &egui::Context,
+	slot: &'static std::thread::LocalKey<std::cell::RefCell<Option<BackgroundTexture>>>,
+	name: &'static str,
+	image: Option<std::sync::Arc<egui::ColorImage>>,
+) {
+	slot.with(|current| {
 		let mut current = current.borrow_mut();
 		if let Some(image) = image {
 			if image
@@ -505,11 +524,7 @@ pub fn set_background_image(ctx: &egui::Context, image: Option<std::sync::Arc<eg
 			{
 				return;
 			}
-			let texture = ctx.load_texture(
-				"theme-background",
-				image.clone(),
-				egui::TextureOptions::LINEAR,
-			);
+			let texture = ctx.load_texture(name, image.clone(), egui::TextureOptions::LINEAR);
 			*current = Some((image, texture));
 		} else {
 			*current = None;
@@ -517,14 +532,41 @@ pub fn set_background_image(ctx: &egui::Context, image: Option<std::sync::Arc<eg
 	});
 }
 
-pub fn has_window_background(ui: &egui::Ui) -> bool {
+pub fn set_background_image(ctx: &egui::Context, image: Option<std::sync::Arc<egui::ColorImage>>) {
+	load_background(ctx, &BACKGROUND_IMAGE, "theme-background", image);
+}
+
+/// Owner-selected window image, kept apart from theme images so a theme that targets the chat
+/// area still paints its own image while the owner's image covers the window.
+pub fn set_user_background_image(
+	ctx: &egui::Context,
+	image: Option<std::sync::Arc<egui::ColorImage>>,
+) {
+	load_background(ctx, &USER_BACKGROUND_IMAGE, "user-background", image);
+}
+
+fn theme_window_background(dark: bool) -> bool {
 	BACKGROUND_IMAGE.with(|image| image.borrow().is_some())
 		&& EXTENSION_THEME.get().is_some_and(|palettes| {
-			palettes[usize::from(ui.visuals().dark_mode)]
+			palettes[usize::from(dark)]
 				.background
 				.unwrap_or_default()
 				.target == extensions::BackgroundTarget::Window
 		})
+}
+
+fn window_background(dark: bool) -> Option<BackgroundSource> {
+	if theme_window_background(dark) {
+		Some(BackgroundSource::Theme)
+	} else if USER_BACKGROUND_IMAGE.with(|image| image.borrow().is_some()) {
+		Some(BackgroundSource::User)
+	} else {
+		None
+	}
+}
+
+pub fn has_window_background(ui: &egui::Ui) -> bool {
+	window_background(ui.visuals().dark_mode).is_some()
 }
 
 #[derive(Clone, Copy)]
@@ -540,14 +582,20 @@ pub enum ImageSection {
 /// Cover one window image with a section surface. Only the surface changes opacity.
 pub fn section_surface(ui: &egui::Ui, color: Color32, section: ImageSection) -> Color32 {
 	let (enabled, transparency, _) = window_effects();
-	if !has_window_background(ui) {
+	let dark = ui.visuals().dark_mode;
+	let Some(source) = window_background(dark) else {
 		return color;
-	}
-	let Some(sections) = EXTENSION_THEME.get().and_then(|palettes| {
-		palettes[usize::from(ui.visuals().dark_mode)]
-			.background?
-			.sections
-	}) else {
+	};
+	// A theme keeps its authored section coverage. Without one, the owner's image still
+	// needs translucent chrome so the picture is visible behind the conversation.
+	let sections = if source == BackgroundSource::User {
+		Some(extensions::SectionOpacity::default())
+	} else {
+		EXTENSION_THEME
+			.get()
+			.and_then(|palettes| palettes[usize::from(dark)].background?.sections)
+	};
+	let Some(sections) = sections else {
 		return color;
 	};
 	let mut opacity = match section {
@@ -710,12 +758,14 @@ pub fn account_card_surface(ui: &egui::Ui) -> (Color32, Stroke) {
 }
 
 pub fn has_section_background(ui: &egui::Ui) -> bool {
-	has_window_background(ui)
-		&& EXTENSION_THEME.get().is_some_and(|palettes| {
-			palettes[usize::from(ui.visuals().dark_mode)]
-				.background
-				.is_some_and(|background| background.sections.is_some())
-		})
+	window_background(ui.visuals().dark_mode).is_some_and(|source| {
+		source == BackgroundSource::User
+			|| EXTENSION_THEME.get().is_some_and(|palettes| {
+				palettes[usize::from(ui.visuals().dark_mode)]
+					.background
+					.is_some_and(|background| background.sections.is_some())
+			})
+	})
 }
 
 /// Keep large hover rows translucent over a shared background image.
@@ -946,7 +996,8 @@ fn opaque_surfaces(mut palette: Palette) -> Palette {
 pub fn paint_backdrop(ctx: &egui::Context) {
 	let dark = ctx.theme() == egui::Theme::Dark;
 	let palette = colors(dark, variant());
-	let has_image = BACKGROUND_IMAGE.with(|image| image.borrow().is_some());
+	let has_image = BACKGROUND_IMAGE.with(|image| image.borrow().is_some())
+		|| USER_BACKGROUND_IMAGE.with(|image| image.borrow().is_some());
 	if palette.backdrop.is_none() && !has_image {
 		return;
 	}
@@ -974,15 +1025,24 @@ pub fn paint_backdrop(ctx: &egui::Context) {
 	mesh.add_triangle(0, 2, 3);
 	ctx.layer_painter(egui::LayerId::background())
 		.add(egui::Shape::mesh(mesh));
-	BACKGROUND_IMAGE.with(|image| {
-		if let Some((_, texture)) = image.borrow().as_ref() {
-			let background = EXTENSION_THEME
-				.get()
-				.and_then(|palettes| palettes[usize::from(dark)].background)
-				.unwrap_or_default();
-			if background.target != extensions::BackgroundTarget::Window {
-				return;
-			}
+	let user = window_background(dark) == Some(BackgroundSource::User);
+	let background = if user {
+		USER_BACKGROUND
+	} else {
+		EXTENSION_THEME
+			.get()
+			.and_then(|palettes| palettes[usize::from(dark)].background)
+			.unwrap_or_default()
+	};
+	let slot = if user {
+		&USER_BACKGROUND_IMAGE
+	} else {
+		&BACKGROUND_IMAGE
+	};
+	slot.with(|image| {
+		if let Some((_, texture)) = image.borrow().as_ref()
+			&& background.target == extensions::BackgroundTarget::Window
+		{
 			paint_background_image(
 				&ctx.layer_painter(egui::LayerId::background()),
 				rect,

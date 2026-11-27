@@ -3482,6 +3482,12 @@ settings-activity-no-matching-programs = Подходящие программы
 # Context: activity_settings
 settings-activity-add-game = Добавить игру
 # Context: appearance_settings
+settings-appearance-custom-background = Свой фон окна
+# Context: appearance_settings
+settings-appearance-custom-background-choose = Выбрать изображение
+# Context: appearance_settings
+settings-appearance-custom-background-hint = PNG, JPEG или JFIF до 2 МиБ. Сохраняется приватно на этом устройстве; тема с изображением окна имеет приоритет.
+# Context: appearance_settings
 settings-appearance-settings-accent = Акцент
 # Context: appearance_settings
 # Context: appearance_settings

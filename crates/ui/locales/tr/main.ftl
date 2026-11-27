@@ -3482,6 +3482,12 @@ settings-activity-no-matching-programs = Eşleşen çalışan program yok.
 # Context: activity_settings
 settings-activity-add-game = Oyun Ekle
 # Context: appearance_settings
+settings-appearance-custom-background = Özel pencere arka planı
+# Context: appearance_settings
+settings-appearance-custom-background-choose = Görsel seç
+# Context: appearance_settings
+settings-appearance-custom-background-hint = 2 MiB’ye kadar PNG, JPEG veya JFIF. Bu cihazda özel olarak saklanır; pencere görseli olan bir tema önceliklidir.
+# Context: appearance_settings
 settings-appearance-settings-accent = Aksan
 # Context: appearance_settings
 # Context: appearance_settings

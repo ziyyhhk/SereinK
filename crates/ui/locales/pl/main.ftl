@@ -3481,6 +3481,12 @@ settings-activity-no-matching-programs = Nie działają żadne pasujące program
 # Context: activity_settings
 settings-activity-add-game = Dodaj grę
 # Context: appearance_settings
+settings-appearance-custom-background = Niestandardowe tło okna
+# Context: appearance_settings
+settings-appearance-custom-background-choose = Wybierz obraz
+# Context: appearance_settings
+settings-appearance-custom-background-hint = PNG, JPEG lub JFIF do 2 MiB. Zapisane prywatnie na tym urządzeniu; motyw z obrazem okna ma pierwszeństwo.
+# Context: appearance_settings
 settings-appearance-settings-accent = Akcent
 # Context: appearance_settings
 # Context: appearance_settings

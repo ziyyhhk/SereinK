@@ -3511,6 +3511,12 @@ settings-activity-no-matching-programs = Neběží žádné odpovídající prog
 # Context: activity_settings
 settings-activity-add-game = Přidat hru
 # Context: appearance_settings
+settings-appearance-custom-background = Vlastní pozadí okna
+# Context: appearance_settings
+settings-appearance-custom-background-choose = Zvolit obrázek
+# Context: appearance_settings
+settings-appearance-custom-background-hint = PNG, JPEG nebo JFIF do 2 MiB. Uloženo soukromě v tomto zařízení; přednost má motiv s obrázkem okna.
+# Context: appearance_settings
 settings-appearance-settings-accent = Přízvuk
 # Context: appearance_settings
 # Context: appearance_settings

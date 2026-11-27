@@ -3512,6 +3512,12 @@ settings-activity-no-matching-programs = 没有符合条件的程序在运行。
 # Context: activity_settings
 settings-activity-add-game = 新增游戏
 # Context: appearance_settings
+settings-appearance-custom-background = 自定义窗口背景
+# Context: appearance_settings
+settings-appearance-custom-background-choose = 选择图片
+# Context: appearance_settings
+settings-appearance-custom-background-hint = 最大 2 MiB 的 PNG、JPEG 或 JFIF。仅在此设备私密保存；带窗口背景图片的主题优先。
+# Context: appearance_settings
 settings-appearance-settings-accent = 强调色
 # Context: appearance_settings
 # Context: appearance_settings

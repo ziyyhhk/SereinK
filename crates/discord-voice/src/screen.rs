@@ -380,12 +380,12 @@ fn encode_loop(
 					slot.take();
 				}
 			} else {
-				push_preview(preview, frame, wake)?;
+				push_preview(&preview, frame, wake)?;
 			}
 		} else if resumed && let Some(frame) = &latest_frame {
 			// A change-driven capture does not emit again while the picture is still.
 			// The encode path already kept that frame.
-			push_preview(preview, frame, wake)?;
+			push_preview(&preview, frame, wake)?;
 		}
 		let encode = retain_screen_frame(
 			&mut latest_frame,

@@ -453,7 +453,7 @@ mod background_video {
 				// in particular). A background video must never compete with the focused window.
 				let visible = window.is_visible() != Some(false)
 					&& window.is_minimized() != Some(true)
-					&& window.is_focused() != Some(false);
+					&& window.has_focus();
 				if !visible || control.paused.load(Ordering::Acquire) {
 					thread::park_timeout(HIDDEN_POLL);
 					continue;

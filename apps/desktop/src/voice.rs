@@ -1,7 +1,4 @@
 //! Desktop ownership for one explicitly authorized voice session.
-// The soundboard worker lives beside the call host; it is not a separate crate or global.
-#[path = "soundboard.rs"]
-mod soundboard;
 use client_core::{
 	Command, Event, State,
 	voice::{self, Phase, Secret},
@@ -391,8 +388,6 @@ pub struct Voice {
 	/// Media dropped and a rejoin is scheduled: the main gateway may have died with it, so the
 	/// app should confirm that socket before the rejoin depends on it.
 	pub gateway_check: bool,
-	/// Private files, decode worker and the bounded injection queue for call soundboards.
-	soundboard: soundboard::Soundboard,
 }
 impl Voice {
 	/// Hands over the renderer's paint-only handle once it exists; `None` keeps full repaints.
@@ -451,7 +446,6 @@ impl Voice {
 		self.watch.stop();
 		self.pending = None;
 		self.stop_camera();
-		self.soundboard.detach();
 		if let Some(live) = self.live.take() {
 			live.audio.set_ready(false);
 			live.task.abort();
@@ -1031,7 +1025,6 @@ impl Voice {
 		ctx: &egui::Context,
 	) -> Option<Command> {
 		self.reap();
-		self.soundboard.poll(ctx, ui);
 		if !state.demo {
 			ui.voice_latency = ui::VoiceLatency::default();
 		}
@@ -1240,32 +1233,12 @@ impl Voice {
 				.effective()
 				.sensitivity_db
 				.unwrap_or(-70);
-			let soundboard_volume = ui.soundboard.volume.min(200);
-			let soundboard_muted = ui.soundboard.muted;
-			let soundboard_epoch = self.soundboard.epoch();
-			let mut soundboard_sounds =
-				[(0u64, 100u16, false); discord_voice::MAX_SOUNDBOARD_SOUNDS];
-			let sound_count = ui.soundboard.sounds.len().min(soundboard_sounds.len());
-			for (slot, sound) in soundboard_sounds
-				.iter_mut()
-				.zip(ui.soundboard.sounds.iter().take(sound_count))
-			{
-				*slot = (
-					soundboard::sound_id(&sound.id),
-					sound.volume.min(200),
-					sound.muted,
-				);
-			}
 			live.controls.send_if_modified(|control| {
 				if control.muted == muted
 					&& control.deafened == deafened
 					&& control.user_volumes == user_volumes
 					&& control.stream_volume == stream_volume
 					&& control.activity_threshold_db == activity_threshold_db
-					&& control.soundboard_volume == soundboard_volume
-					&& control.soundboard_muted == soundboard_muted
-					&& control.soundboard_epoch == soundboard_epoch
-					&& control.soundboard_sounds == soundboard_sounds
 				{
 					false
 				} else {
@@ -1274,10 +1247,6 @@ impl Voice {
 					control.user_volumes = user_volumes;
 					control.stream_volume = stream_volume;
 					control.activity_threshold_db = activity_threshold_db;
-					control.soundboard_volume = soundboard_volume;
-					control.soundboard_muted = soundboard_muted;
-					control.soundboard_epoch = soundboard_epoch;
-					control.soundboard_sounds = soundboard_sounds;
 					true
 				}
 			});
@@ -1999,19 +1968,6 @@ impl Voice {
 				wake.request_repaint();
 			},
 		)?;
-		let (soundboard_send, soundboard_receive) = mpsc::sync_channel(8);
-		let mut soundboard_slots = [(0u64, 100u16, false); discord_voice::MAX_SOUNDBOARD_SOUNDS];
-		let sound_count = ui.soundboard.sounds.len().min(soundboard_slots.len());
-		for (slot, sound) in soundboard_slots
-			.iter_mut()
-			.zip(ui.soundboard.sounds.iter().take(sound_count))
-		{
-			*slot = (
-				soundboard::sound_id(&sound.id),
-				sound.volume.min(200),
-				sound.muted,
-			);
-		}
 		let (controls, control_receive) = watch::channel(Controls {
 			activity_threshold_db: ui
 				.voice_processing
@@ -2024,10 +1980,6 @@ impl Voice {
 			deafened: false,
 			user_volumes: ui.voice_user_volumes(),
 			stream_volume: ui.voice_stream_volume(),
-			soundboard_volume: ui.soundboard.volume.min(200),
-			soundboard_muted: ui.soundboard.muted,
-			soundboard_epoch: self.soundboard.epoch(),
-			soundboard_sounds: soundboard_slots,
 		});
 		let remote_video: Arc<std::sync::Mutex<RemotePictures>> =
 			Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -2090,7 +2042,6 @@ impl Voice {
 				},
 				Some(sink),
 				Some(stream_audio_receive),
-				Some(soundboard_receive),
 				move |event| {
 					let notice = match event {
 						Status::TransportReady => Notice::TransportReady(negotiation_revision),
@@ -2133,7 +2084,6 @@ impl Voice {
 			}
 			wake.request_repaint();
 		});
-		self.soundboard.attach(soundboard_send);
 		self.live = Some(Live {
 			generation: pending.generation,
 			channel: pending.channel,

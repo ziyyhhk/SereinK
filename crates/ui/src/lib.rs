@@ -169,84 +169,6 @@ impl Default for VoiceGain {
 	}
 }
 
-/// Maximum number of soundboard buttons held by one device; matches the voice transport.
-pub const MAX_SOUNDBOARD_SOUNDS: usize = 32;
-/// One soundboard row shown in the call dialog and persisted as short device metadata.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SoundboardSound {
-	pub id: String,
-	pub name: String,
-	pub volume: u16,
-	pub muted: bool,
-}
-/// Session UI for the call soundboard. Requests are one-shot; the desktop owns the files.
-pub struct SoundboardUi {
-	pub open: bool,
-	pub sounds: Vec<SoundboardSound>,
-	pub volume: u16,
-	pub muted: bool,
-	/// Source path typed in the dialog. Never persisted or sent to Discord.
-	pub path: String,
-	pub add_request: Option<String>,
-	pub play_request: Option<String>,
-	pub remove_request: Option<String>,
-	pub stop_request: bool,
-	pub status: &'static str,
-}
-impl Default for SoundboardUi {
-	fn default() -> Self {
-		Self {
-			open: false,
-			sounds: Vec::new(),
-			volume: 100,
-			muted: false,
-			path: String::new(),
-			add_request: None,
-			play_request: None,
-			remove_request: None,
-			stop_request: false,
-			status: "",
-		}
-	}
-}
-impl SoundboardUi {
-	/// Add an imported sound at the default level; a duplicate id is ignored.
-	pub fn accept(&mut self, id: String, name: String) {
-		if self.sounds.len() >= MAX_SOUNDBOARD_SOUNDS || self.sounds.iter().any(|s| s.id == id) {
-			return;
-		}
-		self.sounds.push(SoundboardSound {
-			id,
-			name,
-			volume: 100,
-			muted: false,
-		});
-	}
-	pub fn remove(&mut self, id: &str) {
-		self.sounds.retain(|sound| sound.id != id);
-	}
-	/// Restore persisted metadata, clamping to the same bounds the store validates.
-	pub fn restore(
-		&mut self,
-		sounds: impl Iterator<Item = SoundboardSound>,
-		volume: u16,
-		muted: bool,
-	) {
-		self.sounds = sounds.take(MAX_SOUNDBOARD_SOUNDS).collect::<Vec<_>>();
-		self.volume = volume.min(200);
-		self.muted = muted;
-	}
-}
-
-/// One-shot soundboard actions for the desktop host.
-#[derive(Default)]
-pub struct SoundboardRequests {
-	pub add: Option<String>,
-	pub play: Option<String>,
-	pub remove: Option<String>,
-	pub stop: bool,
-}
-
 pub struct AttachmentPaste {
 	pub target: egui::Id,
 	pub text: Option<String>,
@@ -622,8 +544,6 @@ pub struct MessagingUi {
 	/// Session-only stream playback level; unset is 100%. Mute preserves the level.
 	voice_stream_volume: Option<u16>,
 	voice_stream_muted: bool,
-	/// Call soundboard: short local metadata only; the desktop owns the encoded files.
-	pub soundboard: SoundboardUi,
 	/// Enlarged stage tile; cleared when it stops showing video or on Escape.
 	pub voice_focus: Option<voice::StageFocus>,
 	/// Screen share currently owning the client surface, its prior window mode and focus target.
@@ -1510,15 +1430,6 @@ impl MessagingUi {
 	pub fn take_voice_fullscreen_request(&mut self) -> Option<bool> {
 		self.voice_fullscreen_request.take()
 	}
-	/// Consume the frame's soundboard requests; the desktop applies them off the render thread.
-	pub fn take_soundboard_requests(&mut self) -> SoundboardRequests {
-		SoundboardRequests {
-			add: self.soundboard.add_request.take(),
-			play: self.soundboard.play_request.take(),
-			remove: self.soundboard.remove_request.take(),
-			stop: std::mem::take(&mut self.soundboard.stop_request),
-		}
-	}
 	pub fn clear_avatars(&mut self) {
 		// The `--demo-loading` artwork hold is a setting, not cached data, so it survives.
 		#[cfg(feature = "demo")]
@@ -1564,8 +1475,6 @@ impl MessagingUi {
 			voice_fullscreen_request: self.voice_fullscreen_request.take(),
 			// The switcher roster belongs to the device, not to the account being cleared.
 			accounts: std::mem::take(&mut self.accounts),
-			// Soundboard files and levels are device preferences, not account state.
-			soundboard: std::mem::take(&mut self.soundboard),
 			updates: std::mem::take(&mut self.updates),
 			diagnostics_log: self.diagnostics_log,
 			diagnostics_log_path: self.diagnostics_log_path.take(),

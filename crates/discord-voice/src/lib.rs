@@ -37,18 +37,6 @@ pub mod camera_video;
 pub use presentation::{PlaybackFrame, Presentation};
 
 pub type Frame = [f32; 960];
-/// At most this many soundboard sounds are tracked per device.
-pub const MAX_SOUNDBOARD_SOUNDS: usize = 32;
-/// One decoded 20 ms mono48k injection frame, tagged with the playback epoch it belongs to.
-/// Frames from a stopped or replaced sound carry an older epoch and are discarded in the tick.
-#[derive(Clone, Copy)]
-pub struct SoundboardFrame {
-	/// Stable numeric id of the sound, zero when unused.
-	pub id: u64,
-	/// Playback epoch; equal to [`Controls::soundboard_epoch`] while current.
-	pub epoch: u64,
-	pub samples: Frame,
-}
 #[derive(Clone, Copy)]
 pub struct Controls {
 	pub muted: bool,
@@ -62,13 +50,6 @@ pub struct Controls {
 	pub user_volumes: [(u64, u16); 64],
 	/// Watched stream playback percentage, independently muted with zero.
 	pub stream_volume: u16,
-	/// Global soundboard playback percentage; zero or [`Self::soundboard_muted`] silences it.
-	pub soundboard_volume: u16,
-	pub soundboard_muted: bool,
-	/// Bumped on stop, removal or replacement; older injected frames are discarded.
-	pub soundboard_epoch: u64,
-	/// Per-sound `(id, percentage, muted)` slots; zero ids are unused.
-	pub soundboard_sounds: [(u64, u16, bool); MAX_SOUNDBOARD_SOUNDS],
 }
 impl Default for Controls {
 	fn default() -> Self {
@@ -80,10 +61,6 @@ impl Default for Controls {
 			deafened: false,
 			user_volumes: [(0, 100); 64],
 			stream_volume: 100,
-			soundboard_volume: 100,
-			soundboard_muted: false,
-			soundboard_epoch: 0,
-			soundboard_sounds: [(0, 100, false); MAX_SOUNDBOARD_SOUNDS],
 		}
 	}
 }

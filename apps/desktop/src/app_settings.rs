@@ -91,19 +91,6 @@ impl Settings {
 			expanded_folders: ui.expanded_folders.clone(),
 			user_volumes: ui.voice_user_volume_overrides(),
 			muted_users: ui.voice_user_mutes().to_vec(),
-			soundboard_sounds: ui
-				.soundboard
-				.sounds
-				.iter()
-				.map(|sound| local_store::SoundboardSound {
-					id: sound.id.clone(),
-					name: sound.name.clone(),
-					volume: sound.volume.min(200),
-					muted: sound.muted,
-				})
-				.collect(),
-			soundboard_volume: ui.soundboard.volume.min(200),
-			soundboard_muted: ui.soundboard.muted,
 			cosmetics: ui.cosmetics,
 			image_cache: ui.image_cache,
 			time_format: ui.time_format,
@@ -166,19 +153,6 @@ impl Settings {
 		ui.expanded_folders.clone_from(&value.expanded_folders);
 		ui.set_voice_user_volume_overrides(&value.user_volumes);
 		ui.set_voice_user_mutes(&value.muted_users);
-		ui.soundboard.restore(
-			value
-				.soundboard_sounds
-				.iter()
-				.map(|sound| ui::SoundboardSound {
-					id: sound.id.clone(),
-					name: sound.name.clone(),
-					volume: sound.volume.min(200),
-					muted: sound.muted,
-				}),
-			value.soundboard_volume.min(200),
-			value.soundboard_muted,
-		);
 		ui.cosmetics = value.cosmetics;
 		ui.image_cache = value.image_cache;
 		ui.time_format = value.time_format;

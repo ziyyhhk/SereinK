@@ -284,9 +284,9 @@ async fn listen<A: Applications>(
 	registered: &Registered,
 ) -> Result<(), &'static str> {
 	// A busy IPC pipe must not also disable the browser/HTTP face on the same client.
-	let ipc = platform::game_activity::Listener::bind().ok();
+	let mut ipc = platform::game_activity::Listener::bind().ok();
 	// Browser and Electron clients speak the same RPC over localhost. Its absence is not fatal.
-	let web = bind_web().await;
+	let mut web = bind_web().await;
 	match (ipc.is_none(), web.is_none()) {
 		(true, false) => {
 			let _ = report.send_replace(Err(IPC_UNAVAILABLE));
@@ -823,25 +823,19 @@ async fn serve_http<A: Applications>(
 	let handled = timeout(HTTP_DEADLINE, async {
 		let mut reader = BufReader::new(stream);
 		let mut head = Vec::new();
-		loop {
-			let mut line = Vec::new();
-			let Ok(read) = (&mut reader)
-				.take(HTTP_HEAD_BYTES as u64)
-				.read_until(b'\n', &mut line)
-				.await
-			else {
+		// Read one bounded byte at a time until the header terminator. A client cannot make
+		// `read_until` allocate without limit, and the whole head stays under HTTP_HEAD_BYTES.
+		for _ in 0..HTTP_HEAD_BYTES {
+			let Ok(byte) = reader.read_u8().await else {
 				return Ok(());
 			};
-			if read == 0 {
-				return Ok(());
-			}
-			head.extend_from_slice(&line);
-			if head.len() > HTTP_HEAD_BYTES {
-				return Ok(());
-			}
-			if line.ends_with(b"\n") {
+			head.push(byte);
+			if head.ends_with(b"\r\n\r\n") {
 				break;
 			}
+		}
+		if !head.ends_with(b"\r\n\r\n") {
+			return Ok(());
 		}
 		let Ok(text) = std::str::from_utf8(&head) else {
 			return Ok(());

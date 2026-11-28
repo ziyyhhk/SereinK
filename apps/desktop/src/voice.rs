@@ -1245,9 +1245,10 @@ impl Voice {
 			let soundboard_epoch = self.soundboard.epoch();
 			let mut soundboard_sounds =
 				[(0u64, 100u16, false); discord_voice::MAX_SOUNDBOARD_SOUNDS];
+			let sound_count = ui.soundboard.sounds.len().min(soundboard_sounds.len());
 			for (slot, sound) in soundboard_sounds
 				.iter_mut()
-				.zip(ui.soundboard.sounds.iter().take(soundboard_sounds.len()))
+				.zip(ui.soundboard.sounds.iter().take(sound_count))
 			{
 				*slot = (
 					soundboard::sound_id(&sound.id),
@@ -2000,9 +2001,10 @@ impl Voice {
 		)?;
 		let (soundboard_send, soundboard_receive) = mpsc::sync_channel(8);
 		let mut soundboard_slots = [(0u64, 100u16, false); discord_voice::MAX_SOUNDBOARD_SOUNDS];
+		let sound_count = ui.soundboard.sounds.len().min(soundboard_slots.len());
 		for (slot, sound) in soundboard_slots
 			.iter_mut()
-			.zip(ui.soundboard.sounds.iter().take(soundboard_slots.len()))
+			.zip(ui.soundboard.sounds.iter().take(sound_count))
 		{
 			*slot = (
 				soundboard::sound_id(&sound.id),

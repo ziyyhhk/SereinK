@@ -118,7 +118,7 @@ fn mono_48k(raw: &[f32], channels: usize, rate: u32) -> Result<Vec<f32>, &'stati
 	let out_len = if rate == 48_000 {
 		frames
 	} else {
-		frames.saturating_mul(48_000).div_ceil(rate)
+		frames.saturating_mul(48_000).div_ceil(rate as usize)
 	};
 	if frames == 0 || out_len > MAX_SAMPLES {
 		return Err(TOO_LARGE);
@@ -145,7 +145,7 @@ fn mono_48k(raw: &[f32], channels: usize, rate: u32) -> Result<Vec<f32>, &'stati
 		let position = (i as f64 * f64::from(rate) / 48_000.0).min((frames - 1) as f64);
 		let first = position.floor() as usize;
 		let second = (first + 1).min(frames - 1);
-		let blend = position - first as f64;
+		let blend = (position - first as f64) as f32;
 		out.push(sample(first) * (1.0 - blend) + sample(second) * blend);
 	}
 	Ok(out)

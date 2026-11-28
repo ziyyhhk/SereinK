@@ -3537,6 +3537,8 @@ settings-close-control-close-settings-esc = Закрыть настройки (E
 settings-colour-preset-settings-colour-preset = Цветовая палитра
 # Context: colour_preset_settings
 # Context: storage_page
+settings-storage-page-clean-up = Clean up local data
+settings-storage-page-clean-up-description = Remove cached history, avatars and images. Your login, drafts and settings stay.
 settings-storage-page-clear-cache = Очистить кэш
 # Context: storage_page
 settings-storage-page-local-storage = Локальное хранилище
@@ -4993,3 +4995,22 @@ group-add-title = Добавить друзей в ЛС
 group-add-subtitle = Выберите друга, которого нужно добавить в эту группу.
 group-add-full = Эта группа достигла лимита в 10 человек.
 group-add-confirm = Добавить друга
+voice-soundboard = Звуковая панель
+voice-soundboard-hint = Воспроизвести сохранённые звуки в этом звонке
+voice-soundboard-title = Звуковая панель
+voice-soundboard-description = Короткие локальные звуки в звонке; другим пользователям файлы не нужны.
+voice-soundboard-volume = Громкость звуковой панели
+voice-soundboard-sound-volume = Громкость звука
+voice-soundboard-mute = Выключить звук
+voice-soundboard-unmute = Включить звук
+voice-soundboard-stop-all = Остановить всё
+voice-soundboard-empty = Звуков пока нет. Добавьте файл WAV, MP3 или Ogg ниже.
+voice-soundboard-add = Добавить звук
+voice-soundboard-path = Путь к файлу WAV, MP3 или Ogg
+voice-soundboard-play = Воспроизвести звук
+voice-soundboard-remove = Удалить звук
+voice-soundboard-close = Закрыть
+voice-soundboard-added = Звук добавлен на это устройство.
+voice-soundboard-playing = Воспроизведение звука.
+voice-soundboard-join-first = Чтобы воспроизвести звуки, присоединитесь к звонку.
+voice-soundboard-full = На этом устройстве можно сохранить не более 32 звуков.

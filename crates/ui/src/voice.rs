@@ -3525,7 +3525,7 @@ impl MessagingUi {
 		let bar = ui.max_rect();
 		// A narrow stage sheds secondary controls (view toggles, device chevrons, then
 		// share/more) before anything overlaps; mute, camera and hang-up always stay.
-		let actions = 2.0 * 48.0;
+		let actions = 3.0 * 48.0;
 		let essential = 2.0 * 48.0 + BAR_GAP + HANG_UP;
 		let side = [watched.is_some(), focused, screen_focused]
 			.iter()
@@ -3554,6 +3554,7 @@ impl MessagingUi {
 		let mut camera_clicked = false;
 		let mut mute_clicked = false;
 		let mut deafen_clicked = false;
+		let mut soundboard_clicked = false;
 		let mut leave = false;
 		let mut stop_watching = false;
 		let mut row = ui.new_child(
@@ -3648,9 +3649,19 @@ impl MessagingUi {
 		if actions_shown {
 			pill(&mut row, actions, |ui| {
 				self.screen_share_control(ui, state);
+				soundboard_clicked = control(
+					ui,
+					crate::icons::Icon::Soundboard,
+					48.0,
+					true,
+					STAGE_TEXT,
+					"voice-soundboard",
+					"voice-soundboard-hint",
+				)
+				.clicked();
 				let more = control(
 					ui,
-					crate::icons::Icon::More,
+					crate::icons::Icon::Gear,
 					48.0,
 					true,
 					STAGE_TEXT,
@@ -3801,8 +3812,154 @@ impl MessagingUi {
 				}
 			}
 		}
+		if soundboard_clicked {
+			self.soundboard.open = !self.soundboard.open;
+		}
 		if leave && let Some(command) = state.leave_call() {
 			commands.push(command);
+		}
+		self.soundboard_dialog(ui.ctx());
+	}
+
+	/// Soundboard panel over the call stage. Files, decoding and playback belong to the host;
+	/// this dialog only edits short local metadata and one-shot requests.
+	fn soundboard_dialog(&mut self, ctx: &egui::Context) {
+		if !self.soundboard.open {
+			return;
+		}
+		let mut close = false;
+		let response = crate::dialog::Dialog::new(
+			"voice-soundboard-dialog",
+			crate::i18n::translate("voice-soundboard-title"),
+		)
+		.icon(crate::icons::Icon::Soundboard)
+		.subtitle(crate::i18n::translate("voice-soundboard-description"))
+		.width(480.0)
+		.show(ctx, |d| {
+			d.content(|ui| {
+				let mut volume = self.soundboard.volume;
+				if gain_slider(ui, &mut volume, "voice-soundboard-volume").changed() {
+					self.soundboard.volume = volume.min(200);
+				}
+				ui.horizontal(|ui| {
+					let muted = self.soundboard.muted;
+					if crate::icons::button(
+						ui,
+						if muted {
+							crate::icons::Icon::Speaker
+						} else {
+							crate::icons::Icon::Headphones
+						},
+						18.0,
+						&crate::i18n::translate(if muted {
+							"voice-soundboard-unmute"
+						} else {
+							"voice-soundboard-mute"
+						}),
+					)
+					.clicked()
+					{
+						self.soundboard.muted = !muted;
+					}
+					if ui
+						.button(crate::i18n::translate("voice-soundboard-stop-all"))
+						.clicked()
+					{
+						self.soundboard.stop_request = true;
+					}
+				});
+			});
+			d.scroll(270.0, |ui| {
+				if self.soundboard.sounds.is_empty() {
+					ui.label(crate::i18n::translate("voice-soundboard-empty"));
+				}
+				for i in 0..self.soundboard.sounds.len() {
+					let (id, mut name, mut volume, muted) = {
+						let sound = &self.soundboard.sounds[i];
+						(
+							sound.id.clone(),
+							sound.name.clone(),
+							sound.volume,
+							sound.muted,
+						)
+					};
+					ui.horizontal(|ui| {
+						if crate::icons::button(
+							ui,
+							crate::icons::Icon::Soundboard,
+							18.0,
+							&crate::i18n::translate("voice-soundboard-play"),
+						)
+						.clicked()
+						{
+							self.soundboard.play_request = Some(id.clone());
+						}
+						ui.label(std::mem::take(&mut name));
+						if crate::icons::button(
+							ui,
+							if muted {
+								crate::icons::Icon::HeadphonesSlash
+							} else {
+								crate::icons::Icon::Speaker
+							},
+							18.0,
+							&crate::i18n::translate(if muted {
+								"voice-soundboard-unmute"
+							} else {
+								"voice-soundboard-mute"
+							}),
+						)
+						.clicked()
+						{
+							self.soundboard.sounds[i].muted = !muted;
+						}
+						if crate::icons::button(
+							ui,
+							crate::icons::Icon::Trash,
+							18.0,
+							&crate::i18n::translate("voice-soundboard-remove"),
+						)
+						.clicked()
+						{
+							self.soundboard.remove_request = Some(id.clone());
+						}
+					});
+					if gain_slider(ui, &mut volume, "voice-soundboard-sound-volume").changed() {
+						self.soundboard.sounds[i].volume = volume.min(200);
+					}
+				}
+			});
+			d.content(|ui| {
+				ui.add(
+					egui::TextEdit::singleline(&mut self.soundboard.path)
+						.hint_text(crate::i18n::translate("voice-soundboard-path"))
+						.desired_width(ui.available_width()),
+				);
+				let full = self.soundboard.sounds.len() >= crate::MAX_SOUNDBOARD_SOUNDS;
+				if ui
+					.add_enabled(
+						!full,
+						egui::Button::new(crate::i18n::translate("voice-soundboard-add")),
+					)
+					.clicked() && !self.soundboard.path.trim().is_empty()
+				{
+					self.soundboard.add_request = Some(self.soundboard.path.trim().to_owned());
+				}
+				if !self.soundboard.status.is_empty() {
+					ui.label(crate::i18n::translate_if_key(self.soundboard.status));
+				}
+			});
+			d.footer(|ui| {
+				close = crate::dialog::action(
+					ui,
+					&crate::i18n::translate("voice-soundboard-close"),
+					crate::dialog::Action::Neutral,
+				)
+				.clicked();
+			});
+		});
+		if response.close || close {
+			self.soundboard.open = false;
 		}
 	}
 
@@ -4458,7 +4615,7 @@ impl MessagingUi {
 					if card_action(
 						ui,
 						width,
-						crate::icons::Icon::Soundboard,
+						crate::icons::Icon::Sliders,
 						processing,
 						self.voice_processing.effective().suppression != NoiseSuppression::Off,
 						if self.voice_processing.effective().suppression != NoiseSuppression::Off {

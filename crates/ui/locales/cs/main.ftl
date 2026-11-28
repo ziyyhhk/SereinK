@@ -3566,6 +3566,8 @@ settings-close-control-close-settings-esc = Zavřít nastavení (Esc)
 settings-colour-preset-settings-colour-preset = Přednastavená barva
 # Context: colour_preset_settings
 # Context: storage_page
+settings-storage-page-clean-up = Clean up local data
+settings-storage-page-clean-up-description = Remove cached history, avatars and images. Your login, drafts and settings stay.
 settings-storage-page-clear-cache = Vymazat mezipaměť
 # Context: storage_page
 settings-storage-page-local-storage = Místní úložiště
@@ -5111,3 +5113,22 @@ group-add-title = Přidat přátele do soukromé konverzace
 group-add-subtitle = Vyberte přítele, kterého chcete přidat do této skupiny.
 group-add-full = Tato skupina dosáhla limitu 10 osob.
 group-add-confirm = Přidat přítele
+voice-soundboard = Zvuková deska
+voice-soundboard-hint = Přehrát uložené zvuky do tohoto hovoru
+voice-soundboard-title = Zvuková deska
+voice-soundboard-description = Krátké místní zvuky přehrané do hovoru; soubory nikdo jiný nepotřebuje.
+voice-soundboard-volume = Hlasitost zvukové desky
+voice-soundboard-sound-volume = Hlasitost zvuku
+voice-soundboard-mute = Ztlumit zvuk
+voice-soundboard-unmute = Zrušit ztlumení zvuku
+voice-soundboard-stop-all = Zastavit vše
+voice-soundboard-empty = Zatím žádné zvuky. Níže přidejte soubor WAV, MP3 nebo Ogg.
+voice-soundboard-add = Přidat zvuk
+voice-soundboard-path = Cesta k souboru WAV, MP3 nebo Ogg
+voice-soundboard-play = Přehrát zvuk
+voice-soundboard-remove = Odebrat zvuk
+voice-soundboard-close = Zavřít
+voice-soundboard-added = Zvuk byl přidán do tohoto zařízení.
+voice-soundboard-playing = Přehrává se zvuk.
+voice-soundboard-join-first = Pro přehrání zvuků se připojte k hovoru.
+voice-soundboard-full = Na tomto zařízení lze uložit nejvýše 32 zvuků.

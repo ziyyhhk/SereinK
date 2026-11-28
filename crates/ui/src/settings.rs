@@ -1490,6 +1490,24 @@ impl MessagingUi {
 						});
 					},
 				);
+				design::row(
+					ui,
+					"settings-storage-page-clean-up",
+					Some("settings-storage-page-clean-up-description"),
+					|ui| {
+						ui.add_enabled_ui(!state.demo, |ui| {
+							if design::button(
+								ui,
+								&crate::i18n::translate("settings-storage-page-clean-up"),
+								design::ButtonKind::Outline,
+							)
+							.clicked()
+							{
+								self.cleanup_requested = true;
+							}
+						});
+					},
+				);
 				if !state.demo && !self.storage_status.is_empty() {
 					design::hint(ui, self.storage_status);
 				}

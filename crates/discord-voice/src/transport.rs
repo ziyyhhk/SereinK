@@ -1,5 +1,5 @@
 use crate::{
-	Controls, Frame, Status,
+	Controls, Frame, MAX_SOUNDBOARD_SOUNDS, SoundboardFrame, Status,
 	crypto::{Dave, Encryption, Identity, MAX_PACKET, MAX_SIGNAL, MODE},
 	diagnostics::{Signal, Video},
 	video_codec::Codec,
@@ -335,6 +335,39 @@ fn discovery(packet: &[u8], ssrc: u32) -> Result<(IpAddr, u16), &'static str> {
 	Ok((address, port))
 }
 
+/// Frames drained from the bounded injection queue per 20 ms tick. One tick cannot starve
+/// signaling, reception or the camera by draining more than the queue can hold.
+const MAX_SOUNDBOARD_FRAMES_PER_TICK: usize = 8;
+
+/// Fold one injected frame into the outgoing mix. Stale epochs, muted sounds and zero gains
+/// contribute nothing; samples are clamped before the limiter sees them.
+fn mix_soundboard(
+	out: &mut Frame,
+	frame: &SoundboardFrame,
+	epoch: u64,
+	global_volume: u16,
+	sounds: &[(u64, u16, bool); MAX_SOUNDBOARD_SOUNDS],
+) -> bool {
+	if frame.epoch != epoch || global_volume == 0 {
+		return false;
+	}
+	let Some((_, volume, muted)) = sounds
+		.iter()
+		.find(|sound| sound.0 != 0 && sound.0 == frame.id)
+	else {
+		return false;
+	};
+	if *muted || *volume == 0 {
+		return false;
+	}
+	let gain = (*volume).min(200) as f32 / 100.0 * (global_volume.min(200) as f32 / 100.0);
+	for (sample, injected) in out.iter_mut().zip(frame.samples.iter()) {
+		let injected = if injected.is_finite() { *injected } else { 0.0 };
+		*sample = (*sample + injected * gain).clamp(-1.0, 1.0);
+	}
+	true
+}
+
 /// Drop the control sender or abort this future to stop the socket, UDP, codecs and ephemeral keys.
 /// PCM queues must contain at most eight 20ms mono48k frames each. No audio device opens here.
 #[allow(clippy::too_many_arguments)] // Every media input of one call.
@@ -346,6 +379,7 @@ pub async fn run(
 	camera: Option<Receiver<crate::camera_video::Frame>>,
 	remote_video: Option<VideoSink>,
 	stream_audio: Option<Receiver<crate::PlaybackFrame>>,
+	soundboard: Option<Receiver<SoundboardFrame>>,
 	emit: impl Fn(Status) -> Result<(), ()> + Send + 'static,
 ) -> Result<(), &'static str> {
 	run_with_identity(
@@ -356,6 +390,7 @@ pub async fn run(
 		camera,
 		remote_video,
 		stream_audio,
+		soundboard,
 		emit,
 		Identity::generate(),
 	)
@@ -371,6 +406,7 @@ pub async fn run_with_identity(
 	camera: Option<Receiver<crate::camera_video::Frame>>,
 	remote_video: Option<VideoSink>,
 	stream_audio: Option<Receiver<crate::PlaybackFrame>>,
+	soundboard: Option<Receiver<SoundboardFrame>>,
 	emit: impl Fn(Status) -> Result<(), ()> + Send + 'static,
 	identity: Arc<Identity>,
 ) -> Result<(), &'static str> {
@@ -384,6 +420,7 @@ pub async fn run_with_identity(
 			camera,
 			remote_video,
 			stream_audio,
+			soundboard,
 			emit,
 			identity,
 			url,
@@ -401,6 +438,7 @@ async fn run_inner(
 	camera: Option<Receiver<crate::camera_video::Frame>>,
 	remote_video: Option<VideoSink>,
 	stream_audio: Option<Receiver<crate::PlaybackFrame>>,
+	soundboard: Option<Receiver<SoundboardFrame>>,
 	emit: impl Fn(Status) -> Result<(), ()>,
 	identity: Arc<Identity>,
 	url: String,
@@ -714,16 +752,37 @@ async fn run_inner(
 						   crate::activity::hold_at(latest.as_ref().map_or(0.0, |frame| frame.iter().filter(|s| s.is_finite()).map(|s| s*s).sum()),local_activity,control.activity_threshold_db)
 					   } else {0};
 					   let active=enabled && !control.muted && !control.deafened && latest.is_some();
+					   // Injection is outside the microphone-mute gate: a local mic mute silences
+					   // speech only. Deafen or a global soundboard mute stops it and drains the
+					   // queue, so a later unmute cannot replay a stopped sound.
+					   let mut injected=[0.0f32;960];
+					   let mut sound_active=false;
+					   if enabled && !control.deafened && !control.soundboard_muted && control.soundboard_volume>0 {
+						   if let Some(receiver)=&soundboard {
+							   for _ in 0..MAX_SOUNDBOARD_FRAMES_PER_TICK {
+								   let Ok(frame)=receiver.try_recv() else {break;};
+								   sound_active|=mix_soundboard(&mut injected,&frame,control.soundboard_epoch,control.soundboard_volume,&control.soundboard_sounds);
+							   }
+						   }
+					   } else if let Some(receiver)=&soundboard {
+						   for _ in 0..MAX_SOUNDBOARD_FRAMES_PER_TICK {if receiver.try_recv().is_err(){break;}}
+					   }
 					   if active && !speaking {json_send(&mut ws,json!({"op":5,"d":{"speaking":1,"delay":0,"ssrc":ssrc}})).await?;speaking=true;}
 					   if !active && speaking && silence==0 {silence=5;}
-					   if enabled && (active || silence>0) {
+					   if enabled && (active || sound_active || silence>0) {
 						   let start = metrics.start();
-						   let data=if active {
-							   let frame=latest.unwrap();
-							   for (sample, pair) in frame.iter().zip(stereo.as_chunks_mut::<2>().0) {
-								   let sample = if sample.is_finite() {sample.clamp(-1.0,1.0)} else {0.0};
-								   pair[0] = sample;
-								   pair[1] = sample;
+						   let data=if active || sound_active {
+							   stereo.fill(0.0);
+							   if active {
+								   let frame=latest.unwrap();
+								   for (sample, pair) in frame.iter().zip(stereo.as_chunks_mut::<2>().0) {
+									   let sample = if sample.is_finite() {sample.clamp(-1.0,1.0)} else {0.0};
+									   pair[0] = sample;
+									   pair[1] = sample;
+								   }
+							   }
+							   for (sample, added) in stereo.iter_mut().zip(injected.iter()) {
+								   *sample=(*sample+*added).clamp(-1.0,1.0);
 							   }
 							   soft_clip.apply(&mut stereo);
 							   let length=encoder.encode_float(&stereo,&mut encoded).map_err(|_|"Opus encoding failed")?;
@@ -734,8 +793,8 @@ async fn run_inner(
 						   metrics.finish(crate::diagnostics::Stage::Encode, start);
 						   if let Some(socket)=&udp {udp_failures.send(socket,&wire,"Voice UDP send failed")?;}
 						   sequence=sequence.wrapping_add(1);
-						   if !active && silence==0 {json_send(&mut ws,json!({"op":5,"d":{"speaking":0,"delay":0,"ssrc":ssrc}})).await?;speaking=false;}
-						   if active {silence=0;}
+						   if !active && !sound_active && silence==0 {json_send(&mut ws,json!({"op":5,"d":{"speaking":0,"delay":0,"ssrc":ssrc}})).await?;speaking=false;}
+						   if active || sound_active {silence=0;}
 					   }
 					   timestamp=timestamp.wrapping_add(960);
 					   let mut drops = 0;
@@ -1926,6 +1985,27 @@ mod tests {
 	use super::*;
 	use crate::video_receive::Receivers;
 	use opus2::Decoder;
+	#[test]
+	fn soundboard_mix_discards_stale_epochs_and_clamps_bounded_gains() {
+		let mut sounds = [(0u64, 100u16, false); MAX_SOUNDBOARD_SOUNDS];
+		sounds[0] = (7, 200, false);
+		let frame = SoundboardFrame {
+			id: 7,
+			epoch: 3,
+			samples: [1.0; 960],
+		};
+		let mut out = [0.25f32; 960];
+		// A stopped sound's queued frame is ignored even at maximum gain.
+		assert!(!mix_soundboard(&mut out, &frame, 4, 200, &sounds));
+		assert_eq!(out, [0.25; 960]);
+		assert!(mix_soundboard(&mut out, &frame, 3, 200, &sounds));
+		assert!(out.iter().all(|sample| *sample == 1.0));
+		// Per-sound mute and global mute keep the level, never the stale frame.
+		sounds[0].2 = true;
+		assert!(!mix_soundboard(&mut out, &frame, 3, 200, &sounds));
+		sounds[0].2 = false;
+		assert!(!mix_soundboard(&mut out, &frame, 3, 0, &sounds));
+	}
 	#[test]
 	fn camera_transition_requests_a_keyframe_despite_the_feedback_throttle() {
 		let frame = |sequence, keyframe| crate::camera_video::Frame {
@@ -3215,6 +3295,7 @@ mod tests {
 			Some(camera_rx),
 			None,
 			None,
+			None,
 			move |status| match status {
 				Status::Latency(sample) => latency_tx.try_send(sample).map_err(|_| ()),
 				status => status_tx.try_send(status).map_err(|_| ()),
@@ -3476,6 +3557,7 @@ mod tests {
 			playback,
 			control_rx,
 			Some(camera_rx),
+			None,
 			None,
 			None,
 			move |status| status_tx.try_send(status).map_err(|_| ()),

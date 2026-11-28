@@ -12,9 +12,16 @@ use model::{
 	Id, User,
 	registered_games::{RegisteredGame, RunningGame},
 };
-use std::{future::Future, io, net::Ipv4Addr, path::PathBuf, sync::Arc, time::Duration};
+use std::{
+	future::Future,
+	io,
+	net::{Ipv4Addr, Ipv6Addr, SocketAddr},
+	path::PathBuf,
+	sync::Arc,
+	time::Duration,
+};
 use tokio::{
-	io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
+	io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader},
 	net::{TcpListener, TcpStream},
 	sync::{mpsc, watch},
 	task::JoinSet,
@@ -38,15 +45,29 @@ const MAX_EXTERNAL_CACHE: usize = 8;
 /// Artwork uploaded while a game runs is picked up, without polling Discord per update.
 const ASSET_REFRESH: Duration = Duration::from_secs(60);
 const SCAN_INTERVAL: Duration = Duration::from_secs(10);
-/// Origins Discord's own RPC WebSocket accepts. A native client sends no origin at all.
-const WEB_ORIGINS: [&str; 6] = [
+/// Exact string matches, not suffixes or patterns: Discord's documented web RPC origins,
+/// loopback origins Discord recommends for local RPC testing, and PreMiD's published
+/// canonical origin. A native client sends no origin at all; `null` is not accepted.
+/// See docs/discord-compatibility.md for the sources and the unverified parts.
+const WEB_ORIGINS: [&str; 11] = [
 	"https://discord.com",
 	"https://ptb.discord.com",
 	"https://canary.discord.com",
 	"https://discordapp.com",
 	"https://ptb.discordapp.com",
 	"https://canary.discordapp.com",
+	"http://localhost",
+	"https://localhost",
+	"http://127.0.0.1",
+	"https://127.0.0.1",
+	"https://premid.app",
 ];
+/// Bounds for the minimal loopback HTTP face; there is no full HTTP server dependency.
+const HTTP_HEAD_BYTES: usize = 8 * 1024;
+const HTTP_DEADLINE: Duration = Duration::from_secs(10);
+const IPC_UNAVAILABLE: &str = "Game activity IPC is unavailable. WebSocket and HTTP presence on loopback remain active; close other Discord clients and toggle sharing to retry IPC.";
+const ALL_TRANSPORTS_UNAVAILABLE: &str =
+	"Game activity is unavailable. Close other Discord clients, then turn sharing off and on.";
 const INVALID: &str = "A game sent activity that could not be read.";
 
 type Update = (usize, Option<Activity>);
@@ -262,11 +283,17 @@ async fn listen<A: Applications>(
 	service: &A,
 	registered: &Registered,
 ) -> Result<(), &'static str> {
-	let mut listener = platform::game_activity::Listener::bind().map_err(
-		|_| "Game activity is unavailable. Close other Discord clients, then turn sharing off and on.",
-	)?;
+	// A busy IPC pipe must not also disable the browser/HTTP face on the same client.
+	let ipc = platform::game_activity::Listener::bind().ok();
 	// Browser and Electron clients speak the same RPC over localhost. Its absence is not fatal.
 	let web = bind_web().await;
+	match (ipc.is_none(), web.is_none()) {
+		(true, false) => {
+			let _ = report.send_replace(Err(IPC_UNAVAILABLE));
+		}
+		(true, true) => return Err(ALL_TRANSPORTS_UNAVAILABLE),
+		_ => {}
+	}
 	let (send, mut receive) = mpsc::channel::<Update>(16);
 	let (invite_send, mut invite_receive) = mpsc::channel::<String>(4);
 	let (scan_send, mut scan_receive) = mpsc::channel::<Option<Activity>>(4);
@@ -289,7 +316,7 @@ async fn listen<A: Applications>(
 			// An admission interval also bounds credential-free metadata requests (two per client).
 			accepted = async {
 				tokio::time::sleep_until(next_accept_ipc).await;
-				listener.accept().await
+				accept_ipc(&mut ipc).await
 			}, if workers.len() < MAX_CLIENTS => {
 				let stream = accepted.map_err(|_| "Game activity stopped. Turn sharing off and on to retry.")?;
 				next_accept_ipc = Instant::now() + Duration::from_secs(5);
@@ -300,22 +327,36 @@ async fn listen<A: Applications>(
 				});
 			},
 			accepted = async {
-				match &web {
-					Some(listener) => {
+				match &mut web {
+					Some(listeners) => {
 						tokio::time::sleep_until(next_accept_web).await;
-						listener.accept().await.map(Some)
+						listeners.accept().await.map(Some)
 					}
-					// Never resolves: an unavailable WebSocket port must not spin this loop.
+					// Never resolves: an unavailable browser port must not spin this loop.
 					None => std::future::pending().await,
 				}
 			}, if workers.len() < MAX_CLIENTS => {
 				next_accept_web = Instant::now() + Duration::from_secs(5);
-				let Ok(Some((stream, peer))) = accepted else { continue };
+				let Ok(Some((mut stream, peer))) = accepted else { continue };
 				if !peer.ip().is_loopback() { continue; }
+				// Peek does not consume the request: the same socket can still be upgraded.
+				let mut head = [0; 5];
+				let Ok(Ok(_)) = timeout(Duration::from_secs(5), stream.peek(&mut head)).await else { continue };
+				let transport = if head.starts_with(b"GET ") {
+					ClientTransport::WebSocket
+				} else if head.starts_with(b"POST ") {
+					ClientTransport::Http
+				} else {
+					continue;
+				};
 				let slot = claim(&mut slots);
 				let (send, user, service, invites) = (send.clone(), user.clone(), service.clone(), invite_send.clone());
 				workers.spawn(async move {
-					(slot, serve_web(stream, &user, send, slot, invites, &service).await)
+					let result = match transport {
+						ClientTransport::WebSocket => serve_web(stream, &user, send, slot, invites, &service).await,
+						ClientTransport::Http => serve_http(stream, send, slot, &service).await,
+					};
+					(slot, result)
 				});
 			},
 			Some((slot, value)) = receive.recv() => {
@@ -357,12 +398,47 @@ fn claim(slots: &mut [bool; MAX_CLIENTS]) -> usize {
 	slot
 }
 
-/// Discord's RPC WebSocket range. Every slot being taken only disables this transport.
-async fn bind_web() -> Option<TcpListener> {
-	for port in 6463..=6472 {
-		if let Ok(listener) = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await {
-			return Some(listener);
+enum ClientTransport {
+	WebSocket,
+	Http,
+}
+
+/// Never resolves when IPC is unavailable, so the select loop keeps serving loopback clients.
+async fn accept_ipc(
+	listener: &mut Option<platform::game_activity::Listener>,
+) -> io::Result<platform::game_activity::Stream> {
+	let Some(listener) = listener.as_mut() else {
+		return std::future::pending().await;
+	};
+	listener.accept().await
+}
+
+/// Both loopbacks on the same port; only the IPv4 bind is required. Unspecified addresses
+/// are never bound, so this face cannot be reached from another machine.
+struct WebListeners {
+	v4: TcpListener,
+	v6: Option<TcpListener>,
+}
+impl WebListeners {
+	async fn accept(&mut self) -> io::Result<(TcpStream, SocketAddr)> {
+		match self.v6.as_mut() {
+			Some(v6) => tokio::select! {
+				accepted = self.v4.accept() => accepted,
+				accepted = v6.accept() => accepted,
+			},
+			None => self.v4.accept().await,
 		}
+	}
+}
+
+/// Discord's RPC WebSocket range. Every slot being taken only disables this transport.
+async fn bind_web() -> Option<WebListeners> {
+	for port in 6463..=6472 {
+		let Ok(v4) = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await else {
+			continue;
+		};
+		let v6 = TcpListener::bind((Ipv6Addr::LOCALHOST, port)).await.ok();
+		return Some(WebListeners { v4, v6 });
 	}
 	None
 }
@@ -707,14 +783,17 @@ async fn serve_web<A: Applications>(
 	serve(channel, application, send, slot, invites, service).await
 }
 
-/// Only Discord's own web origins, or a native client that sends no origin, may connect.
+/// Only the exact origins above, or a native client that sends no origin, may upgrade.
 fn upgrade_application(request: &Handshake) -> Option<Id> {
-	let origin = request.headers().get("origin");
-	if let Some(origin) = origin {
+	if let Some(origin) = request.headers().get("origin") {
 		let origin = origin.to_str().ok()?;
 		WEB_ORIGINS.contains(&origin).then_some(())?;
 	}
-	let query = request.uri().query()?;
+	application_from_query(request.uri().query()?)
+}
+
+/// Shared by the WebSocket upgrade and the loopback HTTP POST face.
+fn application_from_query(query: &str) -> Option<Id> {
 	let mut version = None;
 	let mut client = None;
 	for pair in query.split('&').take(16) {
@@ -726,6 +805,138 @@ fn upgrade_application(request: &Handshake) -> Option<Id> {
 	}
 	(version == Some("1")).then_some(())?;
 	client?.parse().ok()
+}
+
+async fn write_http(stream: &mut TcpStream, bytes: &[u8]) -> bool {
+	stream.write_all(bytes).await.is_ok()
+}
+
+/// A bounded HTTP/1.1 POST face for clients that cannot upgrade a WebSocket. Written by
+/// hand because adding an HTTP server crate is out of scope; one request per connection,
+/// no Origin requirement (loopback is the only access control) and no payload logging.
+async fn serve_http<A: Applications>(
+	stream: TcpStream,
+	send: mpsc::Sender<Update>,
+	slot: usize,
+	service: &A,
+) -> Result<(), &'static str> {
+	let handled = timeout(HTTP_DEADLINE, async {
+		let mut reader = BufReader::new(stream);
+		let mut head = Vec::new();
+		loop {
+			let mut line = Vec::new();
+			let Ok(read) = (&mut reader)
+				.take(HTTP_HEAD_BYTES as u64)
+				.read_until(b'\n', &mut line)
+				.await
+			else {
+				return Ok(());
+			};
+			if read == 0 {
+				return Ok(());
+			}
+			head.extend_from_slice(&line);
+			if head.len() > HTTP_HEAD_BYTES {
+				return Ok(());
+			}
+			if line.ends_with(b"\n") {
+				break;
+			}
+		}
+		let Ok(text) = std::str::from_utf8(&head) else {
+			return Ok(());
+		};
+		let mut lines = text
+			.split('\n')
+			.map(|line| line.strip_suffix('\r').unwrap_or(line));
+		let request = lines.next().unwrap_or_default();
+		let mut parts = request.split(' ');
+		let method = parts.next();
+		let target = parts.next();
+		let version = parts.next();
+		if !matches!(method, Some("POST"))
+			|| !matches!(version, Some("HTTP/1.0" | "HTTP/1.1"))
+			|| parts.next().is_some()
+		{
+			return Ok(());
+		}
+		let Some((path, query)) = target.and_then(|target| target.split_once('?')) else {
+			return Ok(());
+		};
+		if path != "/rpc" {
+			return Ok(());
+		}
+		let Some(application) = application_from_query(query) else {
+			return Ok(());
+		};
+		let mut length = None;
+		for line in lines {
+			let Some((name, value)) = line.split_once(':') else {
+				continue;
+			};
+			if name.eq_ignore_ascii_case("content-length") {
+				// Refuse duplicates and oversize bodies before allocating anything.
+				if length.is_some() {
+					return Ok(());
+				}
+				length = value
+					.trim()
+					.parse::<usize>()
+					.ok()
+					.filter(|bytes| *bytes > 0 && *bytes <= rpc::MAX_FRAME_BYTES);
+				if length.is_none() {
+					return Ok(());
+				}
+			} else if name.eq_ignore_ascii_case("transfer-encoding") {
+				return Ok(()); // Chunked bodies are not part of this face.
+			}
+		}
+		let Some(length) = length else {
+			return Ok(());
+		};
+		let mut body = vec![0; length];
+		if (&mut reader)
+			.take(length as u64)
+			.read_exact(&mut body)
+			.await
+			.is_err()
+		{
+			return Ok(());
+		}
+		let mut session = Session::new(application, service);
+		let reply = match rpc::decode_request(&body) {
+			Ok(Request::SetActivity(command)) => {
+				let ack = rpc::acknowledge(&command);
+				let value = match command.activity {
+					Some(fields) => Some(session.activity(fields).await?),
+					None => None,
+				};
+				send.send((slot, value)).await.map_err(|_| INVALID)?;
+				ack
+			}
+			_ => rpc::error_for_payload(&body),
+		};
+		let mut stream = reader.into_inner();
+		if !write_http(
+			&mut stream,
+			b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: ",
+		)
+		.await
+			|| !write_http(&mut stream, reply.len().to_string().as_bytes()).await
+			|| !write_http(&mut stream, b"\r\n\r\n").await
+			|| !write_http(&mut stream, &reply).await
+		{
+			return Ok(());
+		}
+		let _ = stream.shutdown().await;
+		Ok(())
+	})
+	.await;
+	// A slow or malformed local probe is silence, not a reported game failure.
+	match handled {
+		Ok(result) => result,
+		Err(_) => Ok(()),
+	}
 }
 
 async fn serve<C: Channel, A: Applications>(
@@ -1037,6 +1248,7 @@ mod tests {
 		started: Arc<Notify>,
 		release: Option<Arc<Notify>>,
 		games: Arc<Vec<Game>>,
+		detectable_calls: Arc<AtomicUsize>,
 	}
 	impl Default for Offline {
 		fn default() -> Self {
@@ -1051,6 +1263,7 @@ mod tests {
 				started: Arc::new(Notify::new()),
 				release: None,
 				games: Arc::new(Vec::new()),
+				detectable_calls: Arc::new(AtomicUsize::new(0)),
 			}
 		}
 	}
@@ -1083,6 +1296,7 @@ mod tests {
 				.collect()
 		}
 		async fn detectable(&self) -> Result<Vec<Game>, &'static str> {
+			self.detectable_calls.fetch_add(1, Ordering::SeqCst);
 			Ok(self.games.as_ref().clone())
 		}
 	}
@@ -1240,7 +1454,7 @@ mod tests {
 	}
 
 	#[tokio::test]
-	async fn websocket_requires_a_discord_origin_and_publishes_activity() {
+	async fn websocket_origin_allowlist_and_publishes_activity() {
 		let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
 		let port = listener.local_addr().unwrap().port();
 		let (send, mut receive) = mpsc::channel(16);
@@ -1248,7 +1462,7 @@ mod tests {
 		let service = Offline::default();
 		let server = tokio::spawn(async move {
 			let mut results = Vec::new();
-			for slot in 0..3 {
+			for slot in 0..5 {
 				let (stream, _) = listener.accept().await.unwrap();
 				results.push(
 					serve_web(
@@ -1285,7 +1499,26 @@ mod tests {
 				.await
 				.is_err()
 		);
+		assert!(
+			connect(Some("https://premid.app.evil.example"), "?v=1&client_id=7")
+				.await
+				.is_err()
+		);
 		assert!(connect(None, "?v=2&client_id=7").await.is_err());
+		let (mut premid, _) = connect(Some("https://premid.app"), "?v=1&client_id=7")
+			.await
+			.unwrap();
+		assert!(
+			premid
+				.next()
+				.await
+				.unwrap()
+				.unwrap()
+				.to_text()
+				.unwrap()
+				.contains("READY")
+		);
+		premid.close(None).await.unwrap();
 		let (mut socket, _) = connect(Some("https://discord.com"), "?v=1&client_id=7")
 			.await
 			.unwrap();
@@ -1313,6 +1546,128 @@ mod tests {
 			.unwrap();
 		// A refused upgrade is silence, not a reported game failure.
 		assert!(results.iter().all(Result::is_ok));
+	}
+
+	#[test]
+	fn websocket_origins_are_exact_not_patterns() {
+		let request = |origin: Option<&str>, query: &str| {
+			let mut builder = Handshake::builder().uri(format!("/{query}"));
+			if let Some(origin) = origin {
+				builder = builder.header("origin", origin);
+			}
+			builder.body(()).unwrap()
+		};
+		for origin in WEB_ORIGINS {
+			assert_eq!(
+				upgrade_application(&request(Some(origin), "?v=1&client_id=7")),
+				Some(model::Id(7)),
+				"allowed origin {origin}"
+			);
+		}
+		assert_eq!(
+			upgrade_application(&request(None, "?v=1&client_id=7")),
+			Some(model::Id(7))
+		);
+		for origin in [
+			"https://evil.example",
+			"https://premid.app.evil.example",
+			"https://premid.app:443",
+			"http://localhost.evil.example",
+			"null",
+		] {
+			assert_eq!(
+				upgrade_application(&request(Some(origin), "?v=1&client_id=7")),
+				None,
+				"refused origin {origin}"
+			);
+		}
+		assert_eq!(
+			upgrade_application(&request(Some("https://premid.app"), "?v=2&client_id=7")),
+			None
+		);
+		assert_eq!(
+			upgrade_application(&request(Some("https://premid.app"), "?v=1&client_id=x")),
+			None
+		);
+	}
+
+	#[tokio::test]
+	async fn http_set_activity_publishes_without_scanning_and_oversize_body_is_refused() {
+		let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+		let port = listener.local_addr().unwrap().port();
+		let (send, mut receive) = mpsc::channel(16);
+		let service = Offline::default();
+		let detectable_calls = service.detectable_calls.clone();
+		let server = tokio::spawn(async move {
+			let mut results = Vec::new();
+			for slot in 0..2 {
+				let (stream, _) = listener.accept().await.unwrap();
+				results.push(serve_http(stream, send.clone(), slot, &service).await);
+			}
+			results
+		});
+		let mut oversized = TcpStream::connect((Ipv4Addr::LOCALHOST, port))
+			.await
+			.unwrap();
+		oversized
+			.write_all(
+				format!(
+					"POST /rpc?v=1&client_id=7 HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n",
+					rpc::MAX_FRAME_BYTES + 1
+				)
+				.as_bytes(),
+			)
+			.await
+			.unwrap();
+		let mut reply = Vec::new();
+		// No body was sent: the server must leave without waiting to allocate or read it.
+		timeout(Duration::from_secs(2), oversized.read_to_end(&mut reply))
+			.await
+			.unwrap()
+			.unwrap();
+		assert!(reply.is_empty());
+		assert!(receive.try_recv().is_err());
+
+		let mut client = TcpStream::connect((Ipv4Addr::LOCALHOST, port))
+			.await
+			.unwrap();
+		let body = br#"{"cmd":"SET_ACTIVITY","nonce":"http-one","args":{"pid":123,"activity":{"details":"From HTTP"}}}"#;
+		client
+			.write_all(
+				format!(
+					"POST /rpc?v=1&client_id=7 HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+					body.len()
+				)
+				.as_bytes(),
+			)
+			.await
+			.unwrap();
+		client.write_all(body).await.unwrap();
+		let mut reply = Vec::new();
+		timeout(Duration::from_secs(2), client.read_to_end(&mut reply))
+			.await
+			.unwrap()
+			.unwrap();
+		assert!(String::from_utf8(reply).unwrap().contains("http-one"));
+		let (slot, value) = timeout(Duration::from_secs(2), receive.recv())
+			.await
+			.unwrap()
+			.unwrap();
+		assert_eq!(slot, 1);
+		let value = value.unwrap();
+		assert_eq!(value.application_id, model::Id(7));
+		assert_eq!(value.name, "A game outside the old list");
+		assert_eq!(value.details.as_deref(), Some("From HTTP"));
+		assert!(
+			timeout(Duration::from_secs(2), server)
+				.await
+				.unwrap()
+				.unwrap()
+				.iter()
+				.all(Result::is_ok)
+		);
+		// The HTTP face publishes exactly like a connected client; it never scans processes.
+		assert_eq!(detectable_calls.load(Ordering::SeqCst), 0);
 	}
 
 	#[tokio::test]

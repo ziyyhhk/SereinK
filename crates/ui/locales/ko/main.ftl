@@ -3596,6 +3596,8 @@ settings-close-control-close-settings-esc = 설정 닫기(Esc)
 settings-colour-preset-settings-colour-preset = 색상 프리셋
 # Context: colour_preset_settings
 # Context: storage_page
+settings-storage-page-clean-up = Clean up local data
+settings-storage-page-clean-up-description = Remove cached history, avatars and images. Your login, drafts and settings stay.
 settings-storage-page-clear-cache = 캐시 지우기
 # Context: storage_page
 settings-storage-page-local-storage = 로컬 저장소
@@ -5266,3 +5268,22 @@ group-add-title = DM에 친구 추가
 group-add-subtitle = 이 그룹에 추가할 친구를 선택하세요.
 group-add-full = 이 그룹은 최대 인원인 10명에 도달했습니다.
 group-add-confirm = 친구 추가
+voice-soundboard = 사운드보드
+voice-soundboard-hint = 저장한 소리를 이 통화에 재생
+voice-soundboard-title = 사운드보드
+voice-soundboard-description = 통화에 내보내는 짧은 로컬 소리입니다. 다른 사람은 파일이 필요하지 않습니다.
+voice-soundboard-volume = 사운드보드 볼륨
+voice-soundboard-sound-volume = 소리 볼륨
+voice-soundboard-mute = 소리 음소거
+voice-soundboard-unmute = 소리 음소거 해제
+voice-soundboard-stop-all = 모두 정지
+voice-soundboard-empty = 소리가 없습니다. 아래에서 WAV, MP3 또는 Ogg 파일을 추가하세요.
+voice-soundboard-add = 소리 추가
+voice-soundboard-path = WAV, MP3 또는 Ogg 파일 경로
+voice-soundboard-play = 소리 재생
+voice-soundboard-remove = 소리 제거
+voice-soundboard-close = 닫기
+voice-soundboard-added = 이 기기에 소리를 추가했습니다.
+voice-soundboard-playing = 소리를 재생합니다.
+voice-soundboard-join-first = 소리를 재생하려면 통화에 참여하세요.
+voice-soundboard-full = 이 기기에는 최대 32개의 소리를 저장할 수 있습니다.

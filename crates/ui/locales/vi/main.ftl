@@ -3649,6 +3649,8 @@ settings-close-control-close-settings-esc = Đóng cài đặt (Esc)
 settings-colour-preset-settings-colour-preset = cài sẵn màu
 # Context: colour_preset_settings
 # Context: storage_page
+settings-storage-page-clean-up = Clean up local data
+settings-storage-page-clean-up-description = Remove cached history, avatars and images. Your login, drafts and settings stay.
 settings-storage-page-clear-cache = Xóa bộ nhớ đệm
 # Context: storage_page
 settings-storage-page-local-storage = Bộ nhớ cục bộ
@@ -5302,3 +5304,22 @@ group-add-title = Thêm bạn vào tin nhắn trực tiếp
 group-add-subtitle = Chọn một người bạn để thêm vào nhóm này.
 group-add-full = Nhóm này đã đạt giới hạn 10 người.
 group-add-confirm = Thêm bạn
+voice-soundboard = Bảng âm thanh
+voice-soundboard-hint = Phát âm thanh đã lưu vào cuộc gọi này
+voice-soundboard-title = Bảng âm thanh
+voice-soundboard-description = Âm thanh ngắn trên thiết bị được phát trong cuộc gọi; người khác không cần tệp.
+voice-soundboard-volume = Âm lượng bảng âm thanh
+voice-soundboard-sound-volume = Âm lượng âm thanh
+voice-soundboard-mute = Tắt âm thanh
+voice-soundboard-unmute = Bật lại âm thanh
+voice-soundboard-stop-all = Dừng tất cả
+voice-soundboard-empty = Chưa có âm thanh. Thêm tệp WAV, MP3 hoặc Ogg bên dưới.
+voice-soundboard-add = Thêm âm thanh
+voice-soundboard-path = Đường dẫn tới tệp WAV, MP3 hoặc Ogg
+voice-soundboard-play = Phát âm thanh
+voice-soundboard-remove = Xóa âm thanh
+voice-soundboard-close = Đóng
+voice-soundboard-added = Đã thêm âm thanh vào thiết bị này.
+voice-soundboard-playing = Đang phát âm thanh.
+voice-soundboard-join-first = Hãy tham gia cuộc gọi để phát âm thanh.
+voice-soundboard-full = Thiết bị này chỉ lưu được tối đa 32 âm thanh.

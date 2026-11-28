@@ -6291,7 +6291,8 @@ impl eframe::App for Desktop {
 			ctx,
 			&self.runtime,
 			&mut self.messaging.updates,
-			!cfg!(debug_assertions)
+			updater::ENABLED
+				&& !cfg!(debug_assertions)
 				&& !self.fixture_only
 				&& !self.state.demo
 				&& (self.app_settings.loaded || self.app_settings.state.touched),
@@ -7493,6 +7494,12 @@ impl eframe::App for Desktop {
 			for channel in draft_changes {
 				let content = recovery_draft(&self.state, channel);
 				self.queue_cache(cache::Operation::SaveDraft { channel, content });
+			}
+			if self.messaging.cleanup_requested {
+				self.messaging.cleanup_requested = false;
+				// Reuse the existing bounded, off-thread cleanup path. It keeps login, drafts,
+				// preferences and credentials intact.
+				self.messaging.clear_cache_requested = true;
 			}
 			if self.messaging.clear_cache_requested {
 				self.messaging.clear_cache_requested = false;

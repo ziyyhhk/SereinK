@@ -1,5 +1,25 @@
 # Local storage policy and audit
 
+## Call soundboard files (November 28, 2026)
+
+Soundboard buttons are device-local: `AppPreferences` keeps at most 32 short ids, labels, levels and mute flags. The encoded WAV/MP3/Ogg bytes live in private files named `<data_dir>/soundboard/<id>`. The source path is used only for the import and is never persisted or sent to Discord. Each file is capped at 2 MiB and 30 seconds of decoded audio; decoding is bounded to 1.44 million mono 48 kHz samples per sound. An import validates the whole file before replacing an existing private file through a temporary file and atomic rename; Unix directories are mode 0700 and files 0600. Removing a sound deletes its file. A single bounded worker decodes and paces an eight-frame injection queue; stop, removal or replacement advances an epoch that makes queued frames stale, and the voice transport discards them. The soundboard is mixed outside the microphone mute gate (a local mic mute silences speech only) but is stopped while deafened or globally muted.
+
+## Loopback game activity RPC (November 28, 2026)
+
+Sharing may bind a second, HTTP/1.1 POST face on the first free port in 6463–6472 alongside
+the WebSocket face: `POST /rpc?v=1&client_id=<numeric>` with a JSON `SET_ACTIVITY` body. It
+binds `127.0.0.1`, and `[::1]` on the same port when available; no unspecified or routable
+address is ever bound. A hand-written one-request-per-connection parser caps request headers
+at 8 KiB and the body at `rpc::MAX_FRAME_BYTES` (16 KiB) before allocation, rejects chunked
+bodies, duplicate `Content-Length` and oversize values without reading the body, and applies
+a 10-second request deadline. Connections share the existing eight client slots, one-admission-
+per-five-seconds interval, 16-item update queue and per-slot activity values; a failed IPC
+bind no longer consumes or blocks those slots. WebSocket upgrades use a non-consuming peek
+before the same slot claim. Bodies and replies stay in bounded temporary buffers and are
+released when the connection closes. No request, reply, nonce or activity text is logged, and
+nothing is written to disk: no new file, schema, cache, telemetry, credential or background
+worker is added.
+
 ## Discord device state (November 13, 2026)
 
 REST now keeps the cookies Discord sets, as a browser profile does, so each launch is the same

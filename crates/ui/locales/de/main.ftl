@@ -3536,6 +3536,8 @@ settings-close-control-close-settings-esc = Einstellungen schließen (Esc)
 settings-colour-preset-settings-colour-preset = Farbvoreinstellung
 # Context: colour_preset_settings
 # Context: storage_page
+settings-storage-page-clean-up = Clean up local data
+settings-storage-page-clean-up-description = Remove cached history, avatars and images. Your login, drafts and settings stay.
 settings-storage-page-clear-cache = Cache leeren
 # Context: storage_page
 settings-storage-page-local-storage = Lokaler Speicher
@@ -4988,3 +4990,22 @@ group-add-title = Freunde zur DM hinzufügen
 group-add-subtitle = Wähle einen Freund aus, der zu dieser Gruppe hinzugefügt werden soll.
 group-add-full = Diese Gruppe hat das Limit von 10 Personen erreicht.
 group-add-confirm = Freund hinzufügen
+voice-soundboard = Soundboard
+voice-soundboard-hint = Gespeicherte Sounds in diesen Anruf abspielen
+voice-soundboard-title = Soundboard
+voice-soundboard-description = Kurze lokale Sounds im Anruf; die Dateien braucht sonst niemand.
+voice-soundboard-volume = Soundboard-Lautstärke
+voice-soundboard-sound-volume = Soundlautstärke
+voice-soundboard-mute = Sound stummschalten
+voice-soundboard-unmute = Stummschaltung aufheben
+voice-soundboard-stop-all = Alle stoppen
+voice-soundboard-empty = Noch keine Sounds. Unten eine WAV-, MP3- oder Ogg-Datei hinzufügen.
+voice-soundboard-add = Sound hinzufügen
+voice-soundboard-path = Pfad zu einer WAV-, MP3- oder Ogg-Datei
+voice-soundboard-play = Sound abspielen
+voice-soundboard-remove = Sound entfernen
+voice-soundboard-close = Schließen
+voice-soundboard-added = Sound auf diesem Gerät hinzugefügt.
+voice-soundboard-playing = Sound wird abgespielt.
+voice-soundboard-join-first = Zum Abspielen zuerst einem Anruf beitreten.
+voice-soundboard-full = Auf diesem Gerät können höchstens 32 Sounds gespeichert werden.

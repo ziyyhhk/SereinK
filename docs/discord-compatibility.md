@@ -1,5 +1,37 @@
 # Discord compatibility — checked 2026-09-10
 
+## Local Rich Presence clients — November 28, 2026
+
+The opt-in Game Activity listener is a **local, unofficial compatibility surface**, not a
+Discord service integration. Discord marks its [RPC over WebSocket transport](https://docs.discord.com/developers/topics/rpc)
+as deprecated and restricted to old private-beta participants; that reference still describes
+the `127.0.0.1` port range and recommends `https://localhost` as a local-testing origin.
+PreMiD's [published site](https://premid.app) uses the canonical origin `https://premid.app`,
+and its public desktop-app source connects natively over IPC. These published origins are the
+basis for the allowlist below; live interop with PreMiD, a Geometry Dash mod or any other
+client is **unverified**, and fixtures are not service-compatibility evidence.
+
+- **IPC bind failure is not fatal.** If the standard named pipe or Unix socket is occupied,
+  sharing still binds and serves the loopback browser/HTTP face and reports a precise
+  IPC-unavailable status. Only when neither transport can bind does sharing stop.
+- **WebSocket origins.** The upgrade still requires `v=1` and a numeric `client_id`. An
+  absent `Origin` stays accepted for native clients; otherwise only exact string matches
+  against the six Discord web origins, `http://localhost`, `https://localhost`,
+  `http://127.0.0.1`, `https://127.0.0.1` and `https://premid.app` are admitted. `null`,
+  ports, subdomains, wildcards and lookalike suffixes are refused. Refused upgrades remain
+  silent rather than reported as game failures.
+- **HTTP face.** `POST /rpc?v=1&client_id=<numeric>` with a JSON-RPC `SET_ACTIVITY` body is
+  served on the same first free port in 6463–6472, bound to `127.0.0.1` and to `[::1]` when
+  available, never to a wildcard address. It takes one request per connection, needs no
+  `Origin`, caps headers at 8 KiB and the body at `rpc::MAX_FRAME_BYTES` (16 KiB) before
+  allocation, rejects chunked bodies and duplicate `Content-Length`, and has a 10-second
+  request deadline. It reuses `rpc::decode_request` and the same `Session::activity` path,
+  then sends through the same per-slot `Update` channel, so publish precedence is unchanged:
+  a connected client still outranks detection. Replies are bounded JSON-RPC acknowledgements
+  or errors; no payload is logged or persisted. A hand-written HTTP/1.1 parser is used
+  because adding an HTTP server dependency was out of scope. Byte and queue bounds are in
+  `docs/storage-policy.md`.
+
 ## Game mentions (October 14, 2026)
 
 The native composer offers `@game`, a searchable game catalog and application references
@@ -2541,10 +2573,13 @@ following the feature set of [arRPC](https://github.com/OpenAsar/arrpc) and
 
 **WebSocket transport.** Alongside the existing IPC endpoint, sharing binds the first free
 port in Discord's RPC range 6463–6472 on loopback only. The upgrade request must carry
-`v=1` and a numeric `client_id`, and either no `Origin` or one of Discord's own web origins;
-anything else is refused without a reported error, because browsers and port scanners reach
-these ports routinely. Accepted sockets receive the same READY dispatch and speak the same
-JSON commands as IPC, without opcode framing. Messages and frames are capped at 16 KiB.
+`v=1` and a numeric `client_id`, and either no `Origin` or an exact allowlisted origin —
+Discord's own web origins plus loopback and PreMiD's published origin (see the November 28
+section); anything else is refused without a reported error, because browsers and port
+scanners reach these ports routinely. Accepted sockets receive the same READY dispatch and
+speak the same JSON commands as IPC, without opcode framing. Messages and frames are capped
+at 16 KiB. The same port also serves the bounded loopback HTTP `SET_ACTIVITY` face described
+there; an occupied IPC pipe no longer prevents either transport from running.
 
 **Artwork.** `large_image`/`small_image` now accept three forms: a registered asset key or ID,
 an already-proxied `mp:` key passed through after the presence path checks, and an absolute

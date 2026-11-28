@@ -18,7 +18,12 @@ mod delta;
 #[path = "updater_install.rs"]
 mod install;
 
-const RELEASES: &str = "https://api.github.com/repos/ViceVerse-cz/Serein/releases";
+const RELEASES: &str = "https://api.github.com/repos/ziyyhhk/SereinK/releases";
+
+/// SereinK ships a per-user setup.exe and a portable exe, not the zip + SHA256SUMS bundle the
+/// in-app updater expects. Until fork-compatible assets exist, checks stay off so the banner
+/// cannot surface upstream Serein releases. Re-enable with the matching asset format.
+pub const ENABLED: bool = false;
 const MAX_METADATA: usize = 2 * 1024 * 1024;
 const MAX_DOWNLOAD: u64 = 512 * 1024 * 1024;
 const CHECK_INTERVAL: Duration = Duration::from_secs(60 * 60);

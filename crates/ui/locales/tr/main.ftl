@@ -3537,6 +3537,8 @@ settings-close-control-close-settings-esc = Ayarları kapat (Esc)
 settings-colour-preset-settings-colour-preset = Renk ön ayarı
 # Context: colour_preset_settings
 # Context: storage_page
+settings-storage-page-clean-up = Clean up local data
+settings-storage-page-clean-up-description = Remove cached history, avatars and images. Your login, drafts and settings stay.
 settings-storage-page-clear-cache = Önbelleği temizle
 # Context: storage_page
 settings-storage-page-local-storage = Yerel depolama
@@ -4969,3 +4971,22 @@ group-add-title = DM'e arkadaş ekle
 group-add-subtitle = Bu gruba eklemek için bir arkadaş seç.
 group-add-full = Bu grup 10 kişilik sınıra ulaştı.
 group-add-confirm = Arkadaş Ekle
+voice-soundboard = Ses panosu
+voice-soundboard-hint = Kaydedilen sesleri bu aramada çal
+voice-soundboard-title = Ses panosu
+voice-soundboard-description = Aramada çalınan kısa yerel sesler; dosyalara başkası ihtiyaç duymaz.
+voice-soundboard-volume = Ses panosu ses düzeyi
+voice-soundboard-sound-volume = Ses düzeyi
+voice-soundboard-mute = Sesi sustur
+voice-soundboard-unmute = Sesi aç
+voice-soundboard-stop-all = Tümünü durdur
+voice-soundboard-empty = Henüz ses yok. Aşağıdan bir WAV, MP3 veya Ogg dosyası ekleyin.
+voice-soundboard-add = Ses ekle
+voice-soundboard-path = WAV, MP3 veya Ogg dosyasının yolu
+voice-soundboard-play = Sesi çal
+voice-soundboard-remove = Sesi kaldır
+voice-soundboard-close = Kapat
+voice-soundboard-added = Ses bu cihaza eklendi.
+voice-soundboard-playing = Ses çalınıyor.
+voice-soundboard-join-first = Ses çalmak için bir aramaya katılın.
+voice-soundboard-full = Bu cihaza en fazla 32 ses kaydedilebilir.

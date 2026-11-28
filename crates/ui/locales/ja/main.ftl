@@ -3537,6 +3537,8 @@ settings-close-control-close-settings-esc = 設定を閉じる (Esc)
 settings-colour-preset-settings-colour-preset = カラープリセット
 # Context: colour_preset_settings
 # Context: storage_page
+settings-storage-page-clean-up = Clean up local data
+settings-storage-page-clean-up-description = Remove cached history, avatars and images. Your login, drafts and settings stay.
 settings-storage-page-clear-cache = キャッシュをクリアする
 # Context: storage_page
 settings-storage-page-local-storage = ローカルストレージ
@@ -4966,3 +4968,22 @@ group-add-title = DMに友達を追加
 group-add-subtitle = このグループに追加する友達を選んでください。
 group-add-full = このグループは上限の10人に達しています。
 group-add-confirm = 友達を追加
+voice-soundboard = サウンドボード
+voice-soundboard-hint = 保存したサウンドをこの通話で再生
+voice-soundboard-title = サウンドボード
+voice-soundboard-description = 通話に流す短いローカルサウンドです。ファイルは他の人には不要です。
+voice-soundboard-volume = サウンドボードの音量
+voice-soundboard-sound-volume = サウンドの音量
+voice-soundboard-mute = サウンドをミュート
+voice-soundboard-unmute = サウンドのミュート解除
+voice-soundboard-stop-all = すべて停止
+voice-soundboard-empty = サウンドはまだありません。下から WAV、MP3、Ogg ファイルを追加してください。
+voice-soundboard-add = サウンドを追加
+voice-soundboard-path = WAV、MP3、Ogg ファイルのパス
+voice-soundboard-play = サウンドを再生
+voice-soundboard-remove = サウンドを削除
+voice-soundboard-close = 閉じる
+voice-soundboard-added = このデバイスにサウンドを追加しました。
+voice-soundboard-playing = サウンドを再生中です。
+voice-soundboard-join-first = サウンドを再生するには通話に参加してください。
+voice-soundboard-full = このデバイスに保存できるサウンドは最大 32 個です。

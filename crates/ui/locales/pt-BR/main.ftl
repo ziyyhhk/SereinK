@@ -3536,6 +3536,8 @@ settings-close-control-close-settings-esc = Fechar configurações (Esc)
 settings-colour-preset-settings-colour-preset = Predefinição de cores
 # Context: colour_preset_settings
 # Context: storage_page
+settings-storage-page-clean-up = Clean up local data
+settings-storage-page-clean-up-description = Remove cached history, avatars and images. Your login, drafts and settings stay.
 settings-storage-page-clear-cache = Limpar cache
 # Context: storage_page
 settings-storage-page-local-storage = Armazenamento local
@@ -4983,3 +4985,22 @@ group-add-title = Adicionar amigos à DM
 group-add-subtitle = Escolha um amigo para adicionar a este grupo.
 group-add-full = Este grupo atingiu o limite de 10 pessoas.
 group-add-confirm = Adicionar amigo
+voice-soundboard = Painel de sons
+voice-soundboard-hint = Reproduzir sons salvos nesta chamada
+voice-soundboard-title = Painel de sons
+voice-soundboard-description = Sons locais curtos na chamada; ninguém mais precisa dos arquivos.
+voice-soundboard-volume = Volume do painel de sons
+voice-soundboard-sound-volume = Volume do som
+voice-soundboard-mute = Silenciar som
+voice-soundboard-unmute = Reativar som
+voice-soundboard-stop-all = Parar tudo
+voice-soundboard-empty = Ainda não há sons. Adicione um arquivo WAV, MP3 ou Ogg abaixo.
+voice-soundboard-add = Adicionar som
+voice-soundboard-path = Caminho para um arquivo WAV, MP3 ou Ogg
+voice-soundboard-play = Reproduzir som
+voice-soundboard-remove = Remover som
+voice-soundboard-close = Fechar
+voice-soundboard-added = Som adicionado a este dispositivo.
+voice-soundboard-playing = Reproduzindo som.
+voice-soundboard-join-first = Entre em uma chamada para reproduzir sons.
+voice-soundboard-full = É possível salvar no máximo 32 sons neste dispositivo.

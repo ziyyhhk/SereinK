@@ -11,6 +11,10 @@ use std::{
 
 const MAX_MEDIA_JSON: usize = 256 * 1024;
 const MAX_WINDOW_BYTES: usize = 4 * 1024 * 1024;
+/// Soundboard metadata is small; encoded bytes live in private files, never in this row.
+pub const MAX_SOUNDBOARD_SOUNDS: usize = 32;
+pub const MAX_SOUNDBOARD_ID: usize = 64;
+pub const MAX_SOUNDBOARD_NAME: usize = 80;
 const NATIVE_SCHEMA: u32 = 29;
 const READABLE_SCHEMA: u32 = 29;
 #[derive(serde::Deserialize)]
@@ -80,6 +84,15 @@ fn parse_author_roles(raw: &str) -> std::result::Result<Vec<Id>, StoreError> {
 	Ok(roles)
 }
 pub struct LocalStore(Connection);
+/// One soundboard button. Only its identifier and label are saved; the encoded file lives in
+/// `<data_dir>/soundboard/<id>` and the source path is never persisted.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SoundboardSound {
+	pub id: String,
+	pub name: String,
+	pub volume: u16,
+	pub muted: bool,
+}
 /// Device-local controls, bounded independently of account caches.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
@@ -161,6 +174,14 @@ pub struct AppPreferences {
 	pub user_volumes: Vec<(u64, u16)>,
 	/// Voice participants silenced on this device only, bounded like the volume overrides.
 	pub muted_users: Vec<u64>,
+	/// Soundboard buttons, bounded by count and by the size of each short id/name.
+	#[serde(default)]
+	pub soundboard_sounds: Vec<SoundboardSound>,
+	/// Global soundboard level, independently muted with `soundboard_muted`.
+	#[serde(default = "default_percent")]
+	pub soundboard_volume: u16,
+	#[serde(default)]
+	pub soundboard_muted: bool,
 	/// Profile cosmetics shown on this device; older preferences show all of them.
 	pub cosmetics: model::CosmeticPreferences,
 	/// Disk budgets and retention for downloaded images, from bounded presets.
@@ -219,6 +240,9 @@ impl Default for AppPreferences {
 			expanded_folders: Vec::new(),
 			user_volumes: Vec::new(),
 			muted_users: Vec::new(),
+			soundboard_sounds: Vec::new(),
+			soundboard_volume: 100,
+			soundboard_muted: false,
 			cosmetics: Default::default(),
 			image_cache: Default::default(),
 			time_format: Default::default(),
@@ -234,6 +258,17 @@ fn valid_background_id(id: &str) -> bool {
 		&& id
 			.bytes()
 			.all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+}
+fn default_percent() -> u16 {
+	100
+}
+fn valid_soundboard_id(id: &str) -> bool {
+	valid_background_id(id) && id.len() <= MAX_SOUNDBOARD_ID
+}
+fn valid_soundboard_name(name: &str) -> bool {
+	!name.is_empty()
+		&& name.chars().count() <= MAX_SOUNDBOARD_NAME
+		&& !name.chars().any(char::is_control)
 }
 
 impl AppPreferences {
@@ -268,6 +303,20 @@ impl AppPreferences {
 			&& self.user_volumes.len() <= 64
 			&& self.user_volumes.iter().all(|(_, volume)| *volume <= 200)
 			&& self.muted_users.len() <= 64
+			&& self.soundboard_sounds.len() <= MAX_SOUNDBOARD_SOUNDS
+			&& self.soundboard_volume <= 200
+			&& self.soundboard_sounds.iter().all(|sound| {
+				valid_soundboard_id(&sound.id)
+					&& valid_soundboard_name(&sound.name)
+					&& sound.volume <= 200
+			})
+			&& self
+				.soundboard_sounds
+				.iter()
+				.map(|sound| sound.id.as_str())
+				.collect::<BTreeSet<_>>()
+				.len()
+				== self.soundboard_sounds.len()
 			&& self.keybinds.is_valid()
 			&& self.image_cache.is_valid()
 			&& [&self.voice_input, &self.voice_output]

@@ -3570,6 +3570,8 @@ settings-close-control-close-settings-esc = 关闭设置（Esc）
 settings-colour-preset-settings-colour-preset = 配色预设
 # Context: colour_preset_settings
 # Context: storage_page
+settings-storage-page-clean-up = Clean up local data
+settings-storage-page-clean-up-description = Remove cached history, avatars and images. Your login, drafts and settings stay.
 settings-storage-page-clear-cache = 清除缓存
 # Context: storage_page
 settings-storage-page-local-storage = 本地存储
@@ -5080,3 +5082,22 @@ group-add-title = 添加朋友到私信
 group-add-subtitle = 选择要添加到此群组的朋友。
 group-add-full = 此群组已达到 10 人上限。
 group-add-confirm = 添加朋友
+voice-soundboard = 音效板
+voice-soundboard-hint = 将保存的音效播放到当前通话
+voice-soundboard-title = 音效板
+voice-soundboard-description = 播放到通话中的本地短音效；其他人无需这些文件。
+voice-soundboard-volume = 音效板音量
+voice-soundboard-sound-volume = 音效音量
+voice-soundboard-mute = 静音音效
+voice-soundboard-unmute = 取消静音音效
+voice-soundboard-stop-all = 全部停止
+voice-soundboard-empty = 暂无音效。请在下方添加 WAV、MP3 或 Ogg 文件。
+voice-soundboard-add = 添加音效
+voice-soundboard-path = WAV、MP3 或 Ogg 文件的路径
+voice-soundboard-play = 播放音效
+voice-soundboard-remove = 移除音效
+voice-soundboard-close = 关闭
+voice-soundboard-added = 音效已添加到此设备。
+voice-soundboard-playing = 正在播放音效。
+voice-soundboard-join-first = 请先加入通话再播放音效。
+voice-soundboard-full = 此设备最多可保存 32 个音效。

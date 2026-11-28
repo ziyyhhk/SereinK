@@ -3536,6 +3536,8 @@ settings-close-control-close-settings-esc = Zamknij ustawienia (Esc)
 settings-colour-preset-settings-colour-preset = Wstępnie ustawiony kolor
 # Context: colour_preset_settings
 # Context: storage_page
+settings-storage-page-clean-up = Clean up local data
+settings-storage-page-clean-up-description = Remove cached history, avatars and images. Your login, drafts and settings stay.
 settings-storage-page-clear-cache = Wyczyść pamięć podręczną
 # Context: storage_page
 settings-storage-page-local-storage = Magazyn lokalny
@@ -4985,3 +4987,22 @@ group-add-title = Dodaj znajomych do DM
 group-add-subtitle = Wybierz znajomego, którego chcesz dodać do tej grupy.
 group-add-full = Ta grupa osiągnęła limit 10 osób.
 group-add-confirm = Dodaj znajomego
+voice-soundboard = Tablica dźwięków
+voice-soundboard-hint = Odtwórz zapisane dźwięki w tym połączeniu
+voice-soundboard-title = Tablica dźwięków
+voice-soundboard-description = Krótkie lokalne dźwięki w połączeniu; nikt inny nie potrzebuje plików.
+voice-soundboard-volume = Głośność tablicy dźwięków
+voice-soundboard-sound-volume = Głośność dźwięku
+voice-soundboard-mute = Wycisz dźwięk
+voice-soundboard-unmute = Przywróć dźwięk
+voice-soundboard-stop-all = Zatrzymaj wszystko
+voice-soundboard-empty = Nie ma jeszcze dźwięków. Dodaj plik WAV, MP3 lub Ogg poniżej.
+voice-soundboard-add = Dodaj dźwięk
+voice-soundboard-path = Ścieżka do pliku WAV, MP3 lub Ogg
+voice-soundboard-play = Odtwórz dźwięk
+voice-soundboard-remove = Usuń dźwięk
+voice-soundboard-close = Zamknij
+voice-soundboard-added = Dźwięk dodany do tego urządzenia.
+voice-soundboard-playing = Odtwarzanie dźwięku.
+voice-soundboard-join-first = Dołącz do połączenia, aby odtwarzać dźwięki.
+voice-soundboard-full = Na tym urządzeniu można zapisać najwyżej 32 dźwięki.

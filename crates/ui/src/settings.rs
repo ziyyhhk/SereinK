@@ -30,6 +30,8 @@ pub(super) struct Settings {
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum Page {
 	Account,
+	/// Read-only pointer to the app authorizations Discord manages on its own site.
+	AuthorizedApps,
 	Profile,
 	General,
 	#[default]
@@ -50,8 +52,9 @@ enum Page {
 }
 impl Page {
 	/// Every page in sidebar order; the narrow-window page picker lists them the same way.
-	const ALL: [Self; 15] = [
+	const ALL: [Self; 16] = [
 		Self::Account,
+		Self::AuthorizedApps,
 		Self::Profile,
 		Self::MessagingPermissions,
 		Self::Storage,
@@ -74,6 +77,7 @@ impl Page {
 			"section-user",
 			&[
 				Self::Account,
+				Self::AuthorizedApps,
 				Self::Profile,
 				Self::MessagingPermissions,
 				Self::Storage,
@@ -110,6 +114,7 @@ impl Page {
 	fn label_key(self) -> &'static str {
 		match self {
 			Self::Account => "page-account",
+			Self::AuthorizedApps => "page-authorized-apps",
 			Self::Profile => "page-profile",
 			Self::General => "page-general",
 			Self::LanguageTime => "page-language-time",
@@ -132,6 +137,7 @@ impl Page {
 	fn description_key(self) -> &'static str {
 		match self {
 			Self::Account => "description-account",
+			Self::AuthorizedApps => "description-authorized-apps",
 			Self::Profile => "description-profile",
 			Self::General => "description-general",
 			Self::LanguageTime => "description-language-time",
@@ -154,6 +160,9 @@ impl Page {
 	fn matches(self, query: &str, language: Language) -> bool {
 		let keywords = match self {
 			Self::Account => "my account profile logout",
+			Self::AuthorizedApps => {
+				"authorized apps oauth applications permissions revoke connections"
+			}
 			Self::Profile => "profile edit display name about me bio pronouns color colour",
 			Self::General => {
 				"general windows macos linux login menu bar startup autostart automatically open minimized minimize close tray background title bar caption window buttons decorations borderless tiling graphics gpu adapter render discrete integrated hardware acceleration performance battery vrr variable refresh rate steady refresh rate g-sync gsync freesync adaptive sync flicker flickering steady frame rate fps vsync"
@@ -586,6 +595,7 @@ impl MessagingUi {
 									}
 									Page::LanguageTime => self.language_time_settings(ui),
 									Page::Account => self.account_page(ui, state),
+									Page::AuthorizedApps => self.authorized_apps_page(ui),
 									Page::Profile => self.settings.editor.show(
 										ui,
 										state,
@@ -1465,6 +1475,42 @@ impl MessagingUi {
 		self.registered_games_settings(ui, state.demo);
 	}
 
+	/// Read-only pointer to Discord's Authorized Apps screen. SereinK has no OAuth grant model,
+	/// so it neither caches nor manages app authorizations and offers no revoke control here.
+	fn authorized_apps_page(&self, ui: &mut egui::Ui) {
+		let language = self.language;
+		const URL: &str = "https://discord.com/settings/authorized-apps";
+		design::group(
+			ui,
+			&language.text("settings-authorized-apps-page-heading"),
+			|ui| {
+				design::hint(
+					ui,
+					&language.text("settings-authorized-apps-page-not-managed"),
+				);
+				design::card_divider(ui);
+				design::row(
+					ui,
+					&language.text("settings-authorized-apps-page-open"),
+					Some(&language.text("settings-authorized-apps-page-open-description")),
+					|ui| {
+						let label = language.text("settings-authorized-apps-page-open-action");
+						if design::button(ui, &label, design::ButtonKind::Outline)
+							.on_hover_text(URL)
+							.clicked()
+						{
+							ui.ctx().open_url(egui::OpenUrl::new_tab(URL));
+						}
+					},
+				);
+				design::hint(
+					ui,
+					&language.text("settings-authorized-apps-page-unverified"),
+				);
+			},
+		);
+	}
+
 	fn storage_page(&mut self, ui: &mut egui::Ui, state: &State) {
 		design::group(
 			ui,
@@ -2127,5 +2173,17 @@ mod keybind_tests {
 				assert!(view.settings.query.is_empty());
 			}
 		}
+	}
+
+	#[test]
+	fn authorized_apps_page_is_searchable_and_needs_sign_in() {
+		let found: Vec<Page> = Page::ALL
+			.into_iter()
+			.filter(|page| page.matches("authorized apps", Language::English))
+			.collect();
+		assert_eq!(found.len(), 1);
+		assert!(found.contains(&Page::AuthorizedApps));
+		assert!(Page::SECTIONS[0].1.contains(&Page::AuthorizedApps));
+		assert!(!Page::AuthorizedApps.signed_out());
 	}
 }

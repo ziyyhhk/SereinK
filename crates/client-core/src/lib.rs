@@ -82,6 +82,9 @@ pub const MAX_MEMBER_PRESENCE_BYTES: usize = 128 * 1024;
 pub const MAX_EVENT_BYTES: usize = 4 * 1024 * 1024;
 pub const EVENT_SLOTS: usize = 8; // UI drain batch; reliable events share a 32 MiB byte budget.
 pub const COMMAND_SLOTS: usize = 16; // ordinary commands <=16 KiB; bulk DM settings <=33 KiB; channel edit <=128 KiB; group icon <=350 KiB
+/// Throttled retries in one burst before the "sending too quickly" notice is worth showing.
+/// A short burst of three or five messages is normal and must stay quiet.
+const SEND_THROTTLE_NOTICE_AT: u32 = 7;
 
 pub enum Command {
 	Polls(polls::Request),
@@ -1000,6 +1003,9 @@ pub struct State {
 	/// The notice was dismissed for this burst; it returns only after the queue drains.
 	#[doc(hidden)]
 	pub send_throttle_seen: bool,
+	/// Throttled retries seen in the current burst; a short burst must not raise the notice.
+	#[doc(hidden)]
+	pub send_throttle_count: u32,
 	#[doc(hidden)]
 	pub slowmode_cooldowns: slowmode::Cooldowns,
 	/// Search results run oldest first, sorted by Discord rather than per page.
@@ -1224,6 +1230,7 @@ impl Default for State {
 			pending: vec![],
 			send_throttled: false,
 			send_throttle_seen: false,
+			send_throttle_count: 0,
 			slowmode_cooldowns: Default::default(),
 			search_oldest: false,
 			send_verification: Default::default(),
@@ -2088,6 +2095,9 @@ impl State {
 		self.send_throttled = false;
 		// A drained queue already ended the burst; the next one must be told again.
 		self.send_throttle_seen = self.pending.iter().any(|p| p.delivery == Delivery::Sending);
+		if !self.send_throttle_seen {
+			self.send_throttle_count = 0;
+		}
 	}
 	pub fn prepare_send(&mut self) -> Option<Command> {
 		self.prepare_send_with_attachment(None)
@@ -2275,6 +2285,7 @@ impl State {
 		}
 		if !self.pending.iter().any(|p| p.delivery == Delivery::Sending) {
 			self.send_throttle_seen = false;
+			self.send_throttle_count = 0;
 		}
 		self.status = failure;
 		true
@@ -2788,7 +2799,8 @@ impl State {
 			}
 			self.cancel_history();
 			self.status = "Work queue full; action was not sent";
-			self.freshness = Freshness::Stale;
+			// A local capacity rejection is recoverable. Keep the cached page's freshness so
+			// Reload stays available and unrelated conversations are not marked stale.
 			return;
 		}
 		if let Command::Send { nonce, .. }
@@ -2808,7 +2820,6 @@ impl State {
 			return;
 		}
 		self.status = "Work queue full; action was not sent";
-		self.freshness = Freshness::Stale;
 	}
 	/// Apply an incoming event envelope to update local state and reconciliation caches.
 	pub fn apply(&mut self, envelope: Envelope) {
@@ -4238,19 +4249,25 @@ impl State {
 				self.pending.retain(|p| p.delivery != Delivery::Confirmed);
 				if !self.pending.iter().any(|p| p.delivery == Delivery::Sending) {
 					self.send_throttle_seen = false;
+					self.send_throttle_count = 0;
 				}
 				reconciliation
 			}
 			Event::SendThrottled { nonce } => {
-				// Once per burst, like Discord: a dismissed notice stays away until every queued
-				// message has gone out.
-				if !self.send_throttle_seen
-					&& self
-						.pending
-						.iter()
-						.any(|p| p.nonce == nonce && p.delivery == Delivery::Sending)
+				// Discord retries the same send on a 429, so one message can report several
+				// throttles. Count them within the burst and warn only once it is sustained.
+				if self
+					.pending
+					.iter()
+					.any(|p| p.nonce == nonce && p.delivery == Delivery::Sending)
 				{
-					self.send_throttled = true;
+					self.send_throttle_count = self.send_throttle_count.saturating_add(1);
+					// Once per burst: a dismissed notice stays away until the queue drains.
+					if !self.send_throttle_seen
+						&& self.send_throttle_count >= SEND_THROTTLE_NOTICE_AT
+					{
+						self.send_throttled = true;
+					}
 				}
 				Ok(())
 			}
@@ -4561,7 +4578,12 @@ impl State {
 			self.invalidate_members();
 			self.cancel_history();
 		}
-		self.freshness = Freshness::Stale;
+		// A service cooldown is recoverable and local to the request that saw it; marking
+		// every channel stale would strand cached history after a send burst. Session-ending
+		// failures above still keep their existing behaviour.
+		if failure != auth::Failure::RateLimited {
+			self.freshness = Freshness::Stale;
+		}
 	}
 	fn cancel_history(&mut self) {
 		self.history_navigation.clear();
@@ -5030,57 +5052,51 @@ mod tests {
 			};
 			nonce
 		};
-		let (first, second) = (queue(), queue());
+		let first = queue();
 		let throttle = |nonce: &str| Event::SendThrottled {
 			nonce: nonce.into(),
 		};
-		apply(&mut state, throttle(&first));
-		assert!(state.send_throttled);
-		assert_eq!(state.pending[0].delivery, Delivery::Sending);
-		// Dismissed once, the notice stays away for the rest of the burst.
-		state.dismiss_send_throttle();
-		apply(&mut state, throttle(&second));
+		// A 429 retries the same send; three and five retries in one burst are normal.
+		for _ in 0..3 {
+			apply(&mut state, throttle(&first));
+		}
 		assert!(!state.send_throttled);
+		for _ in 0..2 {
+			apply(&mut state, throttle(&first));
+		}
+		assert!(!state.send_throttled);
+		assert_eq!(state.pending[0].delivery, Delivery::Sending);
+		// The seventh retry is a sustained burst and raises the notice once.
+		for _ in 0..2 {
+			apply(&mut state, throttle(&first));
+		}
+		assert!(state.send_throttled);
 		// A throttle for a message that is no longer pending raises nothing.
 		apply(&mut state, throttle("gone"));
+		// Dismissed once, the notice stays away for the rest of the burst.
+		state.dismiss_send_throttle();
+		apply(&mut state, throttle(&first));
 		assert!(!state.send_throttled);
-		// Once the queue drains, the next burst is told again.
+		// Once the queue drains the count resets, so the next burst warns again.
 		state.user = Some(tests::message(1).author);
-		for (id, nonce) in [(10, &first), (11, &second)] {
-			let mut sent = tests::message(id);
-			sent.nonce = Some(nonce.clone());
-			apply(
-				&mut state,
-				Event::SendResult {
-					nonce: nonce.clone(),
-					result: Ok(sent),
-				},
-			);
-		}
-		assert!(state.pending.is_empty());
-		state.drafts.insert(Id(1), "e".into());
-		let Command::Send { nonce: third, .. } = state.prepare_send().unwrap() else {
-			panic!()
-		};
-		apply(&mut state, throttle(&third));
-		assert!(state.send_throttled);
-		// Closing a notice after its burst has drained does not hide the next burst's notice.
-		let mut sent = tests::message(12);
-		sent.nonce = Some(third.clone());
+		let mut sent = tests::message(10);
+		sent.nonce = Some(first.clone());
 		apply(
 			&mut state,
 			Event::SendResult {
-				nonce: third,
+				nonce: first,
 				result: Ok(sent),
 			},
 		);
 		assert!(state.pending.is_empty());
-		state.dismiss_send_throttle();
-		state.drafts.insert(Id(1), "e".into());
-		let Command::Send { nonce: fourth, .. } = state.prepare_send().unwrap() else {
-			panic!()
-		};
-		apply(&mut state, throttle(&fourth));
+		assert_eq!(state.send_throttle_count, 0);
+		assert!(!state.send_throttle_seen);
+		let second = queue();
+		for _ in 0..6 {
+			apply(&mut state, throttle(&second));
+		}
+		assert!(!state.send_throttled);
+		apply(&mut state, throttle(&second));
 		assert!(state.send_throttled);
 	}
 	#[test]
@@ -5138,6 +5154,64 @@ mod tests {
 		assert_eq!(state.auth, auth::AuthState::Expired);
 		assert_eq!(state.freshness, Freshness::Stale);
 		assert!(!state.gateway_connected);
+	}
+	#[test]
+	fn rejected_history_after_send_burst_keeps_cached_channels_fresh() {
+		let channel = |id| Channel {
+			user_limit: None,
+			slowmode: 0,
+			id,
+			guild: None,
+			parent_id: None,
+			kind: 1,
+			name: "Synthetic DM".into(),
+			position: 0,
+			recipients: vec![],
+			last_message: None,
+			icon: None,
+			member_list_id: None,
+			tags: None,
+			message_count: None,
+		};
+		let mut state = State {
+			channels: vec![channel(Id(1)), channel(Id(2))],
+			selected: Some(Id(1)),
+			auth: auth::AuthState::Authenticated,
+			freshness: Freshness::Fresh,
+			gateway_connected: true,
+			..State::default()
+		};
+		// The write queue rejected a burst of sends; each one is a scoped failure.
+		for _ in 0..16 {
+			state.drafts.insert(Id(1), "spam".into());
+			let command = state.prepare_send().expect("synthetic send");
+			state.command_rejected(command);
+		}
+		assert_eq!(state.freshness, Freshness::Fresh);
+		// The connection task ended, so the reload's own command is rejected locally.
+		let rejected = state.history(None);
+		state.command_rejected(rejected);
+		// The rejected read leaves its own Loading state, never the global Stale mark.
+		assert_ne!(state.freshness, Freshness::Stale);
+		assert!(!state.history_pending);
+		// The next click starts a fresh request; an unrelated channel can still load.
+		state.selected = Some(Id(2));
+		let Command::History {
+			channel, request, ..
+		} = state.history(None)
+		else {
+			panic!("reload must issue a history request")
+		};
+		apply(
+			&mut state,
+			Event::History {
+				channel,
+				request,
+				older: false,
+				messages: vec![],
+			},
+		);
+		assert_eq!(state.freshness, Freshness::Fresh);
 	}
 	#[test]
 	fn attachment_sends_from_an_older_window_keep_caption_and_reply() {

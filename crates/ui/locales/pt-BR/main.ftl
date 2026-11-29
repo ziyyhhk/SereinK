@@ -8,6 +8,7 @@ section-user = Configurações do usuário
 section-app = Configurações do aplicativo
 section-customization = Personalização
 page-account = Minha conta
+page-authorized-apps = Aplicativos autorizados
 page-profile = Perfil
 page-general = Em geral
 page-appearance = Aparência
@@ -22,6 +23,7 @@ page-updates = Atualizações
 page-extensions = Extensões
 page-themes = Temas
 description-account = A conta Discord conectada neste dispositivo.
+description-authorized-apps = As autorizações de aplicativos são gerenciadas pelo Discord, não armazenadas no SereinK.
 description-profile = Escolha como você aparece no Discord.
 description-general = Comportamento de inicialização, janela e gráficos neste dispositivo.
 description-appearance = Tema, cores, efeitos de janela e layout.
@@ -3390,6 +3392,18 @@ settings-account-page-removes-the-saved-login-and-clears-this-account-s-local = 
 settings-account-page-session = Sessão
 # Context: account_page
 settings-account-page-signed-in-with-your-discord-account = Conectado com sua conta Discord
+# Context: authorized_apps_page
+settings-authorized-apps-page-heading = Aplicativos autorizados
+# Context: authorized_apps_page
+settings-authorized-apps-page-not-managed = O SereinK não armazena em cache nem gerencia autorizações de aplicativos. Não há aqui uma lista de aplicativos nem um controle de revogação.
+# Context: authorized_apps_page
+settings-authorized-apps-page-open = Gerenciar aplicativos autorizados
+# Context: authorized_apps_page
+settings-authorized-apps-page-open-description = Abre sua tela de aplicativos autorizados no site do Discord.
+# Context: authorized_apps_page
+settings-authorized-apps-page-open-action = Abrir no Discord
+# Context: authorized_apps_page
+settings-authorized-apps-page-unverified = Link de conveniência não verificado para discord.com. O Discord cuida do login, das permissões dos aplicativos e da revogação; o SereinK não verifica nem altera nada.
 # Context: activity_settings
 settings-activity-settings-detect-running-games-and-ask-discord-to-share-them-as = Detecte jogos em execução e peça ao Discord para compartilhá-los como atividade.
 # Context: activity_settings

@@ -223,6 +223,44 @@ fn reject_prefetch_at_capacity(tasks: &mut Vec<AbortTask>, command: &Command) ->
 		_ => Event::Failure(Failure::Capacity),
 	})
 }
+/// A rejected write still belongs to its command. Sends get their scoped result so the
+/// composer row can be retried; anything else reports a bounded, recoverable failure and
+/// leaves the session and cached history alone.
+fn reject_write_at_capacity(command: Command) -> Event {
+	match command {
+		Command::Send { nonce, .. }
+		| Command::VerifiedSend { nonce, .. }
+		| Command::Forward { nonce, .. } => Event::SendResult {
+			nonce,
+			result: Err(Failure::ProtocolAt("Work queue full; message was not sent")),
+		},
+		Command::Edit {
+			request,
+			channel,
+			message,
+			..
+		} => Event::Edited {
+			request,
+			channel,
+			message,
+			result: Err(Failure::ProtocolAt("Work queue full; edit was not sent")),
+		},
+		Command::Pin {
+			request,
+			channel,
+			message,
+			pinned,
+		} => Event::Pinned {
+			request,
+			channel,
+			message,
+			pinned,
+			result: Err(Failure::ProtocolAt("Work queue full; action was not sent")),
+		},
+		// A local work-queue cooldown is not a session failure and never ends one.
+		_ => Event::Failure(Failure::RateLimited),
+	}
+}
 impl Connection {
 	/// Coalesce explicit recovery requests without restarting REST writes or authentication.
 	pub fn reconnect(&self) {
@@ -476,7 +514,9 @@ impl Connection {
                         if let Some(error)=error {write_api.stop_with(error);publish_terminal(&write_finished, write_api.stop_reason().unwrap_or(error));write_wake.request_repaint();break;}
                     }
                 }));
-                let mut history:Option<AbortTask>=None;
+                // One explicit page task, with the request it answers, so a superseded read
+                // can report its own capacity failure instead of vanishing.
+                let mut history:Option<(AbortTask,model::Id,u64)>=None;
                 // Preloads never cancel the open conversation's reads or each other; each kind
                 // keeps at most one in flight, so this list stays tiny.
                 let mut prefetches:Vec<AbortTask>=Vec::new();
@@ -929,17 +969,35 @@ impl Connection {
                                 drop(search.take());
                                 drop(reaction_read.take());
                                 let (channel, request) = (*channel, *request);
-                                drop(history.take());
+                                if let Some((job, previous_channel, previous_request)) = history.take() {
+                                    let abandoned = !job.0.is_finished();
+                                    drop(job);
+                                    if abandoned {
+                                        // The new request already superseded this one; tell the
+                                        // state so no Loading flag can outlive its task.
+                                        let _ = emit(Event::HistoryFailed {
+                                            channel: previous_channel,
+                                            request: previous_request,
+                                            failure: Failure::Capacity,
+                                        });
+                                        wake.request_repaint();
+                                    }
+                                }
                                 let api=api.clone();let emit=emit.clone();let finished=finished.clone();let history_wake=wake.clone();
-                                history=Some(AbortTask(tokio::spawn(async move {
+                                history=Some((AbortTask(tokio::spawn(async move {
                                     let event=scope_history_failure(api.execute(command).await,channel,request);
                                     if let Event::Failure(f)=&event&& f.ends_session(){api.stop_with(*f);publish_terminal(&finished, api.stop_reason().unwrap_or(*f));}
                                     if let Err(f)=emit(event){api.stop_with(f);publish_terminal(&finished, api.stop_reason().unwrap_or(f));}
                                     history_wake.request_repaint();
-                                })));
+                                })),channel,request));
                             } else {
                                 if matches!(command,Command::Send{..}) {write_order.invalidate_typing();}
-                                write_send.try_send((command,None)).map_err(|_|Failure::Capacity)?;
+                                if let Err(mpsc::error::TrySendError::Full((command, _))) = write_send.try_send((command,None)) {
+                                    // A full bounded write lane rejects this command only; it
+                                    // must never end the connection or strand history reads.
+                                    let _ = emit(reject_write_at_capacity(command));
+                                    wake.request_repaint();
+                                }
                             }
                         }
                     }

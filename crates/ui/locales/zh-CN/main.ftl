@@ -8,6 +8,7 @@ section-user = 用户设置
 section-app = 应用程式设置
 section-customization = 个人化
 page-account = 我的账号
+page-authorized-apps = 已授权的应用程序
 page-profile = 个人资料
 page-general = 一般
 page-appearance = 外观
@@ -22,6 +23,7 @@ page-updates = 更新
 page-extensions = 扩展
 page-themes = 主题
 description-account = 这台设备上登入的 Discord 账号。
+description-authorized-apps = 应用授权由 Discord 管理，不会存储在 SereinK 中。
 description-profile = 设置你在 Discord 各界面的呈现方式。
 description-general = 这台设备的开机启动、窗口与图形行为。
 description-appearance = 主题、色彩、窗口效果与布局。
@@ -3421,6 +3423,18 @@ settings-account-page-removes-the-saved-login-and-clears-this-account-s-local = 
 settings-account-page-session = 会话
 # Context: account_page
 settings-account-page-signed-in-with-your-discord-account = 已用你的 Discord 账号登录
+# Context: authorized_apps_page
+settings-authorized-apps-page-heading = 已授权的应用程序
+# Context: authorized_apps_page
+settings-authorized-apps-page-not-managed = SereinK 不会缓存或管理应用授权。这里没有应用列表，也没有撤销授权的控制项。
+# Context: authorized_apps_page
+settings-authorized-apps-page-open = 管理已授权的应用程序
+# Context: authorized_apps_page
+settings-authorized-apps-page-open-description = 在 Discord 网站上打开“已授权的应用程序”页面。
+# Context: authorized_apps_page
+settings-authorized-apps-page-open-action = 在 Discord 中打开
+# Context: authorized_apps_page
+settings-authorized-apps-page-unverified = 指向 discord.com 的未验证便捷链接。登录、应用权限与撤销均由 Discord 处理；SereinK 不会检查或更改它们。
 # Context: activity_settings
 settings-activity-settings-detect-running-games-and-ask-discord-to-share-them-as = 检测运行中的游戏，并请 Discord 把它们分享为活动。
 # Context: activity_settings

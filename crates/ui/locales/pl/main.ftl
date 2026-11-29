@@ -8,6 +8,7 @@ section-user = Ustawienia użytkownika
 section-app = Ustawienia aplikacji
 section-customization = Personalizacja
 page-account = Moje konto
+page-authorized-apps = Autoryzowane aplikacje
 page-profile = Profil
 page-general = Ogólny
 page-appearance = Wygląd
@@ -22,6 +23,7 @@ page-updates = Aktualizacje
 page-extensions = Rozszerzenia
 page-themes = Motywy
 description-account = Konto Discord zalogowane na tym urządzeniu.
+description-authorized-apps = Autoryzacje aplikacji są obsługiwane przez Discord, nie są zapisywane w SereinK.
 description-profile = Wybierz sposób, w jaki będziesz wyglądać na Discordzie.
 description-general = Uruchamianie, zachowanie okien i grafiki na tym urządzeniu.
 description-appearance = Motyw, kolory, efekty okienne i układ.
@@ -3390,6 +3392,18 @@ settings-account-page-removes-the-saved-login-and-clears-this-account-s-local = 
 settings-account-page-session = Sesja
 # Context: account_page
 settings-account-page-signed-in-with-your-discord-account = Zalogowano się na swoje konto Discord
+# Context: authorized_apps_page
+settings-authorized-apps-page-heading = Autoryzowane aplikacje
+# Context: authorized_apps_page
+settings-authorized-apps-page-not-managed = SereinK nie buforuje ani nie zarządza autoryzacjami aplikacji. Nie ma tu listy aplikacji ani możliwości cofnięcia zgody.
+# Context: authorized_apps_page
+settings-authorized-apps-page-open = Zarządzaj autoryzowanymi aplikacjami
+# Context: authorized_apps_page
+settings-authorized-apps-page-open-description = Otwiera ekran autoryzowanych aplikacji w witrynie Discord.
+# Context: authorized_apps_page
+settings-authorized-apps-page-open-action = Otwórz w Discordzie
+# Context: authorized_apps_page
+settings-authorized-apps-page-unverified = Niezweryfikowany wygodny link do discord.com. Discord obsługuje logowanie, uprawnienia aplikacji i cofanie zgód; SereinK ich nie sprawdza ani nie zmienia.
 # Context: activity_settings
 settings-activity-settings-detect-running-games-and-ask-discord-to-share-them-as = Wykryj uruchomione gry i poproś Discorda o udostępnienie ich jako aktywności.
 # Context: activity_settings

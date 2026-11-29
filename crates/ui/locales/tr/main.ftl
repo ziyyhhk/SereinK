@@ -8,6 +8,7 @@ section-user = Kullanıcı ayarları
 section-app = Uygulama ayarları
 section-customization = Özelleştirme
 page-account = Hesabım
+page-authorized-apps = Yetkili Uygulamalar
 page-profile = Profil
 page-general = Genel
 page-appearance = Dış görünüş
@@ -22,6 +23,7 @@ page-updates = Güncellemeler
 page-extensions = Uzantılar
 page-themes = Temalar
 description-account = Bu cihazda Discord hesabıyla oturum açıldı.
+description-authorized-apps = Uygulama yetkileri Discord tarafından yönetilir, SereinK'te saklanmaz.
 description-profile = Discord'da nasıl görüneceğinizi seçin.
 description-general = Bu cihazdaki başlatma, pencere ve grafik davranışı.
 description-appearance = Tema, renkler, pencere efektleri ve düzen.
@@ -3391,6 +3393,18 @@ settings-account-page-removes-the-saved-login-and-clears-this-account-s-local = 
 settings-account-page-session = Oturum
 # Context: account_page
 settings-account-page-signed-in-with-your-discord-account = Discord hesabınızla oturum açtınız
+# Context: authorized_apps_page
+settings-authorized-apps-page-heading = Yetkili uygulamalar
+# Context: authorized_apps_page
+settings-authorized-apps-page-not-managed = SereinK uygulama yetkilerini önbelleğe almaz veya yönetmez. Burada uygulama listesi ya da iptal etme denetimi yoktur.
+# Context: authorized_apps_page
+settings-authorized-apps-page-open = Yetkili uygulamaları yönet
+# Context: authorized_apps_page
+settings-authorized-apps-page-open-description = Discord web sitesindeki Yetkili Uygulamalar ekranınızı açar.
+# Context: authorized_apps_page
+settings-authorized-apps-page-open-action = Discord'da aç
+# Context: authorized_apps_page
+settings-authorized-apps-page-unverified = discord.com için doğrulanmamış kolaylık bağlantısı. Giriş, uygulama izinleri ve iptal işlemleri Discord tarafından yönetilir; SereinK bunları kontrol etmez veya değiştirmez.
 # Context: activity_settings
 settings-activity-settings-detect-running-games-and-ask-discord-to-share-them-as = Çalışan oyunları tespit edin ve Discord'dan bunları etkinlik olarak paylaşmasını isteyin.
 # Context: activity_settings

@@ -15,14 +15,14 @@ pub(crate) use media::{Quality, Surface};
 
 pub type GifFrames = Vec<(Duration, std::sync::Arc<ColorImage>)>;
 const ANIMATIONS: usize = 128;
-// SereinK: decoded RGBA frames are the largest cache here; a 48 MiB LRU still holds many
-// animated avatars while halving worst-case resident memory on small machines.
-const ANIMATION_BYTES: usize = 48 * 1024 * 1024;
+// SereinK: decoded RGBA frames are the largest cache here; a 32 MiB LRU still holds many
+// animated avatars while limiting worst-case resident memory on small machines.
+const ANIMATION_BYTES: usize = 32 * 1024 * 1024;
 const ANIMATION_INTERVAL: Duration = Duration::from_millis(16);
 /// Decoded frames unplayed for this long are released; the still stays, and the frames are decoded
 /// again from the disk cache once the artwork would play. Off-screen GIFs and hover-only avatars
 /// otherwise held their full RGBA frame sets until a whole pool filled.
-pub(crate) const IDLE_FRAMES: Duration = Duration::from_secs(5);
+pub(crate) const IDLE_FRAMES: Duration = Duration::from_secs(4);
 const RELEASED: usize = 2048;
 struct Animation {
 	frames: GifFrames,
@@ -37,15 +37,15 @@ struct Animation {
 
 // Emoji artwork has its own working set so media cannot evict it.
 const EMOJI_TEXTURES: usize = 1024;
-const EMOJI_TEXTURE_BYTES: usize = 16 * 1024 * 1024;
+const EMOJI_TEXTURE_BYTES: usize = 12 * 1024 * 1024;
 const TEXTURES: usize = 512;
 // SereinK: smaller LRU bounds. Textures still visible are never evicted; idle ones are
 // re-decoded from the bounded disk cache when they are needed again.
-const TEXTURE_BYTES: usize = 48 * 1024 * 1024;
-const IDLE_TEXTURES: Duration = Duration::from_secs(30);
+const TEXTURE_BYTES: usize = 32 * 1024 * 1024;
+const IDLE_TEXTURES: Duration = Duration::from_secs(20);
 const SOURCE_EDGE: usize = 128;
-const SOURCE_BYTES: usize = 24 * 1024 * 1024;
-const FIT_BYTES: usize = 8 * 1024 * 1024;
+const SOURCE_BYTES: usize = 16 * 1024 * 1024;
+const FIT_BYTES: usize = 6 * 1024 * 1024;
 const FITS_PER_IMAGE: usize = 4;
 /// Longest edge for string-keyed artwork: stickers, picker previews, banners and activity art.
 pub const EMBED_EDGE: u32 = 512;
@@ -3443,7 +3443,9 @@ mod tests {
 				Some(ColorImage::filled([512, 512], egui::Color32::WHITE)),
 			);
 		}
-		assert_eq!(avatars.textures.len(), 64);
+		let embed_bytes = avatars.textures["embed:synthetic-79"].1.byte_size();
+		// The byte ceiling, not the item ceiling, decides how many newest embeds survive.
+		assert_eq!(avatars.textures.len(), TEXTURE_BYTES / embed_bytes);
 		assert_eq!(avatars.texture_id("emoji-9001"), Some(emoji_texture));
 		assert_eq!(avatars.emoji_bytes, 64 * 64 * 4);
 		avatars.take_requests();
@@ -3459,7 +3461,7 @@ mod tests {
 				.values()
 				.map(|(_, texture)| texture.byte_size())
 				.sum::<usize>(),
-			TEXTURE_BYTES
+			TEXTURE_BYTES - TEXTURE_BYTES % embed_bytes
 		);
 		let mut preview = Avatars::default();
 		let guild = model::Guild {

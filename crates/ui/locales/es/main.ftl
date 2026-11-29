@@ -8,6 +8,7 @@ section-user = Configuraciones de usuario
 section-app = Configuración de la aplicación
 section-customization = Personalización
 page-account = Mi cuenta
+page-authorized-apps = Aplicaciones autorizadas
 page-profile = Perfil
 page-general = General
 page-appearance = Apariencia
@@ -22,6 +23,7 @@ page-updates = Actualizaciones
 page-extensions = Extensiones
 page-themes = Temas
 description-account = La cuenta de Discord inició sesión en este dispositivo.
+description-authorized-apps = Las autorizaciones de aplicaciones las gestiona Discord, no se guardan en SereinK.
 description-profile = Elige cómo apareces en Discord.
 description-general = Comportamiento de inicio, ventanas y gráficos en este dispositivo.
 description-appearance = Tema, colores, efectos de ventana y diseño.
@@ -3390,6 +3392,18 @@ settings-account-page-removes-the-saved-login-and-clears-this-account-s-local = 
 settings-account-page-session = Sesión
 # Context: account_page
 settings-account-page-signed-in-with-your-discord-account = Iniciaste sesión con tu cuenta de Discord
+# Context: authorized_apps_page
+settings-authorized-apps-page-heading = Aplicaciones autorizadas
+# Context: authorized_apps_page
+settings-authorized-apps-page-not-managed = SereinK no almacena en caché ni gestiona las autorizaciones de aplicaciones. Aquí no hay lista de aplicaciones ni opción para revocarlas.
+# Context: authorized_apps_page
+settings-authorized-apps-page-open = Gestionar aplicaciones autorizadas
+# Context: authorized_apps_page
+settings-authorized-apps-page-open-description = Abre tu pantalla de aplicaciones autorizadas en el sitio web de Discord.
+# Context: authorized_apps_page
+settings-authorized-apps-page-open-action = Abrir en Discord
+# Context: authorized_apps_page
+settings-authorized-apps-page-unverified = Enlace de conveniencia no verificado a discord.com. Discord gestiona el inicio de sesión, los permisos y la revocación; SereinK no los comprueba ni los modifica.
 # Context: activity_settings
 settings-activity-settings-detect-running-games-and-ask-discord-to-share-them-as = Detecta juegos en ejecución y pide a Discord que los comparta como actividad.
 # Context: activity_settings

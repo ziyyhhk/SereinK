@@ -139,14 +139,16 @@ rows load with every cosmetic hidden and the historical budgets.
 ## Off-screen artwork retention (October 10, 2026)
 
 Avatar, banner, activity, sticker, GIF-picker and custom/high-resolution emoji
-textures now expire after 60 seconds without access. Visible painting refreshes
+textures now expire after 20 seconds without access; inline media keeps its own
+60-second expiry below. Visible painting refreshes
 its deadline; layout-only reads and clipped painting neither refresh nor reload
 composer/timeline artwork. Composer painting keeps still textures warm without
 advancing animation frames. Accepted worker results get a fresh
-minute. The existing maintenance deadline includes both artwork pools, so an
-idle window can trim them. Expiry updates byte accounting and removes associated
-animation/playback state. Existing 512-item / 64-MiB artwork and 1,024-item /
-16-MiB emoji ceilings remain. Unicode's shared low-resolution atlas is unchanged.
+deadline. The existing maintenance deadline includes both artwork pools, so an
+idle window can trim them. Unplayed decoded frames expire after four seconds.
+Expiry updates byte accounting and removes associated
+animation/playback state. Existing 512-item / 32-MiB artwork and 1,024-item /
+12-MiB emoji ceilings remain. Unicode's shared low-resolution atlas is unchanged.
 Returning to expired artwork uses the existing bounded worker and disk cache;
 a disk miss may fetch again. GPU resources may stay reserved in the driver after
 the handle is released. No persisted data, credentials or preferences are removed.
@@ -156,7 +158,7 @@ the handle is released. No persisted data, credentials or preferences are remove
 Inline media renditions now release their still and playback textures after 60 seconds
 without painting. Painting or accepting a still refreshes its deadline; viewer resources
 keep their existing immediate-close cleanup. The existing host maintenance wakeup also
-covers this expiry, so an idle window can release previously viewed images. The five-second
+covers this expiry, so an idle window can release previously viewed images. The four-second
 unplayed-animation frame expiry remains separate. Existing item/byte ceilings, account
 isolation, request admission and encoded disk caching are unchanged. Returning to expired
 artwork uses the normal image worker; a disk miss may require another fetch. No history,
@@ -764,22 +766,22 @@ is bounded to 0–3 and sensitivity to −80..=0 dBFS or disabled. Active proces
 replace one fixed-size watch snapshot. Existing eight-frame PCM queue limits are unchanged;
 processing has no downloaded model, recording, or persistent audio data.
 
-Recently visited conversations now keep at most eight dormant RAM timelines in the current
+Recently visited conversations now keep at most six dormant RAM timelines in the current
 account session, moved rather than cloned; the shared row/byte budget below usually evicts sooner.
 Only readable Fresh ordinary text windows are parked; search-target ranges and transient archived
 threads are excluded. Promotion rechecks identity and read permission. A window parked less than
-five minutes ago, while the gateway is connected, whose newest message equals the channel's latest
+three minutes ago, while the gateway is connected, whose newest message equals the channel's latest
 known message reopens as Fresh without a service request: any live message, edit or reaction for
 that channel would already have evicted it, and deletions apply to it in place. Trusting it relies
 on the gateway delivering every such event for the channel (unverified for very large servers); the
-five-minute age cap bounds that. Any other selection shows a Loading preview and requests a fresh
+three-minute age cap bounds that. Any other selection shows a Loading preview and requests a fresh
 recent service page. An exact message-link hit in an eligible resident window instead scrolls locally,
 without starting recent-history or saved-cursor REST. An offline miss is checked before promotion.
 This is a preview cache, not saved historical scroll position. It avoids a SQLite read on a hit.
 Unknown/deleted-only row handling retains the same guards as the active window.
 
-Active plus dormant timelines share 1,475 rows and 16 MiB minus 66 KiB of estimated allocations,
-reserving 25 rows and 258 KiB for the single search/pins page and query/view metadata. Estimation
+Active plus dormant timelines share 1,000 rows and 8 MiB minus 66 KiB of estimated allocations,
+reserving 66 KiB for the single search/pins page and query/view metadata. Estimation
 includes retained payloads, pending patches, mutation/deletion sets, container storage and a
 B-tree slack allowance; it is not an allocator or RSS measurement. Each individual timeline keeps
 its existing 500-row / 4 MiB payload limit. Oldest whole dormant windows are evicted when needed,
@@ -803,9 +805,9 @@ again for five minutes unless its latest message changes, and failure, eviction 
 window or connection replacement forgets the attempt. A click on the
 target while its page is less than 30 seconds old adopts that request instead of sending another, unless a live
 change to the channel arrived meanwhile; then the click sends its own request and the preloaded
-page is discarded. Otherwise the page is kept as one dormant window under the same eight-window,
+page is discarded. Otherwise the page is kept as one dormant window under the same six-window,
 row and byte budget above, again only if no live change arrived while it was in flight. Preloaded
-windows take at most three of the eight slots and are evicted before conversations the user opened.
+windows take at most two of the six slots and are evicted before conversations the user opened.
 One stays current while the channel's latest known message is unchanged, also when that message
 was deleted and the page ends earlier. The open conversation, forums, archived
 threads, unreadable channels, channels without messages, an already current dormant window, the
@@ -975,9 +977,10 @@ One viewer clip keeps 240 frames and 96 MiB.
 An animation that exceeds 600 frames or 3 seconds of decoding stays on its first frame.
 A gifv clip the platform decoder rejects is not retried; the embed shows its GIF or poster.
 GIF, WebP, and ISO-BMFF clips share that frame budget.
-Animation source dimensions are capped at 2048×2048, with a 48 MiB decoder allocation
-budget for the persistent RGBA canvas, current frame and composited output canvas.
-Resized retained frames, encoded input and library overhead are additional.
+Animation source dimensions are capped at 2048×2048, with an 18 MiB decoder allocation
+budget (two 1536×1536 RGBA buffers) for GIF/WebP/APNG decode buffers. Clips that
+cannot decode within it keep their still. Resized retained frames, encoded input
+and library overhead are additional.
 Active decoding, image conversion, and framework or driver allocations are additional.
 Avatar and emoji textures stay on their existing caches.
 Message pictures use the still, animation, and viewer ceilings above.
@@ -1980,7 +1983,7 @@ state. Windows keeps at most four owned 32×32 icons and one fixed 128-code-unit
 tooltip descriptor. Background voice/tray logic runs once per event tick; active
 calls request a 50 ms repaint. These ticks neither open audio devices nor create
 new network payloads.
-Bundled scalable emoji retain the existing 1,024-item / 16 MiB emoji texture LRU.
+Bundled scalable emoji retain the existing 1,024-item / 12 MiB emoji texture LRU.
 Their local-only request keys select 64, 128 or 256-pixel renditions. Each SVG has
 a 64 KiB decompression/window limit and shares the media worker’s eight decode
 permits, 1,024-item bounded requests and 128-item / 128 MiB result queue. No runtime

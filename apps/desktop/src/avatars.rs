@@ -23,11 +23,12 @@ const MAX_ENCODED: usize = 2 * 1024 * 1024;
 const MAX_ANIMATED_ENCODED: usize = 16 * 1024 * 1024;
 const MAX_MEDIA_ENCODED: usize = 32 * 1024 * 1024;
 const ANIMATION_CANVAS: u32 = 2048;
-// GIF decoding can hold a persistent canvas, a frame and a composited canvas.
-const ANIMATION_ALLOC: u64 = 3 * 2048 * 2048 * 4;
+// GIF decoding can hold a persistent canvas, a frame and a composited canvas; bound the
+// common case to two 1536x1536 RGBA buffers while the per-rendition frame cap still applies.
+const ANIMATION_ALLOC: u64 = 2 * 1536 * 1536 * 4;
 const QUEUED: usize = 1024;
 // SereinK: bound total in-flight decoded image bytes; the per-image caps above still apply.
-const RESULT_BYTES: usize = 64 * 1024 * 1024;
+const RESULT_BYTES: usize = 32 * 1024 * 1024;
 fn is_animated_key(key: &str) -> bool {
 	if key.starts_with("anim:") {
 		return true;
@@ -325,7 +326,7 @@ const MAX_APPLICATION_METADATA: usize = 64 * 1024;
 #[cfg(test)]
 const MAX_DISK: u64 = 1024 * 1024 * 1024;
 #[cfg(test)]
-const MAX_FILES: usize = 4096;
+const MAX_FILES: usize = 2048;
 #[cfg(test)]
 const RETENTION: Duration = Duration::from_secs(90 * 24 * 60 * 60);
 const CACHE_ERROR: &str = "Images could not be cached; they remain available in memory";
@@ -2700,7 +2701,9 @@ mod tests {
 		eprintln!(
 			"image_queue legacy={legacy} items={items} pixel_bytes={pixels} estimated_bytes={charged}"
 		);
-		assert_eq!(items, if legacy { 128 } else { 31 });
+		let charge = queued_image(1024).bytes();
+		// The byte ceiling, not the 128-item channel, decides how many results stay queued.
+		assert_eq!(items, if legacy { 128 } else { RESULT_BYTES / charge });
 		assert!(legacy || charged <= RESULT_BYTES);
 	}
 
@@ -3432,7 +3435,7 @@ mod tests {
 		fs::remove_file(account_a.join("app-icon-7.png")).unwrap();
 		drop(disk);
 		// Eviction and full directory deletion are disk workloads, not a worker-cancellation
-		// deadline: deleting 4096 files can exceed five seconds on a Windows CI filesystem.
+		// deadline: deleting 2048 files can exceed five seconds on a Windows CI filesystem.
 		let eviction = root.join("eviction");
 		let mut disk = Disk::open(eviction.clone()).unwrap();
 		for index in 0..MAX_FILES + 1 {

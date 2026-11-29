@@ -8,6 +8,7 @@ section-user = ユーザー設定
 section-app = アプリの設定
 section-customization = カスタマイズ
 page-account = 私のアカウント
+page-authorized-apps = 承認済みアプリ
 page-profile = プロフィール
 page-general = 一般的な
 page-appearance = 外観
@@ -22,6 +23,7 @@ page-updates = アップデート
 page-extensions = 拡張機能
 page-themes = テーマ
 description-account = Discord アカウントはこのデバイスにサインインしています。
+description-authorized-apps = アプリの承認は Discord が管理し、SereinK には保存されません。
 description-profile = Discord 上で自分がどのように表示されるかを選択します。
 description-general = このデバイスの起動、ウィンドウ、グラフィックスの動作。
 description-appearance = テーマ、色、ウィンドウ効果、レイアウト。
@@ -3391,6 +3393,18 @@ settings-account-page-removes-the-saved-login-and-clears-this-account-s-local = 
 settings-account-page-session = セッション
 # Context: account_page
 settings-account-page-signed-in-with-your-discord-account = Discord アカウントでサインインしている
+# Context: authorized_apps_page
+settings-authorized-apps-page-heading = 承認済みアプリ
+# Context: authorized_apps_page
+settings-authorized-apps-page-not-managed = SereinK はアプリの承認をキャッシュも管理も行いません。アプリの一覧や取り消し操作はここにはありません。
+# Context: authorized_apps_page
+settings-authorized-apps-page-open = 承認済みアプリを管理
+# Context: authorized_apps_page
+settings-authorized-apps-page-open-description = Discord ウェブサイトの「承認済みアプリ」画面を開きます。
+# Context: authorized_apps_page
+settings-authorized-apps-page-open-action = Discord で開く
+# Context: authorized_apps_page
+settings-authorized-apps-page-unverified = discord.com への未確認の便利リンクです。ログイン、アプリの権限、取り消しは Discord が処理し、SereinK は確認も変更も行いません。
 # Context: activity_settings
 settings-activity-settings-detect-running-games-and-ask-discord-to-share-them-as = 実行中のゲームを検出し、アクティビティとして共有するように Discord に依頼します。
 # Context: activity_settings

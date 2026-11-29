@@ -8,6 +8,7 @@ section-user = Uživatelská nastavení
 section-app = Nastavení aplikace
 section-customization = Přizpůsobení
 page-account = Můj účet
+page-authorized-apps = Autorizované aplikace
 page-profile = Profil
 page-general = Obecné
 page-appearance = Vzhled
@@ -22,6 +23,7 @@ page-updates = Aktualizace
 page-extensions = Rozšíření
 page-themes = Motivy
 description-account = Účet Discord přihlášený na tomto zařízení.
+description-authorized-apps = Autorizace aplikací spravuje Discord, neukládá se v SereinKu.
 description-profile = Zvolte, jak se zobrazujete na Discordu.
 description-general = Spouštění, okno a grafika na tomto zařízení.
 description-appearance = Motiv, barvy, efekty okna a rozvržení.
@@ -3420,6 +3422,18 @@ settings-account-page-removes-the-saved-login-and-clears-this-account-s-local = 
 settings-account-page-session = Zasedání
 # Context: account_page
 settings-account-page-signed-in-with-your-discord-account = Přihlášeni pomocí svého účtu Discord
+# Context: authorized_apps_page
+settings-authorized-apps-page-heading = Autorizované aplikace
+# Context: authorized_apps_page
+settings-authorized-apps-page-not-managed = SereinK autorizace aplikací neukládá do mezipaměti ani nespravuje. Není zde seznam aplikací ani možnost zrušení oprávnění.
+# Context: authorized_apps_page
+settings-authorized-apps-page-open = Spravovat autorizované aplikace
+# Context: authorized_apps_page
+settings-authorized-apps-page-open-description = Otevře obrazovku autorizovaných aplikací na webu Discordu.
+# Context: authorized_apps_page
+settings-authorized-apps-page-open-action = Otevřít v Discordu
+# Context: authorized_apps_page
+settings-authorized-apps-page-unverified = Neověřený pohodlný odkaz na discord.com. Přihlášení, oprávnění aplikací a zrušení zajišťuje Discord; SereinK je nekontroluje ani nemění.
 # Context: activity_settings
 settings-activity-settings-detect-running-games-and-ask-discord-to-share-them-as = Zjistěte běžící hry a požádejte Discord, aby je sdílel jako aktivitu.
 # Context: activity_settings

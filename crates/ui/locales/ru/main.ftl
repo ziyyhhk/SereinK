@@ -8,6 +8,7 @@ section-user = Пользовательские настройки
 section-app = Приложение
 section-customization = Кастомизация
 page-account = Аккаунт
+page-authorized-apps = Авторизованные приложения
 page-profile = Профиль
 page-general = Другое
 page-appearance = Оформление
@@ -22,6 +23,7 @@ page-updates = Обновления
 page-extensions = Расширения
 page-themes = Темы
 description-account = Учетная запись Discord, используемая на этом устройстве.
+description-authorized-apps = Разрешения приложений управляются Discord, а не хранятся в SereinK.
 description-profile = Выберите, как вы будете выглядеть в Discord.
 description-general = Запуск, поведение окон и графики на этом устройстве.
 description-appearance = Тема, цвета, оконные эффекты и макет.
@@ -3391,6 +3393,18 @@ settings-account-page-removes-the-saved-login-and-clears-this-account-s-local = 
 settings-account-page-session = Сессия
 # Context: account_page
 settings-account-page-signed-in-with-your-discord-account = Ваша учетная запись Discord
+# Context: authorized_apps_page
+settings-authorized-apps-page-heading = Авторизованные приложения
+# Context: authorized_apps_page
+settings-authorized-apps-page-not-managed = SereinK не кэширует и не управляет разрешениями приложений. Здесь нет списка приложений и кнопки отзыва.
+# Context: authorized_apps_page
+settings-authorized-apps-page-open = Управление авторизованными приложениями
+# Context: authorized_apps_page
+settings-authorized-apps-page-open-description = Открывает раздел «Авторизованные приложения» на сайте Discord.
+# Context: authorized_apps_page
+settings-authorized-apps-page-open-action = Открыть в Discord
+# Context: authorized_apps_page
+settings-authorized-apps-page-unverified = Непроверенная удобная ссылка на discord.com. Discord обрабатывает вход, разрешения приложений и их отзыв; SereinK их не проверяет и не изменяет.
 # Context: activity_settings
 settings-activity-settings-detect-running-games-and-ask-discord-to-share-them-as = Обнаруживайте запущенные игры и попросите Discord поделиться ими как активностью.
 # Context: activity_settings

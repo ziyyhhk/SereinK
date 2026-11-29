@@ -8,6 +8,7 @@ section-user = User settings
 section-app = App settings
 section-customization = Customization
 page-account = My Account
+page-authorized-apps = Authorized Apps
 page-profile = Profile
 page-general = General
 page-appearance = Appearance
@@ -22,6 +23,7 @@ page-updates = Updates
 page-extensions = Extensions
 page-themes = Themes
 description-account = The Discord account signed in on this device.
+description-authorized-apps = App authorizations handled by Discord, not stored in SereinK.
 description-profile = Choose how you appear across Discord.
 description-general = Startup, window and graphics behavior on this device.
 description-appearance = Theme, colours, window effects and layout.
@@ -3512,6 +3514,18 @@ settings-account-page-removes-the-saved-login-and-clears-this-account-s-local = 
 settings-account-page-session = Session
 # Context: account_page
 settings-account-page-signed-in-with-your-discord-account = Signed in with your Discord account
+# Context: authorized_apps_page
+settings-authorized-apps-page-heading = Authorized apps
+# Context: authorized_apps_page
+settings-authorized-apps-page-not-managed = SereinK does not cache or manage app authorizations. There is no app list or revoke control here.
+# Context: authorized_apps_page
+settings-authorized-apps-page-open = Manage authorized apps
+# Context: authorized_apps_page
+settings-authorized-apps-page-open-description = Opens your Authorized Apps screen on the Discord website.
+# Context: authorized_apps_page
+settings-authorized-apps-page-open-action = Open in Discord
+# Context: authorized_apps_page
+settings-authorized-apps-page-unverified = Unverified convenience link to discord.com. Discord handles sign-in, app permissions and revocation; SereinK does not check or change them.
 # Context: activity_settings
 settings-activity-settings-detect-running-games-and-ask-discord-to-share-them-as = Detect running games and ask Discord to share them as activity.
 # Context: activity_settings

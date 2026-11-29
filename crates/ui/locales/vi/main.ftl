@@ -8,6 +8,7 @@ section-user = Cài đặt người dùng
 section-app = Cài đặt ứng dụng
 section-customization = Tùy chỉnh
 page-account = Tài khoản của tôi
+page-authorized-apps = Ứng dụng được ủy quyền
 page-profile = Hồ sơ
 page-general = Cài đặt chung
 page-appearance = Giao diện
@@ -22,6 +23,7 @@ page-updates = Cập nhật
 page-extensions = Tiện ích mở rộng
 page-themes = Chủ đề giao diện
 description-account = Tài khoản Discord đã đăng nhập trên thiết bị này.
+description-authorized-apps = Việc ủy quyền ứng dụng do Discord quản lý, không được lưu trong SereinK.
 description-profile = Chọn cách bạn xuất hiện trên Discord.
 description-general = Hoạt động khởi động, cửa sổ và đồ họa trên thiết bị này.
 description-appearance = Chủ đề, màu sắc, hiệu ứng cửa sổ và bố cục.
@@ -3497,6 +3499,18 @@ settings-account-page-removes-the-saved-login-and-clears-this-account-s-local = 
 settings-account-page-session = Phiên
 # Context: account_page
 settings-account-page-signed-in-with-your-discord-account = Đã đăng nhập bằng tài khoản Discord của bạn
+# Context: authorized_apps_page
+settings-authorized-apps-page-heading = Ứng dụng được ủy quyền
+# Context: authorized_apps_page
+settings-authorized-apps-page-not-managed = SereinK không lưu vào bộ nhớ đệm cũng như không quản lý các ủy quyền của ứng dụng. Không có danh sách ứng dụng hay điều khiển thu hồi ở đây.
+# Context: authorized_apps_page
+settings-authorized-apps-page-open = Quản lý ứng dụng được ủy quyền
+# Context: authorized_apps_page
+settings-authorized-apps-page-open-description = Mở màn hình Ứng dụng được ủy quyền trên trang web Discord.
+# Context: authorized_apps_page
+settings-authorized-apps-page-open-action = Mở trong Discord
+# Context: authorized_apps_page
+settings-authorized-apps-page-unverified = Liên kết tiện lợi chưa được xác minh tới discord.com. Discord xử lý đăng nhập, quyền ứng dụng và thu hồi; SereinK không kiểm tra hay thay đổi chúng.
 # Context: activity_settings
 settings-activity-settings-detect-running-games-and-ask-discord-to-share-them-as = Phát hiện các trò chơi đang chạy và yêu cầu Discord chia sẻ chúng dưới dạng hoạt động.
 # Context: activity_settings

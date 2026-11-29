@@ -3362,7 +3362,10 @@ impl MessagingUi {
 						if state.is_forum(id) {
 							state.can_load_posts(id) && !state.posts.loading
 						} else {
-							state.freshness != Freshness::Loading && state.can_read_history(id)
+							// Loading is not a reason to refuse a click: history(None) bumps the
+							// request, and the connection supersedes the stranded task. Without
+							// this a rejected read left Reload disabled forever.
+							state.can_read_history(id)
 						}
 					});
 					let can_reconnect = state.auth == client_core::auth::AuthState::Authenticated

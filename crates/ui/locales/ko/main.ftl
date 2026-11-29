@@ -8,6 +8,7 @@ section-user = 사용자 설정
 section-app = 앱 설정
 section-customization = 사용자 지정
 page-account = 내 계정
+page-authorized-apps = 승인된 앱
 page-profile = 프로필
 page-general = 일반
 page-appearance = 외관
@@ -22,6 +23,7 @@ page-updates = 업데이트
 page-extensions = 확장 기능
 page-themes = 테마
 description-account = 이 기기에 로그인한 Discord 계정입니다.
+description-authorized-apps = 앱 승인은 Discord에서 관리하며 SereinK에 저장되지 않습니다.
 description-profile = Discord에서 표시할 내 모습을 설정하세요.
 description-general = 이 기기의 시작, 창, 그래픽 동작을 설정합니다.
 description-appearance = 테마, 색상, 창 효과, 레이아웃을 설정합니다.
@@ -3450,6 +3452,18 @@ settings-account-page-removes-the-saved-login-and-clears-this-account-s-local = 
 settings-account-page-session = 세션
 # Context: account_page
 settings-account-page-signed-in-with-your-discord-account = Discord 계정으로 로그인됨
+# Context: authorized_apps_page
+settings-authorized-apps-page-heading = 승인된 앱
+# Context: authorized_apps_page
+settings-authorized-apps-page-not-managed = SereinK은 앱 승인 정보를 캐시하거나 관리하지 않습니다. 여기에는 앱 목록이나 승인 취소 기능이 없습니다.
+# Context: authorized_apps_page
+settings-authorized-apps-page-open = 승인된 앱 관리
+# Context: authorized_apps_page
+settings-authorized-apps-page-open-description = Discord 웹사이트의 승인된 앱 화면을 엽니다.
+# Context: authorized_apps_page
+settings-authorized-apps-page-open-action = Discord에서 열기
+# Context: authorized_apps_page
+settings-authorized-apps-page-unverified = discord.com으로 가는 검증되지 않은 편의 링크입니다. 로그인, 앱 권한 및 취소는 Discord에서 처리하며 SereinK은 확인하거나 변경하지 않습니다.
 # Context: activity_settings
 settings-activity-settings-detect-running-games-and-ask-discord-to-share-them-as = 실행 중인 게임을 감지하고 Discord에 활동 공유를 요청합니다.
 # Context: activity_settings

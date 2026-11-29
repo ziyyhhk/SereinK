@@ -8,6 +8,7 @@ section-user = Benutzereinstellungen
 section-app = App-Einstellungen
 section-customization = Anpassung
 page-account = Mein Konto
+page-authorized-apps = Autorisierte Apps
 page-profile = Profil
 page-general = Allgemein
 page-appearance = Aussehen
@@ -22,6 +23,7 @@ page-updates = Aktualisierungen
 page-extensions = Erweiterungen
 page-themes = Themen
 description-account = Das Discord-Konto hat sich auf diesem Gerät angemeldet.
+description-authorized-apps = App-Berechtigungen werden von Discord verwaltet, nicht in SereinK gespeichert.
 description-profile = Wählen Sie, wie Sie auf Discord erscheinen.
 description-general = Start-, Fenster- und Grafikverhalten auf diesem Gerät.
 description-appearance = Thema, Farben, Fenstereffekte und Layout.
@@ -3390,6 +3392,18 @@ settings-account-page-removes-the-saved-login-and-clears-this-account-s-local = 
 settings-account-page-session = Sitzung
 # Context: account_page
 settings-account-page-signed-in-with-your-discord-account = Mit Ihrem Discord-Konto angemeldet
+# Context: authorized_apps_page
+settings-authorized-apps-page-heading = Autorisierte Apps
+# Context: authorized_apps_page
+settings-authorized-apps-page-not-managed = SereinK speichert App-Berechtigungen nicht zwischen und verwaltet sie nicht. Es gibt hier keine App-Liste und keine Widerrufsmöglichkeit.
+# Context: authorized_apps_page
+settings-authorized-apps-page-open = Autorisierte Apps verwalten
+# Context: authorized_apps_page
+settings-authorized-apps-page-open-description = Öffnet die Ansicht „Autorisierte Apps“ auf der Discord-Website.
+# Context: authorized_apps_page
+settings-authorized-apps-page-open-action = In Discord öffnen
+# Context: authorized_apps_page
+settings-authorized-apps-page-unverified = Unverifizierter Komfortlink zu discord.com. Discord verwaltet Anmeldung, App-Berechtigungen und Widerruf; SereinK prüft oder ändert sie nicht.
 # Context: activity_settings
 settings-activity-settings-detect-running-games-and-ask-discord-to-share-them-as = Erkennen Sie laufende Spiele und bitten Sie Discord, sie als Aktivität zu teilen.
 # Context: activity_settings

@@ -410,6 +410,9 @@ pub struct MessagingUi {
 	/// Device preference: repaint every display refresh while focused, so variable refresh rate
 	/// displays hold one rate instead of flickering.
 	pub steady_refresh_rate: bool,
+	/// Windows-only device preference: draw the active voice call over a focused game.
+	/// The desktop owns focus polling and the native window styles; this is the saved opt-in.
+	pub voice_overlay_enabled: bool,
 	/// The desktop found a display with G-SYNC on, which follows this window's uneven redraws.
 	pub gsync_detected: bool,
 	/// The one-time offer to turn `steady_refresh_rate` on was answered; the desktop persists it.
@@ -4995,6 +4998,11 @@ impl MessagingUi {
 	/// Linux only: Serein draws its own GTK 4 style header bar instead of the system one.
 	pub fn uses_custom_title_bar(&self) -> bool {
 		cfg!(target_os = "linux") && self.custom_title_bar
+	}
+	/// Draws the compact in-game call panel into the existing root viewport. The desktop
+	/// calls this only while the overlay is active, never creating another eframe app or window.
+	pub fn show_game_voice_overlay(&self, ctx: &egui::Context, state: &State) {
+		voice::game_overlay(ctx, state, self);
 	}
 	fn apply_pending_mention(
 		&mut self,

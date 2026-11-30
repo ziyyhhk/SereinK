@@ -1150,6 +1150,17 @@ impl MessagingUi {
 				Some(&description),
 				&mut self.steady_refresh_rate,
 			);
+			if cfg!(target_os = "windows") {
+				design::card_divider(ui);
+				let label = language.text("general-voice-overlay");
+				let description = language.text("general-voice-overlay-description");
+				design::switch(
+					ui,
+					&label,
+					Some(&description),
+					&mut self.voice_overlay_enabled,
+				);
+			}
 		});
 		// The setup walkthrough runs inside the signed-in app.
 		if !signed_out {

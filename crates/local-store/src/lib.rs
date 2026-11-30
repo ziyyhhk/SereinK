@@ -150,6 +150,10 @@ pub struct AppPreferences {
 	/// Repaint every display refresh while the window is focused, so variable refresh rate
 	/// displays hold one rate; older preferences deserialize with it off.
 	pub steady_refresh_rate: bool,
+	/// Windows-only opt-in: draw the active call over a focused game from the main window.
+	/// Older preferences, and installs that never open the switch, keep it off.
+	#[serde(default)]
+	pub voice_overlay_enabled: bool,
 	/// The one-time offer of the steady refresh rate on a G-SYNC display was answered; absent
 	/// in older preferences, so existing installs are asked once too.
 	pub steady_refresh_prompted: bool,
@@ -214,6 +218,7 @@ impl Default for AppPreferences {
 			gpu_preference: Default::default(),
 			graphics_api: Default::default(),
 			steady_refresh_rate: false,
+			voice_overlay_enabled: false,
 			steady_refresh_prompted: false,
 			keybinds: Default::default(),
 			expanded_folders: Vec::new(),
@@ -2559,6 +2564,21 @@ mod tests {
 			assert_eq!(saved.graphics_api, model::GraphicsApi::Automatic);
 			assert!(saved.steady_refresh_rate);
 		}
+	}
+	#[test]
+	fn voice_overlay_preference_survives_storage_and_validation() {
+		let store = LocalStore::initialize(Connection::open_in_memory().unwrap()).unwrap();
+		let mut value = AppPreferences {
+			voice_overlay_enabled: true,
+			..Default::default()
+		};
+		store.save_app_preferences(&value).unwrap();
+		assert!(store.app_preferences().unwrap().voice_overlay_enabled);
+		// A bool needs no range check, but the surrounding validation must still reject
+		// an otherwise oversized preference even when the overlay is opted in.
+		value.expanded_folders = vec![1; 257];
+		assert!(!value.is_valid());
+		assert!(store.save_app_preferences(&value).is_err());
 	}
 	#[test]
 	fn custom_video_preference_is_bounded_and_keeps_one_slot() {

@@ -131,8 +131,10 @@ impl GraphicsCaptureApiHandler for Handler {
 			return Ok(());
 		}
 		let now = Instant::now();
+		// `pending` is set before a frame is copied and cleared by the receiver (or by a
+		// failed send), so it already covers the one-slot channel. `SyncSender` has no
+		// public capacity() API on stable Rust.
 		if now + Duration::from_millis(2) < self.flags.next_frame
-			|| self.flags.frames.capacity() == 0
 			|| self.flags.pending.swap(true, Ordering::AcqRel)
 		{
 			return Ok(());

@@ -78,6 +78,18 @@ use model::Delivery;
 use std::{sync::Arc, time::Duration};
 use zeroize::Zeroizing;
 
+/// Root-window state for the Windows-only in-game voice overlay. The panel is drawn in the
+/// existing egui pass; only this window's native style and placement are changed.
+#[derive(Default)]
+struct GameVoiceOverlay {
+	active: bool,
+	next_poll: Option<std::time::Instant>,
+	game: Option<String>,
+	signature: Vec<(u64, bool, bool, bool)>,
+	restore_position: Option<(i32, i32)>,
+	window: platform::foreground::OverlayWindow,
+}
+
 /// Run explicit offline checks before native startup, or launch the configured desktop client.
 fn main() -> eframe::Result {
 	let camera_gateway_check = std::env::args().any(|arg| arg == "--demo-check-camera-gateway");
@@ -1151,6 +1163,7 @@ struct Desktop {
 	font_families: Option<std::sync::mpsc::Receiver<Vec<String>>>,
 	updater: updater::Updater,
 	game_activity: toggle_setting::Settings,
+	game_voice_overlay: GameVoiceOverlay,
 	game_mentions: game_mentions::Loader,
 	registered_games: registered_games::Registered,
 	tray_setting: toggle_setting::Settings,

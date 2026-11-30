@@ -5383,6 +5383,94 @@ fn user_limit_pill(ui: &egui::Ui, right: egui::Pos2, people: usize, limit: u16) 
 	}
 }
 
+/// Compact in-game call panel. Drawn into the root viewport while the desktop reports that a
+/// detected game has focus; it reuses the same call roster and avatar textures as the stage and
+/// never opens a second window or paints a second UI pass.
+pub(super) fn game_overlay(ctx: &egui::Context, state: &State, ui_state: &MessagingUi) {
+	const MAX_ROWS: usize = 12;
+	let Some(call) = state
+		.voice
+		.active
+		.as_ref()
+		.filter(|call| matches!(call.phase, Phase::Connected | Phase::Waiting))
+	else {
+		return;
+	};
+	let rows: Vec<_> = stage_participants(state, call.channel)
+		.into_iter()
+		.filter(|entry| !inactive_recipient(state, entry.channel, entry.participant.user))
+		.take(MAX_ROWS)
+		.collect();
+	if rows.is_empty() {
+		return;
+	}
+	egui::Area::new(egui::Id::new("serein-game-voice-overlay"))
+		.anchor(egui::Align2::RIGHT_TOP, egui::vec2(-16.0, 16.0))
+		.interactable(false)
+		.order(egui::Order::Foreground)
+		.show(ctx, |ui| {
+			ui.set_width(196.0);
+			egui::Frame::new()
+				.fill(egui::Color32::from_black_alpha(216))
+				.stroke(egui::Stroke::new(1.0, egui::Color32::from_white_alpha(16)))
+				.corner_radius(10.0)
+				.inner_margin(egui::Margin::symmetric(10, 8))
+				.show(ui, |ui| {
+					ui.spacing_mut().item_spacing = egui::vec2(0.0, 5.0);
+					let colors = design::palette(ui);
+					ui.add(
+						egui::Label::new(
+							RichText::new(crate::i18n::translate("voice-overlay-heading"))
+								.size(11.0)
+								.color(colors.muted),
+						)
+						.truncate(),
+					);
+					for entry in &rows {
+						let shown = shown_participant(state, entry);
+						let speaking = ui_state.is_speaking(state, entry.channel, &shown);
+						let (user, name) = resolve_member(state, entry);
+						ui.horizontal(|ui| {
+							ui.spacing_mut().item_spacing = egui::vec2(8.0, 0.0);
+							let avatar = if let Some(user) = user {
+								ui_state.avatars.show_plain(ui, user, 22.0, state.demo)
+							} else {
+								design::avatar(ui, name, 22.0)
+							};
+							if speaking {
+								speaking_avatar(ui, &avatar, name);
+							}
+							ui.add(
+								egui::Label::new(RichText::new(name).size(12.5).color(
+									if speaking {
+										colors.positive
+									} else {
+										colors.text_strong
+									},
+								))
+								.truncate(),
+							);
+							let silenced = if shown.deafened || shown.server_deafened {
+								Some(crate::icons::Icon::HeadphonesSlash)
+							} else if shown.muted || shown.server_muted {
+								Some(crate::icons::Icon::MicrophoneSlash)
+							} else if ui_state.voice_user_locally_muted(entry.participant.user) {
+								Some(crate::icons::Icon::Speaker)
+							} else {
+								None
+							};
+							if let Some(icon) = silenced {
+								let rect = ui
+									.allocate_response(egui::vec2(14.0, 14.0), egui::Sense::hover())
+									.rect;
+								crate::icons::paint(ui.painter(), icon, rect, colors.danger);
+							}
+						});
+					}
+				});
+		});
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;

@@ -68,6 +68,7 @@ impl Settings {
 			gpu_preference: ui.gpu_preference,
 			graphics_api: ui.graphics_api,
 			steady_refresh_rate: ui.steady_refresh_rate,
+			voice_overlay_enabled: ui.voice_overlay_enabled,
 			steady_refresh_prompted: ui.steady_refresh_prompted,
 			primary_color: ui.primary_color,
 			transparency_blur: ui.transparency_blur,
@@ -133,6 +134,7 @@ impl Settings {
 		// removed the continuous repaint loop the desktop needs to keep pointer hover current on
 		// a software (WARP) rasterizer, which made the whole UI trail the cursor.
 		ui.steady_refresh_rate = value.steady_refresh_rate;
+		ui.voice_overlay_enabled = value.voice_overlay_enabled;
 		// Like setup below: unreadable preferences must not ask again on every launch.
 		ui.steady_refresh_prompted = !self.loaded || value.steady_refresh_prompted;
 		ui.primary_color = value.primary_color;

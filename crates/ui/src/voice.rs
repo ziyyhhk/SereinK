@@ -5386,7 +5386,7 @@ fn user_limit_pill(ui: &egui::Ui, right: egui::Pos2, people: usize, limit: u16) 
 /// Compact in-game call panel. Drawn into the root viewport while the desktop reports that a
 /// detected game has focus; it reuses the same call roster and avatar textures as the stage and
 /// never opens a second window or paints a second UI pass.
-pub(super) fn game_overlay(ctx: &egui::Context, state: &State, ui_state: &MessagingUi) {
+pub(super) fn game_overlay(ctx: &egui::Context, state: &State, ui_state: &mut MessagingUi) {
 	const MAX_ROWS: usize = 12;
 	let Some(call) = state
 		.voice

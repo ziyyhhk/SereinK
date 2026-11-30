@@ -5001,7 +5001,7 @@ impl MessagingUi {
 	}
 	/// Draws the compact in-game call panel into the existing root viewport. The desktop
 	/// calls this only while the overlay is active, never creating another eframe app or window.
-	pub fn show_game_voice_overlay(&self, ctx: &egui::Context, state: &State) {
+	pub fn show_game_voice_overlay(&mut self, ctx: &egui::Context, state: &State) {
 		voice::game_overlay(ctx, state, self);
 	}
 	fn apply_pending_mention(

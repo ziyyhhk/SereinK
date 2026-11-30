@@ -2751,6 +2751,7 @@ impl Desktop {
 			font_families: None,
 			updater: updater::Updater::new(demo),
 			game_activity,
+			game_voice_overlay: GameVoiceOverlay::default(),
 			game_mentions: Default::default(),
 			registered_games: if demo {
 				registered_games::Registered::default()
@@ -5962,13 +5963,171 @@ impl Desktop {
 			radius,
 		));
 	}
+	/// Executable names already reported as games by the local scan. Serein never guesses from
+	/// a bare process name: a game must be detected or registered on this device first.
+	fn game_voice_overlay_candidates(&self) -> Vec<String> {
+		let mut names = Vec::with_capacity(8);
+		let mut push = |path: &str| {
+			if let Some(normalized) = model::registered_games::normalize(path)
+				&& !names.contains(&normalized)
+				&& names.len() < 16
+			{
+				names.push(normalized);
+			}
+		};
+		if let Some(game) = &self.messaging.running_game {
+			push(&game.executable);
+		}
+		for game in self
+			.registered_games
+			.games()
+			.iter()
+			.filter(|game| !game.hidden)
+			.take(16)
+		{
+			push(&game.executable);
+		}
+		names
+	}
+
+	fn set_game_voice_overlay(&mut self, active: bool, ctx: &egui::Context) {
+		if self.game_voice_overlay.active == active {
+			return;
+		}
+		self.game_voice_overlay.active = active;
+		self.game_voice_overlay.window.set(&self.window, active);
+		// The panel is anchored to the window's right edge, so align that edge with the
+		// monitor when it appears and put the owner's own placement back when it leaves.
+		#[cfg(target_os = "windows")]
+		if active {
+			let monitor = self
+				.window
+				.current_monitor()
+				.or_else(|| self.window.available_monitors().next());
+			if let Some(monitor) = monitor {
+				self.game_voice_overlay.restore_position = self
+					.window
+					.outer_position()
+					.ok()
+					.map(|position| (position.x, position.y));
+				let origin = monitor.position();
+				let size = monitor.size();
+				let outer = self.window.outer_size();
+				let x = (origin.x + size.width as i32 - outer.width as i32).max(origin.x);
+				self.window
+					.set_outer_position(winit::dpi::PhysicalPosition::new(x, origin.y));
+			}
+		} else if let Some((x, y)) = self.game_voice_overlay.restore_position.take() {
+			self.window
+				.set_outer_position(winit::dpi::PhysicalPosition::new(x, y));
+		}
+		ctx.request_repaint();
+	}
+
+	/// Polls the foreground executable at most every 400 ms, and only while a call is active.
+	/// Repaints are requested for focus and roster changes, never for every poll.
+	fn sync_game_voice_overlay(&mut self, ctx: &egui::Context) {
+		let in_call = self.state.voice.active.as_ref().is_some_and(|call| {
+			matches!(
+				call.phase,
+				client_core::voice::Phase::Connected | client_core::voice::Phase::Waiting
+			)
+		});
+		let eligible = cfg!(target_os = "windows")
+			&& self.transparency_available
+			&& self.messaging.voice_overlay_enabled
+			&& in_call
+			&& self.window.is_visible() != Some(false)
+			&& !self.tray_window.hidden
+			&& !ctx.input(|input| input.viewport().minimized == Some(true));
+		if !eligible {
+			self.game_voice_overlay.game = None;
+			self.game_voice_overlay.next_poll = None;
+			self.game_voice_overlay.signature.clear();
+			if self.game_voice_overlay.active {
+				self.set_game_voice_overlay(false, ctx);
+			}
+			return;
+		}
+		let now = std::time::Instant::now();
+		if self.game_voice_overlay.next_poll.is_none_or(|at| now >= at) {
+			self.game_voice_overlay.next_poll = Some(now + Duration::from_millis(400));
+			let candidates = self.game_voice_overlay_candidates();
+			let focused = platform::foreground::foreground_executable().and_then(|path| {
+				let normalized = model::registered_games::normalize(&path)?;
+				let file = normalized.rsplit('/').next()?;
+				let known = candidates.iter().any(|candidate| {
+					candidate == &normalized || candidate.rsplit('/').next() == Some(file)
+				});
+				known.then(|| file.to_owned())
+			});
+			if focused != self.game_voice_overlay.game {
+				self.game_voice_overlay.game = focused;
+			}
+		}
+		let should = self.game_voice_overlay.game.is_some();
+		if should != self.game_voice_overlay.active {
+			self.set_game_voice_overlay(should, ctx);
+		}
+		if !self.game_voice_overlay.active {
+			return;
+		}
+		let Some(call) = self.state.voice.active.as_ref() else {
+			return;
+		};
+		let own = self.state.user.as_ref().map(|user| user.id);
+		let mut signature: Vec<_> = self
+			.state
+			.voice
+			.roster
+			.iter()
+			.filter(|entry| entry.channel == call.channel)
+			.take(12)
+			.map(|entry| {
+				let local = Some(entry.participant.user) == own;
+				(
+					entry.participant.user.0,
+					self.messaging
+						.voice_speaking
+						.contains(&entry.participant.user),
+					entry.participant.muted || (local && call.muted),
+					entry.participant.deafened || (local && call.deafened),
+				)
+			})
+			.collect();
+		if let Some(user) = own
+			&& !signature.iter().any(|(id, _, _, _)| *id == user.0)
+		{
+			signature.insert(
+				0,
+				(
+					user.0,
+					self.messaging.voice_speaking.contains(&user),
+					call.muted,
+					call.deafened,
+				),
+			);
+		}
+		if signature != self.game_voice_overlay.signature {
+			self.game_voice_overlay.signature = signature;
+			ctx.request_repaint();
+		}
+		// The ui pass is skipped while the overlay covers the game, so device preferences
+		// changed by hotkeys during a call still need their normal persistence pump.
+		self.save_app_preferences();
+		ctx.request_repaint_after(Duration::from_millis(400));
+	}
+
 	fn sync_window_effects(&mut self) {
 		if !self.transparency_available {
 			return;
 		}
 		let effects = ui::design::window_effects();
-		// The custom Linux title bar keeps alpha for its rounded corners.
-		let transparent = effects_transparent() || self.messaging.uses_custom_title_bar();
+		// The custom Linux title bar keeps alpha for its rounded corners. The in-game overlay
+		// needs alpha too, so only its panel covers the game underneath.
+		let transparent = effects_transparent()
+			|| self.messaging.uses_custom_title_bar()
+			|| self.game_voice_overlay.active;
 		if transparent != self.window_transparent {
 			self.window.set_transparent(transparent);
 			self.window_transparent = transparent;
@@ -6051,7 +6210,7 @@ fn effects_transparent() -> bool {
 }
 impl eframe::App for Desktop {
 	fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
-		if self.window_transparent && effects_transparent() {
+		if self.game_voice_overlay.active || (self.window_transparent && effects_transparent()) {
 			egui::Color32::TRANSPARENT.to_normalized_gamma_f32()
 		} else {
 			// Opaque windows need opaque pixels too, including uncovered panel corners. A
@@ -6087,6 +6246,7 @@ impl eframe::App for Desktop {
 			&& self.app_settings.loaded
 			&& !self.maximize_after_show
 			&& !self.plugin_size.active()
+			&& !self.game_voice_overlay.active
 			&& let Some(viewport) = raw_input.viewports.get(&raw_input.viewport_id)
 			&& viewport.minimized != Some(true)
 			&& viewport.fullscreen != Some(true)
@@ -6125,7 +6285,11 @@ impl eframe::App for Desktop {
 					}
 				}
 			}
-		} else if !self.fixture_only && !self.state.demo && self.app_settings.loaded {
+		} else if !self.fixture_only
+			&& !self.state.demo
+			&& self.app_settings.loaded
+			&& !self.game_voice_overlay.active
+		{
 			// A window that closes or hides before it rests still keeps its last placement.
 			if let Some(geometry) = self.geometry_rest.take_pending() {
 				self.app_settings.current.window_geometry = Some(geometry);
@@ -6176,6 +6340,16 @@ impl eframe::App for Desktop {
 		}
 	}
 	fn on_exit(&mut self) {
+		// Restore the owner's window before process teardown, even if the call never ended.
+		if self.game_voice_overlay.active {
+			self.game_voice_overlay.window.set(&self.window, false);
+			self.game_voice_overlay.active = false;
+			#[cfg(target_os = "windows")]
+			if let Some((x, y)) = self.game_voice_overlay.restore_position.take() {
+				self.window
+					.set_outer_position(winit::dpi::PhysicalPosition::new(x, y));
+			}
+		}
 		diagnostics::record(
 			diagnostics::Category::App,
 			diagnostics::Level::Info,
@@ -6619,6 +6793,7 @@ impl eframe::App for Desktop {
 			self.voice.stop();
 		}
 		self.sync_tray(ctx);
+		self.sync_game_voice_overlay(ctx);
 		if self.state.voice.active.is_some() {
 			// Speaking, notices, remote video, devices, hotkeys and deadlines each wake the UI
 			// themselves; this heartbeat only bounds a missed wake, so a call does not repaint at 20 Hz.
@@ -6653,6 +6828,13 @@ impl eframe::App for Desktop {
 		// Change native hints before drawing, so the clear color and panel alpha
 		// agree for the whole frame. OS calls happen only when an effect changes.
 		self.sync_window_effects();
+		if self.game_voice_overlay.active {
+			// winit may have rewritten the extended style; keep the native overlay bits on the
+			// same HWND. Only the compact panel is drawn: no backdrop, no main interface.
+			self.game_voice_overlay.window.set(&self.window, true);
+			self.messaging.show_game_voice_overlay(&ctx, &self.state);
+			return;
+		}
 		let (close_requested, dropped) = ctx.input_mut(|input| {
 			(
 				input.viewport().close_requested(),

@@ -238,6 +238,19 @@ verification on the affected system.
 
 Device choices, voice keybinds and the owner's mute/deafen intent are device-local. Mute and deafen can be changed while idle, survive restart and apply to the first voice-state packet when the next call is joined. Voice bindings with a modifier use native global registration on supported Windows/macOS/Linux X11 setups and the desktop GlobalShortcuts portal on Wayland. Like Discord, single keys (V by default for Push to Talk), numpad keys and mouse buttons are not registered: on Windows, macOS and X11 a background thread reads the physical key state every 10 ms during a call (30 ms otherwise), so the key still reaches the focused app. It runs only while such a binding exists, watches keyboard keys only while another app is focused, and watches Push to Talk only in push-to-talk mode. macOS asks for Input Monitoring when a push-to-talk call starts, as Discord does (unverified on hardware). On Wayland, single keys stay focused-only. Known limits: on macOS a watched letter is the key at its US position, so it differs from what a non-US layout types there; a modified keypad digit registers as the top-row digit; Windows reading keys while an elevated app is focused is unverified. Missing/denied portal access and unavailable/conflicting registrations fall back to focused input. Use headphones because there is no acoustic echo cancellation. No signing, desktop integration, physical audio or live-compatibility claim follows from compilation alone.
 
+## In-game voice overlay (Windows only)
+
+General settings offer a device-local in-game voice overlay. While a call is active and the
+foreground executable matches a game already detected or registered on this device, the
+existing SereinK window is made topmost, layered, non-activating and click-through, and only a
+compact roster panel is drawn in that same egui pass. There is no second window, no second GPU
+device and no game hook. The window is aligned to the monitor edge while the overlay is on and
+its own placement and style are restored when focus leaves the game or the call ends. Foreground
+identity is read from the OS with a limited query handle; no credentials or other users'
+processes are read. The opt-in requires transparent-window support and game detection; it works
+over windowed and borderless games, but an exclusive-fullscreen game may draw over it. No native
+Windows game-overlay runtime evidence is claimed by this implementation.
+
 Wayland shortcut requests use the [XDG shortcut specification](https://specifications.freedesktop.org/shortcuts/latest/)
 and XKB keysyms (for example `CTRL+SHIFT+m`, `CTRL+1`, and `CTRL+Down`),
 rather than physical key-code names such as `KeyM` or `Digit1`. To check a portal

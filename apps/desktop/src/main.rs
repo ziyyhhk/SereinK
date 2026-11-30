@@ -6033,8 +6033,12 @@ impl Desktop {
 				client_core::voice::Phase::Connected | client_core::voice::Phase::Waiting
 			)
 		});
+		// SereinK: the overlay used to require the transparency preference AND a foreground
+		// executable that matched a registered game. Both are silent no-show traps: the preference
+		// is about the app's own look (the overlay forces transparency itself), and elevated or
+		// unregistered games cannot be identified. The only reliable signal is focus: while a
+		// call is live and SereinK is not the focused window, show the panel.
 		let eligible = cfg!(target_os = "windows")
-			&& self.transparency_available
 			&& self.messaging.voice_overlay_enabled
 			&& in_call
 			&& self.window.is_visible() != Some(false)
@@ -6049,23 +6053,23 @@ impl Desktop {
 			}
 			return;
 		}
+		let mut ours_focused = ctx.input(|input| input.focused);
 		let now = std::time::Instant::now();
-		if self.game_voice_overlay.next_poll.is_none_or(|at| now >= at) {
+		if !ours_focused && self.game_voice_overlay.next_poll.is_none_or(|at| now >= at) {
 			self.game_voice_overlay.next_poll = Some(now + Duration::from_millis(400));
-			let candidates = self.game_voice_overlay_candidates();
-			let focused = platform::foreground::foreground_executable().and_then(|path| {
-				let normalized = model::registered_games::normalize(&path)?;
-				let file = normalized.rsplit('/').next()?;
-				let known = candidates.iter().any(|candidate| {
-					candidate == &normalized || candidate.rsplit('/').next() == Some(file)
+			// WS_EX_NOACTIVATE can leave egui's focus flag false even after the owner alt-tabs
+			// back, so also check which executable owns the foreground window.
+			ours_focused = platform::foreground::foreground_executable()
+				.and_then(|path| {
+					let normalized = model::registered_games::normalize(&path)?;
+					normalized.rsplit('/').next().map(str::to_owned)
+				})
+				.is_some_and(|file| {
+					file.eq_ignore_ascii_case("sereink.exe")
+						|| file.eq_ignore_ascii_case("serein.exe")
 				});
-				known.then(|| file.to_owned())
-			});
-			if focused != self.game_voice_overlay.game {
-				self.game_voice_overlay.game = focused;
-			}
 		}
-		let should = self.game_voice_overlay.game.is_some();
+		let should = !ours_focused;
 		if should != self.game_voice_overlay.active {
 			self.set_game_voice_overlay(should, ctx);
 		}

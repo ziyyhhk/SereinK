@@ -361,6 +361,17 @@ pub async fn run(
 	)
 	.await
 }
+/// One 20 ms remote playout tick. A stalled tick (a long gap since the last one) leaves a
+/// few 20 ms chunks in each speaker's bounded jitter queue. The normal pop drains the
+/// oldest chunk per speaker into playout; the rest follow on the next ticks. Wiping the
+/// mixer on a gap — the previous behaviour — cut every remote speaker at once.
+fn remote_playout_tick(
+	mixer: &mut crate::mixer::Mixer,
+	volumes: &[(u64, u16)],
+) -> (Option<Frame>, bool) {
+	mixer.pop_with_volumes(volumes)
+}
+
 /// Run voice media using a call-scoped identity shared with active Go Live streams.
 #[allow(clippy::too_many_arguments)] // Every media input of one call plus its identity.
 pub async fn run_with_identity(
@@ -740,9 +751,10 @@ async fn run_inner(
 					   timestamp=timestamp.wrapping_add(960);
 					   let mut drops = 0;
 					   if enabled && !control.deafened {
-						   if stalled {mixer.clear();}
+						   // A tick gap only drains the oldest queued chunk per speaker through the
+						   // playout below; wiping every speaker here cut both directions.
 						   let start = metrics.start();
-						   let (frame,remote_audio)=mixer.pop_with_volumes(&control.user_volumes);
+						   let (frame,remote_audio)=remote_playout_tick(&mut mixer,&control.user_volumes);
 		let extra=stream_audio.as_ref().and_then(|aux|stream_playout.next(aux,control.stream_volume,true,stalled));
 		let frame=crate::PlaybackFrame::mix(frame,extra);
 						   metrics.finish(crate::diagnostics::Stage::Mix, start);
@@ -1926,6 +1938,42 @@ mod tests {
 	use super::*;
 	use crate::video_receive::Receivers;
 	use opus2::Decoder;
+
+	#[test]
+	fn long_tick_gap_drains_both_remote_speakers_instead_of_wiping_them() {
+		// While the isolated media thread misses ticks, packets from every speaker pile up
+		// in their bounded jitter queues (an 80 ms gap is about three 20 ms chunks).
+		let mut mixer = crate::mixer::Mixer::default();
+		mixer.announce(1, 11).unwrap();
+		mixer.announce(2, 22).unwrap();
+		let mut encoder = Encoder::new(48_000, Channels::Mono, Application::Voip).unwrap();
+		let mut encoded = [0; 1275];
+		for ssrc in [11, 22] {
+			for chunk in 0..5u16 {
+				let pcm: Frame = std::array::from_fn(|i| {
+					((f32::from(chunk) * 960.0 + i as f32) * 0.03).sin() * 0.2
+				});
+				let len = encoder.encode_float(&pcm, &mut encoded).unwrap();
+				mixer.push(ssrc, chunk, encoded[..len].to_vec());
+			}
+		}
+		// The post-gap ticks drain the queued chunks one per speaker instead of flushing
+		// them. mixer.clear() would have left both speakers silent.
+		let mut played = 0;
+		for _ in 0..4 {
+			played += usize::from(remote_playout_tick(&mut mixer, &[]).0.is_some());
+		}
+		assert!(
+			played >= 2,
+			"a tick gap must not wipe queued speech: {played}"
+		);
+		assert_eq!(
+			mixer.speaking().count(),
+			2,
+			"both speakers must survive the gap"
+		);
+	}
+
 	#[test]
 	fn camera_transition_requests_a_keyframe_despite_the_feedback_throttle() {
 		let frame = |sequence, keyframe| crate::camera_video::Frame {

@@ -19,6 +19,7 @@ pub mod invites;
 mod lossy;
 pub mod messaging_permissions;
 pub mod notifications;
+pub mod oauth2;
 pub mod onboarding;
 pub mod permissions;
 pub mod pins;

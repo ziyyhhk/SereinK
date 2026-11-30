@@ -14,11 +14,37 @@ use windows::{
 		System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoTaskMemFree, CoUninitialize},
 		System::Variant::VARIANT,
 	},
-	core::Interface,
+	core::{GUID, Interface},
 };
 
 const UNAVAILABLE: &str = "Windows hardware video encoding is unavailable";
 const FAILED: &str = "Windows hardware video encoding failed";
+
+fn diagnostics_enabled() -> bool {
+	std::env::var_os("SEREIN_VOICE_DIAGNOSTICS").is_some_and(|value| value == "1")
+}
+
+/// Sets one advisory codec property and records whether the driver accepted it. The result is
+/// returned unchanged, so diagnostics never alter which properties the encoder receives.
+fn codec_set(
+	codec: &ICodecAPI,
+	name: &str,
+	property: &GUID,
+	value: &VARIANT,
+) -> windows::core::Result<()> {
+	// SAFETY: Codec control is called on the encoder's owning worker thread.
+	let result = unsafe { codec.SetValue(property, value) };
+	if diagnostics_enabled() {
+		match &result {
+			Ok(()) => eprintln!("[Serein voice Screen] codec_set {name}=ok"),
+			Err(error) => eprintln!(
+				"[Serein voice Screen] codec_set {name}=err code=0x{:08x}",
+				error.code().0
+			),
+		}
+	}
+	result
+}
 
 struct Runtime(PhantomData<Rc<()>>);
 
@@ -91,31 +117,46 @@ impl Encoder {
 				.map_err(|_| UNAVAILABLE)?;
 			let _ = attributes.SetUINT32(&MF_LOW_LATENCY, 1);
 			let codec: ICodecAPI = transform.cast().map_err(|_| UNAVAILABLE)?;
-			let _ = codec.SetValue(&CODECAPI_AVLowLatencyMode, &VARIANT::from(true));
+			let _ = codec_set(
+				&codec,
+				"low_latency",
+				&CODECAPI_AVLowLatencyMode,
+				&VARIANT::from(true),
+			);
 			// Strict CBR makes AMD's encoder pad every picture to exactly bit_rate / fps with
 			// filler NAL units, so the link runs at the full target even on a still desktop and
 			// the encoder ignores the buffer size, letting each IDR overshoot several times over.
 			// Every keyframe then loses packets, each loss requests another keyframe, and the
 			// pacer spends the stream on IDRs. Peak-constrained VBR sends no filler, leaving
 			// headroom for the keyframes viewers request.
-			let _ = codec.SetValue(
+			let _ = codec_set(
+				&codec,
+				"rate_control",
 				&CODECAPI_AVEncCommonRateControlMode,
 				&VARIANT::from(eAVEncCommonRateControlMode_PeakConstrainedVBR.0 as u32),
 			);
 			let _ = rate(&codec, config.bit_rate);
-			let _ = codec.SetValue(
+			let _ = codec_set(
+				&codec,
+				"buffer_size",
 				&CODECAPI_AVEncCommonBufferSize,
 				&VARIANT::from(buffer_bytes(config.bit_rate)),
 			);
-			let _ = codec.SetValue(
+			let _ = codec_set(
+				&codec,
+				"quality_vs_speed",
 				&CODECAPI_AVEncCommonQualityVsSpeed,
 				&VARIANT::from(QUALITY_VS_SPEED),
 			);
-			let _ = codec.SetValue(
+			let _ = codec_set(
+				&codec,
+				"b_picture_count",
 				&CODECAPI_AVEncMPVDefaultBPictureCount,
 				&VARIANT::from(0_u32),
 			);
-			let _ = codec.SetValue(
+			let _ = codec_set(
+				&codec,
+				"gop_size",
 				&CODECAPI_AVEncMPVGOPSize,
 				&VARIANT::from(config.fps.saturating_mul(keyframe_seconds(config.profile))),
 			);
@@ -217,14 +258,15 @@ impl Encoder {
 	) -> Result<(Vec<u8>, bool), &'static str> {
 		self.wait_for_input()?;
 		if force_keyframe {
-			// SAFETY: Codec control is called on the owning worker before this input sample.
-			unsafe {
-				self.codec
-					// Microsoft specifies ULONG (VT_UI4), not VARIANT_BOOL. A rejected
-					// command otherwise silently sends camera and screen share to software.
-					.SetValue(&CODECAPI_AVEncVideoForceKeyFrame, &force_keyframe_value())
-					.map_err(|_| FAILED)?;
-			}
+			// Microsoft specifies ULONG (VT_UI4), not VARIANT_BOOL. A rejected command
+			// otherwise silently sends camera and screen share to software.
+			codec_set(
+				&self.codec,
+				"force_keyframe",
+				&CODECAPI_AVEncVideoForceKeyFrame,
+				&force_keyframe_value(),
+			)
+			.map_err(|_| FAILED)?;
 		}
 		// SAFETY: The allocation is exactly the validated NV12 size; Lock is balanced by Unlock.
 		unsafe {
@@ -375,14 +417,19 @@ fn buffer_bytes(bitrate: u32) -> u32 {
 /// 1.5x: the mean still follows congestion, while reopening for the peak alone would cost an
 /// IDR per rate change. AMD's MFT accepts a live peak and reads it back.
 unsafe fn rate(codec: &ICodecAPI, bitrate: u32) -> windows::core::Result<()> {
-	unsafe {
-		codec.SetValue(&CODECAPI_AVEncCommonMeanBitRate, &VARIANT::from(bitrate))?;
-		let _ = codec.SetValue(
-			&CODECAPI_AVEncCommonMaxBitRate,
-			&VARIANT::from(peak_bits(bitrate)),
-		);
-		Ok(())
-	}
+	codec_set(
+		codec,
+		"mean_bitrate",
+		&CODECAPI_AVEncCommonMeanBitRate,
+		&VARIANT::from(bitrate),
+	)?;
+	let _ = codec_set(
+		codec,
+		"max_bitrate",
+		&CODECAPI_AVEncCommonMaxBitRate,
+		&VARIANT::from(peak_bits(bitrate)),
+	);
+	Ok(())
 }
 
 fn force_keyframe_value() -> VARIANT {

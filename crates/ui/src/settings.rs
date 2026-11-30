@@ -30,7 +30,7 @@ pub(super) struct Settings {
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum Page {
 	Account,
-	/// Read-only pointer to the app authorizations Discord manages on its own site.
+	/// Read-only list of this account's app authorizations; revocation stays on discord.com.
 	AuthorizedApps,
 	Profile,
 	General,
@@ -595,7 +595,9 @@ impl MessagingUi {
 									}
 									Page::LanguageTime => self.language_time_settings(ui),
 									Page::Account => self.account_page(ui, state),
-									Page::AuthorizedApps => self.authorized_apps_page(ui),
+									Page::AuthorizedApps => {
+										self.authorized_apps_page(ui, state, commands)
+									}
 									Page::Profile => self.settings.editor.show(
 										ui,
 										state,
@@ -1475,10 +1477,16 @@ impl MessagingUi {
 		self.registered_games_settings(ui, state.demo);
 	}
 
-	/// Read-only pointer to Discord's Authorized Apps screen. SereinK has no OAuth grant model,
-	/// so it neither caches nor manages app authorizations and offers no revoke control here.
-	fn authorized_apps_page(&self, ui: &mut egui::Ui) {
+	/// Read-only list of this account's authorizations from an unofficial, live-unverified
+	/// endpoint. Revocation stays on discord.com; SereinK never sends a revoke request.
+	fn authorized_apps_page(
+		&mut self,
+		ui: &mut egui::Ui,
+		state: &mut State,
+		commands: &mut Vec<client_core::Command>,
+	) {
 		let language = self.language;
+		let colors = design::palette(ui);
 		const URL: &str = "https://discord.com/settings/authorized-apps";
 		design::group(
 			ui,
@@ -1486,13 +1494,70 @@ impl MessagingUi {
 			|ui| {
 				design::hint(
 					ui,
-					&language.text("settings-authorized-apps-page-not-managed"),
+					&language.text("settings-authorized-apps-page-unofficial"),
 				);
+				design::row(
+					ui,
+					"settings-authorized-apps-page-list",
+					Some("settings-authorized-apps-page-list-description"),
+					|ui| {
+						if design::button(
+							ui,
+							&language.text("settings-authorized-apps-page-refresh"),
+							design::ButtonKind::Outline,
+						)
+						.on_hover_text(&language.text("settings-authorized-apps-page-refresh-hint"))
+						.clicked()
+						{
+							if let Some(command) = state.request_authorized_apps() {
+								commands.push(command);
+							}
+						}
+					},
+				);
+				if let Some(error) = state.authorized_apps.error {
+					design::hint(ui, error.label());
+				}
+				if state.authorized_apps.pending && state.authorized_apps.items.is_empty() {
+					design::hint(ui, &language.text("settings-authorized-apps-page-loading"));
+				} else if state.authorized_apps.items.is_empty() {
+					design::hint(ui, &language.text("settings-authorized-apps-page-empty"));
+				} else {
+					for app in &state.authorized_apps.items {
+						design::card(ui, |ui| {
+							ui.add(
+								egui::Label::new(
+									design::semibold(ui, app.name.clone(), 15.0)
+										.color(colors.text_strong),
+								)
+								.wrap(),
+							);
+							if !app.description.is_empty() {
+								ui.add(
+									egui::Label::new(
+										RichText::new(app.description.clone())
+											.size(13.0)
+											.color(colors.muted),
+									)
+									.wrap(),
+								);
+							}
+							ui.add(
+								egui::Label::new(
+									RichText::new(app.scopes.join(", "))
+										.size(13.0)
+										.color(colors.muted),
+								)
+								.wrap(),
+							);
+						});
+					}
+				}
 				design::card_divider(ui);
 				design::row(
 					ui,
-					&language.text("settings-authorized-apps-page-open"),
-					Some(&language.text("settings-authorized-apps-page-open-description")),
+					"settings-authorized-apps-page-open",
+					Some("settings-authorized-apps-page-open-description"),
 					|ui| {
 						let label = language.text("settings-authorized-apps-page-open-action");
 						if design::button(ui, &label, design::ButtonKind::Outline)

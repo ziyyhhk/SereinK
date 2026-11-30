@@ -3396,7 +3396,7 @@ settings-account-page-signed-in-with-your-discord-account = Discord hesabınızl
 # Context: authorized_apps_page
 settings-authorized-apps-page-heading = Yetkili uygulamalar
 # Context: authorized_apps_page
-settings-authorized-apps-page-not-managed = SereinK uygulama yetkilerini önbelleğe almaz veya yönetmez. Burada uygulama listesi ya da iptal etme denetimi yoktur.
+settings-authorized-apps-page-not-managed = SereinK bu listeyi okur, ancak uygulama yetkilendirmelerini burada yönetmez veya iptal etmez.
 # Context: authorized_apps_page
 settings-authorized-apps-page-open = Yetkili uygulamaları yönet
 # Context: authorized_apps_page
@@ -3405,6 +3405,20 @@ settings-authorized-apps-page-open-description = Discord web sitesindeki Yetkili
 settings-authorized-apps-page-open-action = Discord'da aç
 # Context: authorized_apps_page
 settings-authorized-apps-page-unverified = discord.com için doğrulanmamış kolaylık bağlantısı. Giriş, uygulama izinleri ve iptal işlemleri Discord tarafından yönetilir; SereinK bunları kontrol etmez veya değiştirmez.
+# Context: authorized_apps_page
+settings-authorized-apps-page-list = Uygulama yetkilendirmeleri
+# Context: authorized_apps_page
+settings-authorized-apps-page-list-description = Uygulama başına bir kayıt. Yalnızca en son yetkilendirme gösterilir; SereinK burada iptal edemez.
+# Context: authorized_apps_page
+settings-authorized-apps-page-refresh = Yenile
+# Context: authorized_apps_page
+settings-authorized-apps-page-refresh-hint = Kayıtlı oturumla yetkilendirme listesini yeniden okur.
+# Context: authorized_apps_page
+settings-authorized-apps-page-unofficial = Resmî değil, canlı olarak doğrulanmadı: normal hesaplar için belgelenmemiş bir rotayı okur. Hiçbir şey dönmezse uygulamaları discord.com'da yönetin.
+# Context: authorized_apps_page
+settings-authorized-apps-page-loading = Yetkilendirmeler yükleniyor…
+# Context: authorized_apps_page
+settings-authorized-apps-page-empty = Gösterilecek yetkilendirme yok. Listeyi yüklemek veya yenilemek için Yenile'ye basın.
 # Context: activity_settings
 settings-activity-settings-detect-running-games-and-ask-discord-to-share-them-as = Çalışan oyunları tespit edin ve Discord'dan bunları etkinlik olarak paylaşmasını isteyin.
 # Context: activity_settings

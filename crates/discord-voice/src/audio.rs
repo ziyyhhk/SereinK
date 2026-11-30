@@ -165,11 +165,11 @@ impl Gate {
 			&& !self.stopped.load(Ordering::Acquire)
 	}
 }
-/// SereinK: keep the thread feeding the sound card ahead of UI and encoder work. A 20 ms
-/// CPAL callback cannot wait behind a repaint or a WGC capture without dropping audio.
+/// SereinK: keep every media thread ahead of UI and encoder work. A 20 ms CPAL callback
+/// or voice tick cannot wait behind a repaint or a WGC capture without dropping audio.
 #[cfg(target_os = "windows")]
 #[allow(unsafe_code)]
-fn boost_audio_thread() {
+pub(crate) fn boost_thread_priority() {
 	use windows::Win32::System::Threading::{
 		GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL,
 	};
@@ -180,7 +180,7 @@ fn boost_audio_thread() {
 }
 
 #[cfg(not(target_os = "windows"))]
-fn boost_audio_thread() {}
+pub(crate) fn boost_thread_priority() {}
 
 pub struct Audio {
 	pub gate: Arc<Gate>,
@@ -229,7 +229,7 @@ impl Audio {
 		let thread = std::thread::Builder::new()
 			.name("voice-audio".into())
 			.spawn(move || {
-				boost_audio_thread();
+				boost_thread_priority();
 				let mut metrics = Metrics::new(Scope::Audio);
 				let mut streams: Option<(u64, Streams)> = None;
 				let mut echo = echo::Echo::new();

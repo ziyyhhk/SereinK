@@ -3455,7 +3455,7 @@ settings-account-page-signed-in-with-your-discord-account = Discord 계정으로
 # Context: authorized_apps_page
 settings-authorized-apps-page-heading = 승인된 앱
 # Context: authorized_apps_page
-settings-authorized-apps-page-not-managed = SereinK은 앱 승인 정보를 캐시하거나 관리하지 않습니다. 여기에는 앱 목록이나 승인 취소 기능이 없습니다.
+settings-authorized-apps-page-not-managed = SereinK는 이 목록을 읽지만 여기서 앱 권한을 관리하거나 취소하지 않습니다.
 # Context: authorized_apps_page
 settings-authorized-apps-page-open = 승인된 앱 관리
 # Context: authorized_apps_page
@@ -3464,6 +3464,20 @@ settings-authorized-apps-page-open-description = Discord 웹사이트의 승인�
 settings-authorized-apps-page-open-action = Discord에서 열기
 # Context: authorized_apps_page
 settings-authorized-apps-page-unverified = discord.com으로 가는 검증되지 않은 편의 링크입니다. 로그인, 앱 권한 및 취소는 Discord에서 처리하며 SereinK은 확인하거나 변경하지 않습니다.
+# Context: authorized_apps_page
+settings-authorized-apps-page-list = 앱 권한 부여
+# Context: authorized_apps_page
+settings-authorized-apps-page-list-description = 앱마다 한 항목. 가장 최근 권한 부여만 표시됩니다. SereinK에서는 취소할 수 없습니다.
+# Context: authorized_apps_page
+settings-authorized-apps-page-refresh = 새로 고침
+# Context: authorized_apps_page
+settings-authorized-apps-page-refresh-hint = 저장된 세션으로 권한 부여 목록을 다시 읽습니다.
+# Context: authorized_apps_page
+settings-authorized-apps-page-unofficial = 비공식, 실시간 검증되지 않음: 일반 계정용 문서화되지 않은 경로를 읽습니다. 아무것도 반환되지 않으면 discord.com에서 앱을 관리하세요.
+# Context: authorized_apps_page
+settings-authorized-apps-page-loading = 권한 부여를 불러오는 중…
+# Context: authorized_apps_page
+settings-authorized-apps-page-empty = 표시할 권한 부여가 없습니다. 새로 고침을 눌러 목록을 불러오거나 갱신하세요.
 # Context: activity_settings
 settings-activity-settings-detect-running-games-and-ask-discord-to-share-them-as = 실행 중인 게임을 감지하고 Discord에 활동 공유를 요청합니다.
 # Context: activity_settings

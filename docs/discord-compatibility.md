@@ -1,5 +1,18 @@
 # Discord compatibility — checked 2026-09-10
 
+## Authorized apps list — November 30, 2026
+
+The Authorized Apps settings page reads the signed-in account's own authorizations with
+`GET /oauth2/tokens` and the saved session token. The route and response shape are **unofficial**
+(documented by discord-userdoccers at `docs.discord.food/topics/oauth2` and implemented as
+`get_oauth2_tokens()` in discord.py-self) and **live-unverified**: no live Discord session was
+used to confirm them, and fixtures are not service-compatibility evidence. Only the most recent
+authorization per application is expected in the answer. The decoder never reads or retains
+`access_token`/`refresh_token`, caps the response at 1 MiB and the list at 100 items with
+per-field bounds, and skips malformed entries. Revocation is deliberately out of scope: the page
+keeps a link to discord.com for that and sends no DELETE request. An ordinary read failure keeps
+the session and offers a retry.
+
 ## Local Rich Presence clients — November 28, 2026
 
 The opt-in Game Activity listener is a **local, unofficial compatibility surface**, not a

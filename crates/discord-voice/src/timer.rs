@@ -101,6 +101,10 @@ where
 	std::thread::Builder::new()
 		.name(name.into())
 		.spawn(move || {
+			// The isolated runtime needs the same priority as voice-audio: a 20 ms tick
+			// stranded on an efficiency core misses its deadline and stalls capture and
+			// playout together. No-op on non-Windows platforms.
+			crate::audio::boost_thread_priority();
 			let _resolution = Resolution::acquire();
 			let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
 				.enable_all()

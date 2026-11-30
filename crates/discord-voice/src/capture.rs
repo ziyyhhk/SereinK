@@ -24,12 +24,25 @@ impl CapturePacer {
 	}
 
 	pub fn next(&mut self, input: &Receiver<Frame>, enabled: bool, stalled: bool) -> Option<Frame> {
-		if !enabled || stalled {
+		if !enabled {
+			// Mute, deafen and security gates still drop the whole partial batch.
 			self.pending = None;
 			for _ in 0..8 {
 				if input.try_recv().is_err() {
 					break;
 				}
+			}
+			return None;
+		}
+		if stalled {
+			// A missed tick drops only the stale backlog. Keep the newest frame: each
+			// received frame overwrites `pending`, so the older lookahead is discarded and
+			// the next tick sends recent speech instead of extending the cutout.
+			for _ in 0..8 {
+				let Ok(frame) = input.try_recv() else {
+					break;
+				};
+				self.pending = Some(frame);
 			}
 			return None;
 		}

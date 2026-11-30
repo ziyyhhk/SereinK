@@ -141,6 +141,8 @@ pub enum Command {
 	GuildCounts {
 		guild: Id,
 	},
+	/// One bounded read of this account's authorizations (unofficial, live-unverified).
+	AuthorizedApps,
 	GroupAction {
 		action: group_actions::Action,
 		request: u64,
@@ -541,6 +543,11 @@ pub enum Event {
 		result: Result<Id, auth::Failure>,
 	},
 	GuildFolders(Result<model::guild_folders::Settings, auth::Failure>),
+	/// Read-only authorization list for the signed-in account. An ordinary failure keeps the
+	/// session; only a failure that already ends the session is forwarded to `fail`.
+	AuthorizedApps {
+		result: Result<Vec<model::oauth2::AuthorizedApp>, auth::Failure>,
+	},
 	/// Guild counts from a decoded member-list update or the bounded profile read. Both
 	/// numbers stay optional so an unavailable count is never replaced with a guess.
 	GuildCounts {
@@ -883,6 +890,63 @@ impl GuildCounts {
 	}
 }
 
+/// Bounded, session-local cache for the Authorized Apps settings page. The list is read-only:
+/// revocation stays on discord.com and no token string is ever held here.
+#[derive(Default)]
+pub struct AuthorizedApps {
+	pub items: Vec<model::oauth2::AuthorizedApp>,
+	pub pending: bool,
+	pub error: Option<auth::Failure>,
+}
+
+impl State {
+	/// One explicit refresh; the offline preview and signed-out sessions stay offline.
+	pub fn request_authorized_apps(&mut self) -> Option<Command> {
+		if self.authorized_apps.pending {
+			return None;
+		}
+		if self.demo || self.auth != auth::AuthState::Authenticated {
+			self.authorized_apps.error =
+				Some(auth::Failure::ProtocolAt("Sign in to view authorized apps"));
+			return None;
+		}
+		self.authorized_apps.error = None;
+		self.authorized_apps.pending = true;
+		Some(Command::AuthorizedApps)
+	}
+
+	pub fn apply_authorized_apps(
+		&mut self,
+		result: Result<Vec<model::oauth2::AuthorizedApp>, auth::Failure>,
+	) {
+		if !self.authorized_apps.pending {
+			return;
+		}
+		self.authorized_apps.pending = false;
+		match result {
+			Ok(mut items) => {
+				model::oauth2::sanitize(&mut items);
+				self.authorized_apps.items = items;
+				self.authorized_apps.error = None;
+			}
+			Err(failure) => {
+				self.authorized_apps.error = Some(failure);
+				// A refused or unavailable list is not a reason to drop the whole session.
+				if failure.ends_session() && failure != auth::Failure::Capacity {
+					self.fail(failure);
+				}
+			}
+		}
+	}
+
+	pub(crate) fn invalidate_authorized_apps(&mut self, failure: Option<auth::Failure>) {
+		self.authorized_apps = AuthorizedApps {
+			error: failure,
+			..AuthorizedApps::default()
+		};
+	}
+}
+
 pub struct State {
 	/// The signed-in account's Discord `premium_type`; 0 until READY reports one.
 	pub premium_type: u8,
@@ -891,6 +955,7 @@ pub struct State {
 	pub application_commands: application_commands::Catalog,
 	pub game_mentions: game_mentions::Catalog,
 	pub messaging_permissions: messaging_permissions::Settings,
+	pub authorized_apps: AuthorizedApps,
 	pub guild_folders: Option<model::guild_folders::Settings>,
 	pub folders_pending: bool,
 	pub folders_error: Option<&'static str>,
@@ -1146,6 +1211,7 @@ impl Default for State {
 			interactions: Default::default(),
 			application_commands: Default::default(),
 			messaging_permissions: Default::default(),
+			authorized_apps: AuthorizedApps::default(),
 			guild_folders: None,
 			folders_pending: false,
 			folders_error: None,
@@ -2338,6 +2404,12 @@ impl State {
 				self.stickers.error = Some("Sticker packs were not queued; try again");
 				return;
 			}
+			Command::AuthorizedApps => {
+				self.apply_authorized_apps(Err(auth::Failure::ProtocolAt(
+					"Authorized apps were not queued; try again",
+				)));
+				return;
+			}
 			Command::Sticker(_) => {
 				self.stickers.detail_loading = None;
 				self.stickers.detail_error = Some("Sticker details were not queued; try again");
@@ -2914,6 +2986,7 @@ impl State {
 			self.application_commands.clear();
 			self.local_game_activity = Default::default();
 			self.invalidate_messaging_permissions(None);
+			self.invalidate_authorized_apps(None);
 			self.interrupt_own_profile();
 		}
 		if let Event::Typing(signal) = &envelope.event {
@@ -3280,6 +3353,10 @@ impl State {
 			Event::NotificationPreferences(event) => self.apply_notification_preferences(event),
 			Event::MessagingPermissions { request, result } => {
 				self.apply_messaging_permissions(request, result);
+				Ok(())
+			}
+			Event::AuthorizedApps { result } => {
+				self.apply_authorized_apps(result);
 				Ok(())
 			}
 			Event::UserAction(event) => {
@@ -4548,6 +4625,7 @@ impl State {
 			self.interrupt_stickers();
 			self.interrupt_gif_favorites();
 			self.invalidate_messaging_permissions(Some(failure));
+			self.invalidate_authorized_apps(Some(failure));
 			self.interrupt_own_profile();
 			self.interrupt_badge_settings();
 			self.local_game_activity = Default::default();
@@ -4676,6 +4754,13 @@ impl Event {
 				Self::MessagingPermissions { result, .. } => result
 					.as_ref()
 					.map_or(0, model::messaging_permissions::Snapshot::bytes),
+				Self::AuthorizedApps { result } => result.as_ref().map_or(0, |apps| {
+					apps.capacity() * size_of::<model::oauth2::AuthorizedApp>()
+						+ apps
+							.iter()
+							.map(model::oauth2::AuthorizedApp::heap_bytes)
+							.sum::<usize>()
+				}),
 				Self::InviteChallenge { challenge, .. } => challenge.bytes(),
 				Self::GroupAction(group_actions::Event::Written {
 					result: Ok(Some(patch)),
@@ -6549,6 +6634,52 @@ mod tests {
 			generation: state.generation,
 			event,
 		});
+	}
+	#[test]
+	fn authorized_apps_ignore_late_results_and_keep_the_session_on_read_failures() {
+		let mut state = State {
+			auth: auth::AuthState::Authenticated,
+			..State::default()
+		};
+		let app = model::oauth2::AuthorizedApp {
+			id: Id(7),
+			name: "Synthetic".into(),
+			description: String::new(),
+			scopes: vec!["identify".into()],
+			icon: None,
+		};
+		// A response with no outstanding request is stale and leaves the cache untouched.
+		apply(
+			&mut state,
+			Event::AuthorizedApps {
+				result: Ok(vec![app.clone()]),
+			},
+		);
+		assert!(state.authorized_apps.items.is_empty());
+		assert!(matches!(
+			state.request_authorized_apps(),
+			Some(Command::AuthorizedApps)
+		));
+		assert!(state.request_authorized_apps().is_none());
+		apply(
+			&mut state,
+			Event::AuthorizedApps {
+				result: Ok(vec![app.clone(), app]),
+			},
+		);
+		assert_eq!(state.authorized_apps.items.len(), 1);
+		assert!(!state.authorized_apps.pending);
+		// A refused or undecodable list is an ordinary failure, not a session failure.
+		assert!(state.request_authorized_apps().is_some());
+		apply(
+			&mut state,
+			Event::AuthorizedApps {
+				result: Err(auth::Failure::Forbidden),
+			},
+		);
+		assert_eq!(state.auth, auth::AuthState::Authenticated);
+		assert!(state.authorized_apps.error.is_some());
+		assert!(state.request_authorized_apps().is_some());
 	}
 	#[test]
 	fn guild_counts_only_cache_reported_numbers_and_stay_bounded() {

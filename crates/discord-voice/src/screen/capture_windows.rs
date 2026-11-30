@@ -104,14 +104,21 @@ struct Flags {
 	interval: Duration,
 }
 
-struct Handler(Flags);
+struct Handler {
+	flags: Flags,
+	/// Reused by windows-capture when it strips the staging texture's row padding.
+	scratch: Vec<u8>,
+}
 
 impl GraphicsCaptureApiHandler for Handler {
 	type Flags = Flags;
 	type Error = &'static str;
 
 	fn new(context: Context<Self::Flags>) -> Result<Self, Self::Error> {
-		Ok(Self(context.flags))
+		Ok(Self {
+			flags: context.flags,
+			scratch: Vec::new(),
+		})
 	}
 
 	fn on_frame_arrived(
@@ -119,25 +126,27 @@ impl GraphicsCaptureApiHandler for Handler {
 		frame: &mut Frame,
 		control: InternalCaptureControl,
 	) -> Result<(), Self::Error> {
-		if self.0.stop.load(Ordering::Acquire) {
+		if self.flags.stop.load(Ordering::Acquire) {
 			control.stop();
 			return Ok(());
 		}
 		let now = Instant::now();
-		if now + Duration::from_millis(2) < self.0.next_frame
-			|| self.0.pending.swap(true, Ordering::AcqRel)
+		if now + Duration::from_millis(2) < self.flags.next_frame
+			|| self.flags.frames.capacity() == 0
+			|| self.flags.pending.swap(true, Ordering::AcqRel)
 		{
 			return Ok(());
 		}
-		self.0.next_frame = (self.0.next_frame + self.0.interval).max(now + self.0.interval / 2);
+		self.flags.next_frame =
+			(self.flags.next_frame + self.flags.interval).max(now + self.flags.interval / 2);
 		let (width, height) = (frame.width(), frame.height());
 		let Some(row_bytes) = (width as usize).checked_mul(4) else {
-			self.0.stop.store(true, Ordering::Release);
+			self.flags.stop.store(true, Ordering::Release);
 			control.stop();
 			return Err("Captured frame dimensions are invalid");
 		};
 		let Some(data_len) = row_bytes.checked_mul(height as usize) else {
-			self.0.stop.store(true, Ordering::Release);
+			self.flags.stop.store(true, Ordering::Release);
 			control.stop();
 			return Err("Captured frame dimensions are invalid");
 		};
@@ -147,34 +156,34 @@ impl GraphicsCaptureApiHandler for Handler {
 			|| height > MAX_FRAME_HEIGHT
 			|| data_len > MAX_RAW_BYTES
 		{
-			self.0.stop.store(true, Ordering::Release);
+			self.flags.stop.store(true, Ordering::Release);
 			control.stop();
 			return Err("Captured frame exceeds the 4K limit");
 		}
 		let mut buffer = frame.buffer().map_err(|_| {
-			self.0.stop.store(true, Ordering::Release);
+			self.flags.stop.store(true, Ordering::Release);
 			"Captured frame could not be read"
 		})?;
 		let stride = buffer.row_pitch() as usize;
 		let Some(source_len) = stride.checked_mul(height as usize) else {
-			self.0.stop.store(true, Ordering::Release);
+			self.flags.stop.store(true, Ordering::Release);
 			return Err("Captured frame stride is invalid");
 		};
 		if stride < row_bytes || source_len > MAX_RAW_BYTES {
-			self.0.stop.store(true, Ordering::Release);
+			self.flags.stop.store(true, Ordering::Release);
 			return Err("Captured frame stride exceeds the 4K limit");
 		}
-		let source = buffer.as_raw_buffer();
-		if source.len() < source_len {
-			self.0.stop.store(true, Ordering::Release);
+		if buffer.as_raw_buffer().len() < source_len {
+			self.flags.stop.store(true, Ordering::Release);
 			return Err("Captured frame buffer is incomplete");
 		}
+		// Strip row padding into the pooled scratch buffer, then copy only the packed picture
+		// into the frame handed to the encoder. The scratch allocation is reused every frame.
+		let packed = buffer.as_nopadding_buffer(&mut self.scratch);
 		let mut data = Vec::with_capacity(data_len);
-		for row in source[..source_len].chunks_exact(stride) {
-			data.extend_from_slice(&row[..row_bytes]);
-		}
+		data.extend_from_slice(packed);
 		if self
-			.0
+			.flags
 			.frames
 			.try_send(RawFrame {
 				width,
@@ -184,13 +193,13 @@ impl GraphicsCaptureApiHandler for Handler {
 			})
 			.is_err()
 		{
-			self.0.pending.store(false, Ordering::Release);
+			self.flags.pending.store(false, Ordering::Release);
 		}
 		Ok(())
 	}
 
 	fn on_closed(&mut self) -> Result<(), Self::Error> {
-		self.0.stop.store(true, Ordering::Release);
+		self.flags.stop.store(true, Ordering::Release);
 		Ok(())
 	}
 }

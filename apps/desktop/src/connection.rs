@@ -907,11 +907,11 @@ impl Connection {
                                 })));
                                 continue;
                             }
-                            // SereinK: a hover-triggered guild count read is a GET, not a write.
-                            // Without this branch it fell through to the single sequential
-                            // write queue and could hold its mutex (and rate-limit waits) in
-                            // front of the owner's next message send.
-                            if matches!(command, Command::GuildCounts { .. }) {
+                            // SereinK: reads must not sit behind message writes. Both the hover
+                            // profile GET and the Authorized Apps list are bounded GETs; without
+                            // this branch they could hold the write queue's mutex (and its
+                            // rate-limit waits) in front of the owner's next send.
+                            if matches!(command, Command::GuildCounts { .. } | Command::AuthorizedApps) {
                                 let api = api.clone();
                                 let emit = emit.clone();
                                 let wake = wake.clone();

@@ -18,6 +18,7 @@ mod interactions;
 pub mod login;
 mod message_options;
 mod messaging_permissions;
+mod oauth2;
 mod onboarding;
 mod profile_edit;
 mod restrictions;
@@ -1455,6 +1456,9 @@ impl DiscordApi {
 					online: counts.map(|(_, online)| online),
 				}
 			}
+			Command::AuthorizedApps => Event::AuthorizedApps {
+				result: self.authorized_apps().await,
+			},
 			Command::ChannelAction {
 				guild,
 				channel,

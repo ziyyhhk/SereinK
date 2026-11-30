@@ -3395,7 +3395,7 @@ settings-account-page-signed-in-with-your-discord-account = Connectez-vous avec 
 # Context: authorized_apps_page
 settings-authorized-apps-page-heading = Applications autorisées
 # Context: authorized_apps_page
-settings-authorized-apps-page-not-managed = SereinK ne met pas en cache et ne gère pas les autorisations d'applications. Aucune liste d'applications ni révocation n'est proposée ici.
+settings-authorized-apps-page-not-managed = SereinK lit cette liste mais ne gère ni ne révoque les autorisations d'applications ici.
 # Context: authorized_apps_page
 settings-authorized-apps-page-open = Gérer les applications autorisées
 # Context: authorized_apps_page
@@ -3404,6 +3404,20 @@ settings-authorized-apps-page-open-description = Ouvre votre écran des applicat
 settings-authorized-apps-page-open-action = Ouvrir dans Discord
 # Context: authorized_apps_page
 settings-authorized-apps-page-unverified = Lien pratique non vérifié vers discord.com. Discord gère la connexion, les autorisations et la révocation ; SereinK ne les vérifie ni ne les modifie.
+# Context: authorized_apps_page
+settings-authorized-apps-page-list = Autorisations d'applications
+# Context: authorized_apps_page
+settings-authorized-apps-page-list-description = Une entrée par application. Seule l'autorisation la plus récente est affichée ; SereinK ne peut pas révoquer ici.
+# Context: authorized_apps_page
+settings-authorized-apps-page-refresh = Actualiser
+# Context: authorized_apps_page
+settings-authorized-apps-page-refresh-hint = Relit la liste des autorisations avec la session enregistrée.
+# Context: authorized_apps_page
+settings-authorized-apps-page-unofficial = Non officiel, non vérifié en direct : lit une route non documentée pour les comptes classiques. Si rien n'est renvoyé, gérez les applications sur discord.com.
+# Context: authorized_apps_page
+settings-authorized-apps-page-loading = Chargement des autorisations…
+# Context: authorized_apps_page
+settings-authorized-apps-page-empty = Aucune autorisation à afficher. Utilisez Actualiser pour charger ou mettre à jour la liste.
 # Context: activity_settings
 settings-activity-settings-detect-running-games-and-ask-discord-to-share-them-as = Détectez les jeux en cours et demandez à Discord de les partager en tant qu'activité.
 # Context: activity_settings

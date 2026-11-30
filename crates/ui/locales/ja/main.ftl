@@ -3396,7 +3396,7 @@ settings-account-page-signed-in-with-your-discord-account = Discord アカウン
 # Context: authorized_apps_page
 settings-authorized-apps-page-heading = 承認済みアプリ
 # Context: authorized_apps_page
-settings-authorized-apps-page-not-managed = SereinK はアプリの承認をキャッシュも管理も行いません。アプリの一覧や取り消し操作はここにはありません。
+settings-authorized-apps-page-not-managed = SereinK はこの一覧を読み取りますが、ここでアプリの認可を管理・取り消しはしません。
 # Context: authorized_apps_page
 settings-authorized-apps-page-open = 承認済みアプリを管理
 # Context: authorized_apps_page
@@ -3405,6 +3405,20 @@ settings-authorized-apps-page-open-description = Discord ウェブサイトの�
 settings-authorized-apps-page-open-action = Discord で開く
 # Context: authorized_apps_page
 settings-authorized-apps-page-unverified = discord.com への未確認の便利リンクです。ログイン、アプリの権限、取り消しは Discord が処理し、SereinK は確認も変更も行いません。
+# Context: authorized_apps_page
+settings-authorized-apps-page-list = アプリの認可
+# Context: authorized_apps_page
+settings-authorized-apps-page-list-description = アプリごとに 1 件。最新の認可のみ表示されます。SereinK では取り消せません。
+# Context: authorized_apps_page
+settings-authorized-apps-page-refresh = 更新
+# Context: authorized_apps_page
+settings-authorized-apps-page-refresh-hint = 保存されたセッションで認可一覧を再度読み取ります。
+# Context: authorized_apps_page
+settings-authorized-apps-page-unofficial = 非公式・実稼働未確認: 通常アカウント向けの未文書化ルートを読み取ります。何も返されない場合は discord.com でアプリを管理してください。
+# Context: authorized_apps_page
+settings-authorized-apps-page-loading = 認可を読み込み中…
+# Context: authorized_apps_page
+settings-authorized-apps-page-empty = 表示する認可はありません。[更新] で読み込みまたは更新してください。
 # Context: activity_settings
 settings-activity-settings-detect-running-games-and-ask-discord-to-share-them-as = 実行中のゲームを検出し、アクティビティとして共有するように Discord に依頼します。
 # Context: activity_settings

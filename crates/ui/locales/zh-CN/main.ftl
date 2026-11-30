@@ -3426,7 +3426,7 @@ settings-account-page-signed-in-with-your-discord-account = 已用你的 Discord
 # Context: authorized_apps_page
 settings-authorized-apps-page-heading = 已授权的应用程序
 # Context: authorized_apps_page
-settings-authorized-apps-page-not-managed = SereinK 不会缓存或管理应用授权。这里没有应用列表，也没有撤销授权的控制项。
+settings-authorized-apps-page-not-managed = SereinK 读取此列表，但不在此管理或撤销应用授权。
 # Context: authorized_apps_page
 settings-authorized-apps-page-open = 管理已授权的应用程序
 # Context: authorized_apps_page
@@ -3435,6 +3435,20 @@ settings-authorized-apps-page-open-description = 在 Discord 网站上打开“�
 settings-authorized-apps-page-open-action = 在 Discord 中打开
 # Context: authorized_apps_page
 settings-authorized-apps-page-unverified = 指向 discord.com 的未验证便捷链接。登录、应用权限与撤销均由 Discord 处理；SereinK 不会检查或更改它们。
+# Context: authorized_apps_page
+settings-authorized-apps-page-list = 应用授权
+# Context: authorized_apps_page
+settings-authorized-apps-page-list-description = 每个应用一项。仅显示最近一次授权；SereinK 无法在此撤销。
+# Context: authorized_apps_page
+settings-authorized-apps-page-refresh = 刷新
+# Context: authorized_apps_page
+settings-authorized-apps-page-refresh-hint = 使用已保存的会话重新读取授权列表。
+# Context: authorized_apps_page
+settings-authorized-apps-page-unofficial = 非官方，未经实际验证：读取未文档化的普通账号接口。若无返回，请在 discord.com 管理应用。
+# Context: authorized_apps_page
+settings-authorized-apps-page-loading = 正在加载授权…
+# Context: authorized_apps_page
+settings-authorized-apps-page-empty = 没有可显示的授权。点击“刷新”以加载或更新列表。
 # Context: activity_settings
 settings-activity-settings-detect-running-games-and-ask-discord-to-share-them-as = 检测运行中的游戏，并请 Discord 把它们分享为活动。
 # Context: activity_settings

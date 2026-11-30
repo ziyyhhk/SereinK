@@ -3502,7 +3502,7 @@ settings-account-page-signed-in-with-your-discord-account = Đã đăng nhập b
 # Context: authorized_apps_page
 settings-authorized-apps-page-heading = Ứng dụng được ủy quyền
 # Context: authorized_apps_page
-settings-authorized-apps-page-not-managed = SereinK không lưu vào bộ nhớ đệm cũng như không quản lý các ủy quyền của ứng dụng. Không có danh sách ứng dụng hay điều khiển thu hồi ở đây.
+settings-authorized-apps-page-not-managed = SereinK đọc danh sách này nhưng không quản lý hay thu hồi ủy quyền ứng dụng tại đây.
 # Context: authorized_apps_page
 settings-authorized-apps-page-open = Quản lý ứng dụng được ủy quyền
 # Context: authorized_apps_page
@@ -3511,6 +3511,20 @@ settings-authorized-apps-page-open-description = Mở màn hình Ứng dụng đ
 settings-authorized-apps-page-open-action = Mở trong Discord
 # Context: authorized_apps_page
 settings-authorized-apps-page-unverified = Liên kết tiện lợi chưa được xác minh tới discord.com. Discord xử lý đăng nhập, quyền ứng dụng và thu hồi; SereinK không kiểm tra hay thay đổi chúng.
+# Context: authorized_apps_page
+settings-authorized-apps-page-list = Ủy quyền ứng dụng
+# Context: authorized_apps_page
+settings-authorized-apps-page-list-description = Một mục cho mỗi ứng dụng. Chỉ ủy quyền gần nhất được hiển thị; SereinK không thể thu hồi tại đây.
+# Context: authorized_apps_page
+settings-authorized-apps-page-refresh = Làm mới
+# Context: authorized_apps_page
+settings-authorized-apps-page-refresh-hint = Đọc lại danh sách ủy quyền bằng phiên đã lưu.
+# Context: authorized_apps_page
+settings-authorized-apps-page-unofficial = Không chính thức, chưa xác minh thực tế: đọc một đường dẫn không được ghi nhận cho tài khoản thường. Nếu không trả về gì, hãy quản lý ứng dụng tại discord.com.
+# Context: authorized_apps_page
+settings-authorized-apps-page-loading = Đang tải ủy quyền…
+# Context: authorized_apps_page
+settings-authorized-apps-page-empty = Không có ủy quyền để hiển thị. Dùng Làm mới để tải hoặc cập nhật danh sách.
 # Context: activity_settings
 settings-activity-settings-detect-running-games-and-ask-discord-to-share-them-as = Phát hiện các trò chơi đang chạy và yêu cầu Discord chia sẻ chúng dưới dạng hoạt động.
 # Context: activity_settings

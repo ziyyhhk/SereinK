@@ -3425,7 +3425,7 @@ settings-account-page-signed-in-with-your-discord-account = Přihlášeni pomoc�
 # Context: authorized_apps_page
 settings-authorized-apps-page-heading = Autorizované aplikace
 # Context: authorized_apps_page
-settings-authorized-apps-page-not-managed = SereinK autorizace aplikací neukládá do mezipaměti ani nespravuje. Není zde seznam aplikací ani možnost zrušení oprávnění.
+settings-authorized-apps-page-not-managed = SereinK tento seznam čte, ale zde nespravuje ani neruší autorizace aplikací.
 # Context: authorized_apps_page
 settings-authorized-apps-page-open = Spravovat autorizované aplikace
 # Context: authorized_apps_page
@@ -3434,6 +3434,20 @@ settings-authorized-apps-page-open-description = Otevře obrazovku autorizovaný
 settings-authorized-apps-page-open-action = Otevřít v Discordu
 # Context: authorized_apps_page
 settings-authorized-apps-page-unverified = Neověřený pohodlný odkaz na discord.com. Přihlášení, oprávnění aplikací a zrušení zajišťuje Discord; SereinK je nekontroluje ani nemění.
+# Context: authorized_apps_page
+settings-authorized-apps-page-list = Autorizace aplikací
+# Context: authorized_apps_page
+settings-authorized-apps-page-list-description = Jedna položka na aplikaci. Zobrazuje se jen nejnovější autorizace; SereinK zde nemůže zrušit přístup.
+# Context: authorized_apps_page
+settings-authorized-apps-page-refresh = Obnovit
+# Context: authorized_apps_page
+settings-authorized-apps-page-refresh-hint = Znovu načte seznam autorizací pomocí uloženého přihlášení.
+# Context: authorized_apps_page
+settings-authorized-apps-page-unofficial = Neoficiální, neověřené v reálném provozu: čte nezdokumentovanou trasu pro běžné účty. Pokud nevrátí nic, spravujte aplikace na discord.com.
+# Context: authorized_apps_page
+settings-authorized-apps-page-loading = Načítání autorizací…
+# Context: authorized_apps_page
+settings-authorized-apps-page-empty = Žádné autorizace k zobrazení. Načtení nebo aktualizaci spusťte tlačítkem Obnovit.
 # Context: activity_settings
 settings-activity-settings-detect-running-games-and-ask-discord-to-share-them-as = Zjistěte běžící hry a požádejte Discord, aby je sdílel jako aktivitu.
 # Context: activity_settings

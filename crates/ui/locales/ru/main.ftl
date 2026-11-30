@@ -3396,7 +3396,7 @@ settings-account-page-signed-in-with-your-discord-account = Ваша учетн�
 # Context: authorized_apps_page
 settings-authorized-apps-page-heading = Авторизованные приложения
 # Context: authorized_apps_page
-settings-authorized-apps-page-not-managed = SereinK не кэширует и не управляет разрешениями приложений. Здесь нет списка приложений и кнопки отзыва.
+settings-authorized-apps-page-not-managed = SereinK читает этот список, но не управляет и не отзывает авторизации приложений здесь.
 # Context: authorized_apps_page
 settings-authorized-apps-page-open = Управление авторизованными приложениями
 # Context: authorized_apps_page
@@ -3405,6 +3405,20 @@ settings-authorized-apps-page-open-description = Открывает раздел
 settings-authorized-apps-page-open-action = Открыть в Discord
 # Context: authorized_apps_page
 settings-authorized-apps-page-unverified = Непроверенная удобная ссылка на discord.com. Discord обрабатывает вход, разрешения приложений и их отзыв; SereinK их не проверяет и не изменяет.
+# Context: authorized_apps_page
+settings-authorized-apps-page-list = Авторизации приложений
+# Context: authorized_apps_page
+settings-authorized-apps-page-list-description = По одной записи на приложение. Показывается только последняя авторизация; SereinK не может здесь отозвать её.
+# Context: authorized_apps_page
+settings-authorized-apps-page-refresh = Обновить
+# Context: authorized_apps_page
+settings-authorized-apps-page-refresh-hint = Повторно читает список авторизаций с сохранённой сессией.
+# Context: authorized_apps_page
+settings-authorized-apps-page-unofficial = Неофициально, не проверено в реальной работе: читает недокументированный маршрут для обычных учётных записей. Если ответ пуст, управляйте приложениями на discord.com.
+# Context: authorized_apps_page
+settings-authorized-apps-page-loading = Загрузка авторизаций…
+# Context: authorized_apps_page
+settings-authorized-apps-page-empty = Нет авторизаций для отображения. Нажмите «Обновить», чтобы загрузить или обновить список.
 # Context: activity_settings
 settings-activity-settings-detect-running-games-and-ask-discord-to-share-them-as = Обнаруживайте запущенные игры и попросите Discord поделиться ими как активностью.
 # Context: activity_settings

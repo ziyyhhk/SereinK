@@ -3517,7 +3517,7 @@ settings-account-page-signed-in-with-your-discord-account = Signed in with your 
 # Context: authorized_apps_page
 settings-authorized-apps-page-heading = Authorized apps
 # Context: authorized_apps_page
-settings-authorized-apps-page-not-managed = SereinK does not cache or manage app authorizations. There is no app list or revoke control here.
+settings-authorized-apps-page-not-managed = SereinK reads this list but does not manage or revoke app authorizations here.
 # Context: authorized_apps_page
 settings-authorized-apps-page-open = Manage authorized apps
 # Context: authorized_apps_page
@@ -3526,6 +3526,20 @@ settings-authorized-apps-page-open-description = Opens your Authorized Apps scre
 settings-authorized-apps-page-open-action = Open in Discord
 # Context: authorized_apps_page
 settings-authorized-apps-page-unverified = Unverified convenience link to discord.com. Discord handles sign-in, app permissions and revocation; SereinK does not check or change them.
+# Context: authorized_apps_page
+settings-authorized-apps-page-list = App authorizations
+# Context: authorized_apps_page
+settings-authorized-apps-page-list-description = One entry per app. Only the most recent authorization is shown; SereinK cannot revoke here.
+# Context: authorized_apps_page
+settings-authorized-apps-page-refresh = Refresh
+# Context: authorized_apps_page
+settings-authorized-apps-page-refresh-hint = Reads the authorization list again with your saved session.
+# Context: authorized_apps_page
+settings-authorized-apps-page-unofficial = Unofficial, live-unverified: this reads an undocumented normal-account route. If it returns nothing, manage apps on discord.com.
+# Context: authorized_apps_page
+settings-authorized-apps-page-loading = Loading authorizations…
+# Context: authorized_apps_page
+settings-authorized-apps-page-empty = No authorizations to show. Use Refresh to load or update the list.
 # Context: activity_settings
 settings-activity-settings-detect-running-games-and-ask-discord-to-share-them-as = Detect running games and ask Discord to share them as activity.
 # Context: activity_settings

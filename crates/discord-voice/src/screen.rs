@@ -46,6 +46,13 @@ use std::time::{Duration, Instant};
 pub const MAX_RAW_BYTES: usize = 3840 * 2160 * 4;
 pub const MAX_ENCODED_BYTES: usize = 2 * 1024 * 1024;
 
+/// The local preview only fills a small call tile; a native-size RGBA copy would make every
+/// captured frame allocate, convert and upload several megabytes for no visible benefit.
+const PREVIEW_MAX_WIDTH: u32 = 480;
+const PREVIEW_MAX_HEIGHT: u32 = 270;
+#[cfg(not(target_os = "linux"))]
+const PREVIEW_WAKE_INTERVAL: Duration = Duration::from_millis(66);
+
 pub struct RawFrame {
 	pub width: u32,
 	pub height: u32,
@@ -355,6 +362,7 @@ fn encode_loop(
 	let mut next_frame = Instant::now();
 	let mut latest_frame = None;
 	let mut preview_shown = preview_visible.load(Ordering::Acquire);
+	let mut next_preview_wake = Instant::now();
 
 	while !stop.load(Ordering::Acquire) && !send.is_closed() {
 		#[cfg(target_os = "windows")]
@@ -390,100 +398,104 @@ fn encode_loop(
 		let visible = preview_visible.load(Ordering::Acquire);
 		let resumed = visible && !preview_shown;
 		preview_shown = visible;
-		if let Some(frame) = &frame {
-			if first_frame_deadline.take().is_some() {
-				captured.store(true, Ordering::Release);
-			}
-			if !visible {
-				if let Ok(mut slot) = preview.try_lock() {
-					slot.take();
-				}
-			} else {
-				push_preview(&preview, frame, wake)?;
-			}
-		} else if resumed && let Some(frame) = &latest_frame {
-			// A change-driven capture does not emit again while the picture is still.
-			// The encode path already kept that frame.
-			push_preview(&preview, frame, wake)?;
+		let fresh = frame.is_some();
+		if let Some(frame) = &frame
+			&& first_frame_deadline.take().is_some()
+		{
+			captured.store(true, Ordering::Release);
 		}
+		if !visible {
+			if let Ok(mut slot) = preview.try_lock() {
+				slot.take();
+			}
+		}
+		let secure = ready.load(Ordering::Acquire);
 		let encode = retain_screen_frame(
 			&mut latest_frame,
 			frame,
-			ready.load(Ordering::Acquire),
+			secure,
 			keyframe.load(Ordering::Acquire),
 		)?;
 		// Local capture remains available while alone; only secure media is encoded or queued.
-		if !ready.load(Ordering::Acquire) {
+		if !secure {
 			encoding = None;
 			keyframe.store(true, Ordering::Release);
-			continue;
-		}
-		if !encode {
-			continue;
-		}
-		// Pace on an accumulating schedule with a little tolerance: capture timing jitter must
-		// not skip every other frame, and a stalled encoder resumes from now instead of bursting.
-		let interval = Duration::from_secs_f64(1.0 / f64::from(settings.fps));
-		if now + Duration::from_millis(2) < next_frame {
-			continue;
-		}
-		next_frame = (next_frame + interval).max(now + interval / 2);
-		// Drop before encoding while the transport is behind, so the encoder never references
-		// a picture the receiver did not get.
-		if send.capacity() == 0 {
-			continue;
-		}
-		let target = bitrate
-			.load(Ordering::Acquire)
-			.clamp(250_000, settings.bit_rate());
-		if encoding.is_none() {
-			encoding = Some(ScreenEncoder::new(settings, target)?);
-		}
-		if encoding
-			.as_mut()
-			.expect("secure screen encoder")
-			.set_bitrate(target)?
-		{
-			keyframe.store(true, Ordering::Release);
-		}
-		// Retain one current source snapshot, never encoded media, for a viewer's keyframe
-		// request on an unchanged desktop. VideoToolbox takes packed BGRA at the stream size
-		// (ScreenCaptureKit already scales); other encoders convert the source in one pass.
-		#[cfg(target_os = "macos")]
-		{
-			let pixels = fit_frame(
-				latest_frame.take().expect("latest screen frame"),
-				settings.width,
-				settings.height,
+		} else if encode {
+			// Pace on an accumulating schedule with a little tolerance: capture timing jitter must
+			// not skip every other frame, and a stalled encoder resumes from now instead of bursting.
+			let interval = Duration::from_secs_f64(1.0 / f64::from(settings.fps));
+			if now + Duration::from_millis(2) < next_frame {
+				continue;
+			}
+			next_frame = (next_frame + interval).max(now + interval / 2);
+			// Drop before encoding while the transport is behind, so the encoder never references
+			// a picture the receiver did not get.
+			if send.capacity() == 0 {
+				continue;
+			}
+			let target = bitrate
+				.load(Ordering::Acquire)
+				.clamp(250_000, settings.bit_rate());
+			if encoding.is_none() {
+				encoding = Some(ScreenEncoder::new(settings, target)?);
+			}
+			if encoding
+				.as_mut()
+				.expect("secure screen encoder")
+				.set_bitrate(target)?
+			{
+				keyframe.store(true, Ordering::Release);
+			}
+			// Retain one current source snapshot, never encoded media, for a viewer's keyframe
+			// request on an unchanged desktop. VideoToolbox takes packed BGRA at the stream size
+			// (ScreenCaptureKit already scales); other encoders convert the source in one pass.
+			#[cfg(target_os = "macos")]
+			{
+				let pixels = fit_frame(
+					latest_frame.take().expect("latest screen frame"),
+					settings.width,
+					settings.height,
+				)?;
+				latest_frame = Some(RawFrame {
+					width: settings.width,
+					height: settings.height,
+					stride: settings.width as usize * 4,
+					data: pixels,
+				});
+			}
+			let force_keyframe = keyframe.swap(false, Ordering::AcqRel);
+			let (data, is_keyframe) = encoding.as_mut().expect("secure screen encoder").encode(
+				latest_frame.as_ref().expect("latest screen frame"),
+				force_keyframe,
 			)?;
-			latest_frame = Some(RawFrame {
-				width: settings.width,
-				height: settings.height,
-				stride: settings.width as usize * 4,
-				data: pixels,
-			});
+			if force_keyframe && (data.is_empty() || !is_keyframe) {
+				keyframe.store(true, Ordering::Release);
+			}
+			if data.is_empty() {
+				continue;
+			}
+			if !ready.load(Ordering::Acquire) || stop.load(Ordering::Acquire) {
+				continue;
+			}
+			let frame = EncodedFrame {
+				data,
+				timestamp: (origin.elapsed().as_micros() * 90 / 1000) as u32,
+				keyframe: is_keyframe,
+			};
+			if send.try_send(frame).is_err() {
+				keyframe.store(true, Ordering::Release);
+			}
 		}
-		let force_keyframe = keyframe.swap(false, Ordering::AcqRel);
-		let (data, is_keyframe) = encoding.as_mut().expect("secure screen encoder").encode(
-			latest_frame.as_ref().expect("latest screen frame"),
-			force_keyframe,
-		)?;
-		if force_keyframe && (data.is_empty() || !is_keyframe) {
-			keyframe.store(true, Ordering::Release);
-		}
-		if data.is_empty() {
-			continue;
-		}
-		if !ready.load(Ordering::Acquire) || stop.load(Ordering::Acquire) {
-			continue;
-		}
-		let frame = EncodedFrame {
-			data,
-			timestamp: (origin.elapsed().as_micros() * 90 / 1000) as u32,
-			keyframe: is_keyframe,
-		};
-		if send.try_send(frame).is_err() {
-			keyframe.store(true, Ordering::Release);
+		// Frames dropped by pacing or transport backpressure never reach this conversion or a
+		// repaint. A change-driven capture emits no new frame on a still desktop, so also
+		// republish the retained picture when the preview becomes visible again.
+		if visible && (fresh || resumed) {
+			if resumed {
+				next_preview_wake = Instant::now();
+			}
+			if let Some(frame) = &latest_frame {
+				push_preview(&preview, frame, wake, &mut next_preview_wake)?;
+			}
 		}
 	}
 	capture_stop.store(true, Ordering::Release);
@@ -544,29 +556,19 @@ impl ScreenEncoder {
 		} else {
 			Some(encoder(settings, bitrate)?)
 		};
-		// SereinK: name the path once per process, like the GPU adapter line.
+		// SereinK: name the path once per process, like the GPU adapter line. A later fallback
+		// rewrites the same bounded file so it never claims hardware after CPU took over.
 		static REPORTED: AtomicBool = AtomicBool::new(false);
 		if !REPORTED.swap(true, Ordering::Relaxed) {
-			let kind = if hardware_active {
-				"hardware H.264"
-			} else {
-				"software OpenH264"
-			};
-			eprintln!("[Serein] screen share encoder: {kind}");
-			// Bounded, overwritten once per process so the picked path can be checked without a
-			// terminal. Useful when the OS silently falls back to CPU encoding.
-			if let Ok(dir) = std::env::var("LOCALAPPDATA") {
-				let path = std::path::Path::new(&dir)
-					.join("Serein")
-					.join("screen-encoder.txt");
-				let _ = std::fs::write(
-					path,
-					format!(
-						"encoder={kind} size={}x{} fps={} bitrate={bitrate}",
-						settings.width, settings.height, settings.fps
-					),
-				);
-			}
+			report_screen_encoder(
+				if hardware_active {
+					"hardware H.264"
+				} else {
+					"software OpenH264"
+				},
+				settings,
+				bitrate,
+			);
 		}
 		Ok(Self {
 			diagnostics: crate::diagnostics::EncoderRegistration::new(true, hardware_active),
@@ -603,6 +605,13 @@ impl ScreenEncoder {
 			// Release scarce hardware sessions before requesting their replacement.
 			self.hardware = None;
 			*self = Self::new(self.settings, bitrate)?;
+			if self.hardware.is_none() {
+				report_screen_encoder(
+					"software OpenH264 (hardware fallback)",
+					self.settings,
+					bitrate,
+				);
+			}
 		}
 		Ok(true)
 	}
@@ -629,6 +638,11 @@ impl ScreenEncoder {
 			self.diagnostics.set(None);
 			self.software = Some(encoder(self.settings, self.bitrate)?);
 			self.diagnostics.set(Some(false));
+			report_screen_encoder(
+				"software OpenH264 (hardware fallback)",
+				self.settings,
+				self.bitrate,
+			);
 			software_force = true;
 		}
 		self.i420.resize(width * height * 3 / 2, 0);
@@ -650,6 +664,25 @@ impl ScreenEncoder {
 			),
 			software_force,
 		)
+	}
+}
+
+/// Names the chosen encoder in the log and in one bounded file. Called again when hardware
+/// gives up mid-stream so the file never keeps reporting the path that was abandoned.
+#[cfg(not(target_os = "linux"))]
+fn report_screen_encoder(kind: &str, settings: Settings, bitrate: u32) {
+	eprintln!("[Serein] screen share encoder: {kind}");
+	if let Ok(dir) = std::env::var("LOCALAPPDATA") {
+		let path = std::path::Path::new(&dir)
+			.join("Serein")
+			.join("screen-encoder.txt");
+		let _ = std::fs::write(
+			path,
+			format!(
+				"encoder={kind} size={}x{} fps={} bitrate={bitrate}",
+				settings.width, settings.height, settings.fps
+			),
+		);
 	}
 }
 
@@ -801,42 +834,84 @@ fn validate_frame(frame: &RawFrame) -> Result<(usize, usize), &'static str> {
 }
 
 pub(super) fn preview_frame(frame: &RawFrame) -> Result<image::RgbaImage, &'static str> {
-	let mut image = image::RgbaImage::new(frame.width, frame.height);
+	let mut image = image::RgbaImage::new(1, 1);
 	preview_frame_into(&mut image, frame)?;
 	Ok(image)
 }
 
-/// SereinK: fill a reused buffer instead of allocating a fresh multi-megabyte image per frame.
-/// Only reallocate when the source size changes.
+/// Tile-sized output, preserving the source aspect ratio and never upscaling.
+fn preview_dimensions(width: u32, height: u32) -> (u32, u32) {
+	let scale = (f64::from(PREVIEW_MAX_WIDTH) / f64::from(width))
+		.min(f64::from(PREVIEW_MAX_HEIGHT) / f64::from(height))
+		.min(1.0);
+	(
+		(f64::from(width) * scale).round().max(1.0) as u32,
+		(f64::from(height) * scale).round().max(1.0) as u32,
+	)
+}
+
+/// SereinK: box-filter captured BGRA straight into a small, reused RGBA tile. Converting and
+/// averaging in one pass avoids a native-size RGBA copy and its per-frame allocation.
 fn preview_frame_into(image: &mut image::RgbaImage, frame: &RawFrame) -> Result<(), &'static str> {
-	let (row_bytes, _) = validate_frame(frame)?;
-	if image.dimensions() != (frame.width, frame.height) {
-		*image = image::RgbaImage::new(frame.width, frame.height);
+	let _ = validate_frame(frame)?;
+	let (dst_w, dst_h) = preview_dimensions(frame.width, frame.height);
+	if image.dimensions() != (dst_w, dst_h) {
+		*image = image::RgbaImage::new(dst_w, dst_h);
 	}
-	for (y, row) in image.chunks_mut(frame.width as usize * 4).enumerate() {
-		let start = y * frame.stride;
-		let (dst_pixels, _) = row.as_chunks_mut::<4>();
-		let (src_pixels, _) = frame.data[start..start + row_bytes].as_chunks::<4>();
-		for (dst, src) in dst_pixels.iter_mut().zip(src_pixels) {
-			*dst = [src[2], src[1], src[0], 255];
+	let (src_w, src_h) = (frame.width as usize, frame.height as usize);
+	let (wide, high) = (dst_w as usize, dst_h as usize);
+	let pixels: &mut [u8] = image.as_mut();
+	for dy in 0..high {
+		let y0 = dy * src_h / high;
+		let y1 = ((dy + 1) * src_h / high).max(y0 + 1);
+		let row = &mut pixels[dy * wide * 4..(dy + 1) * wide * 4];
+		for dx in 0..wide {
+			let x0 = dx * src_w / wide;
+			let x1 = ((dx + 1) * src_w / wide).max(x0 + 1);
+			let (mut b, mut g, mut r) = (0u32, 0u32, 0u32);
+			for y in y0..y1 {
+				let mut at = y * frame.stride + x0 * 4;
+				for _ in x0..x1 {
+					b += u32::from(frame.data[at]);
+					g += u32::from(frame.data[at + 1]);
+					r += u32::from(frame.data[at + 2]);
+					at += 4;
+				}
+			}
+			let count = ((x1 - x0) * (y1 - y0)) as u32;
+			let at = dx * 4;
+			row[at..at + 4].copy_from_slice(&[
+				(r / count) as u8,
+				(g / count) as u8,
+				(b / count) as u8,
+				255,
+			]);
 		}
 	}
 	Ok(())
 }
 
 /// SereinK: put the preview into the existing slot, recycling the buffer egui handed back.
-/// Skipping a frame whose lock is busy is fine; the newest frame wins next time.
+/// Throttle both conversion and repaint: the tile cannot show more than a few pictures a
+/// second, and a busy lock simply defers the update to the next frame.
+#[cfg(not(target_os = "linux"))]
 fn push_preview(
 	preview: &Mutex<Option<image::RgbaImage>>,
 	frame: &RawFrame,
 	wake: &impl Fn(),
+	next_wake: &mut Instant,
 ) -> Result<(), &'static str> {
+	let now = Instant::now();
+	if now < *next_wake {
+		return Ok(());
+	}
 	let Ok(mut slot) = preview.try_lock() else {
 		return Ok(());
 	};
 	let mut image = slot.take().unwrap_or_default();
 	preview_frame_into(&mut image, frame)?;
 	*slot = Some(image);
+	*next_wake = now + PREVIEW_WAKE_INTERVAL;
 	wake();
 	Ok(())
 }
@@ -934,7 +1009,11 @@ mod tests {
 		assert!(worker.take_preview().is_some());
 		assert!(worker.take_preview().is_none());
 		assert!(!worker.ready.load(Ordering::Acquire));
-		for (width, height) in [(3840, 2160), (2, 2160), (3840, 2)] {
+		for (width, height, expected) in [
+			(3840, 2160, (480, 270)),
+			(2, 2160, (1, 270)),
+			(3840, 2, (480, 1)),
+		] {
 			let frame = RawFrame {
 				width,
 				height,
@@ -942,9 +1021,23 @@ mod tests {
 				data: vec![0; width as usize * height as usize * 4],
 			};
 			let preview = preview_frame(&frame).unwrap();
-			assert_eq!((preview.width(), preview.height()), (width, height));
-			assert_eq!(preview.as_raw().len(), width as usize * height as usize * 4);
+			assert_eq!((preview.width(), preview.height()), expected);
+			assert_eq!(
+				preview.as_raw().len(),
+				expected.0 as usize * expected.1 as usize * 4
+			);
 		}
+		// A solid source stays solid through the box filter that shrinks it to the tile size.
+		let solid = RawFrame {
+			width: 960,
+			height: 540,
+			stride: 960 * 4,
+			data: vec![1u8, 2, 3, 255].repeat(960 * 540),
+		};
+		let preview = preview_frame(&solid).unwrap();
+		assert_eq!((preview.width(), preview.height()), (480, 270));
+		assert_eq!(&preview.as_raw()[..4], &[3, 2, 1, 255]);
+		assert_eq!(&preview.as_raw()[480 * 270 * 4 - 4..], &[3, 2, 1, 255]);
 		assert!(
 			preview_frame(&RawFrame {
 				width: 2,

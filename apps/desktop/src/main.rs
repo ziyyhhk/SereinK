@@ -6022,12 +6022,13 @@ impl Desktop {
 				.outer_position()
 				.ok()
 				.map(|position| (position.x, position.y));
-			self.game_voice_overlay.restore_size = Some(self.window.outer_size());
+			self.game_voice_overlay.restore_size = Some(self.window.inner_size());
 			self.game_voice_overlay.restore_decorations = Some(self.window.is_decorated());
 			self.window.set_decorations(false);
 			self.window.set_transparent(true);
-			self.window
-				.set_inner_size(winit::dpi::PhysicalSize::new(224, height));
+			let _ = self
+				.window
+				.request_inner_size(winit::dpi::PhysicalSize::new(224, height));
 			let monitor = self
 				.window
 				.current_monitor()
@@ -6045,7 +6046,7 @@ impl Desktop {
 				self.window.set_decorations(decorated);
 			}
 			if let Some(size) = self.game_voice_overlay.restore_size.take() {
-				self.window.set_inner_size(size);
+				let _ = self.window.request_inner_size(size);
 			}
 			if let Some((x, y)) = self.game_voice_overlay.restore_position.take() {
 				self.window

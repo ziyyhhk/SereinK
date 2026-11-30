@@ -87,6 +87,8 @@ struct GameVoiceOverlay {
 	game: Option<String>,
 	signature: Vec<(u64, bool, bool, bool)>,
 	restore_position: Option<(i32, i32)>,
+	restore_size: Option<winit::dpi::PhysicalSize<u32>>,
+	restore_decorations: Option<bool>,
 	window: platform::foreground::OverlayWindow,
 }
 
@@ -5996,30 +5998,59 @@ impl Desktop {
 		}
 		self.game_voice_overlay.active = active;
 		self.game_voice_overlay.window.set(&self.window, active);
-		// The panel is anchored to the window's right edge, so align that edge with the
-		// monitor when it appears and put the owner's own placement back when it leaves.
+		// SereinK: the overlay must be a small borderless panel, not the whole chat window.
 		#[cfg(target_os = "windows")]
 		if active {
+			let rows = self
+				.state
+				.voice
+				.active
+				.as_ref()
+				.map(|call| {
+					self.state
+						.voice
+						.roster
+						.iter()
+						.filter(|entry| entry.channel == call.channel)
+						.count()
+						.min(12) + 1
+				})
+				.unwrap_or(1);
+			let height = (40 + rows * 28).clamp(80, 400) as u32;
+			self.game_voice_overlay.restore_position = self
+				.window
+				.outer_position()
+				.ok()
+				.map(|position| (position.x, position.y));
+			self.game_voice_overlay.restore_size = Some(self.window.outer_size());
+			self.game_voice_overlay.restore_decorations = Some(self.window.is_decorated());
+			self.window.set_decorations(false);
+			self.window.set_transparent(true);
+			self.window
+				.set_inner_size(winit::dpi::PhysicalSize::new(224, height));
 			let monitor = self
 				.window
 				.current_monitor()
 				.or_else(|| self.window.available_monitors().next());
 			if let Some(monitor) = monitor {
-				self.game_voice_overlay.restore_position = self
-					.window
-					.outer_position()
-					.ok()
-					.map(|position| (position.x, position.y));
 				let origin = monitor.position();
-				let size = monitor.size();
-				let outer = self.window.outer_size();
-				let x = (origin.x + size.width as i32 - outer.width as i32).max(origin.x);
+				let screen = monitor.size();
+				let x = (origin.x + screen.width as i32 - 224).max(origin.x);
+				let y = origin.y + (screen.height as i32 - height as i32) / 2;
 				self.window
-					.set_outer_position(winit::dpi::PhysicalPosition::new(x, origin.y));
+					.set_outer_position(winit::dpi::PhysicalPosition::new(x, y.max(origin.y)));
 			}
-		} else if let Some((x, y)) = self.game_voice_overlay.restore_position.take() {
-			self.window
-				.set_outer_position(winit::dpi::PhysicalPosition::new(x, y));
+		} else {
+			if let Some(decorated) = self.game_voice_overlay.restore_decorations.take() {
+				self.window.set_decorations(decorated);
+			}
+			if let Some(size) = self.game_voice_overlay.restore_size.take() {
+				self.window.set_inner_size(size);
+			}
+			if let Some((x, y)) = self.game_voice_overlay.restore_position.take() {
+				self.window
+					.set_outer_position(winit::dpi::PhysicalPosition::new(x, y));
+			}
 		}
 		ctx.request_repaint();
 	}

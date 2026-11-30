@@ -587,8 +587,13 @@ fn main() -> eframe::Result {
 	let options = eframe::NativeOptions {
 		viewport: {
 			let builder = egui::ViewportBuilder::default()
-				// The custom Linux title bar needs alpha for its rounded corners.
-				.with_transparent(transparency_available || custom_title_bar)
+				// The custom Linux title bar needs alpha for its rounded corners. On Windows the
+				// in-game overlay needs a real alpha-capable surface from creation time; toggling
+				// transparency later cannot turn a non-alpha swapchain into one, which left a
+				// black rectangle behind the panel.
+				.with_transparent(
+					cfg!(target_os = "windows") || transparency_available || custom_title_bar,
+				)
 				.with_inner_size(
 					window_geometry
 						.map_or(app_settings::DEFAULT_WINDOW_SIZE, |geometry| geometry.size)

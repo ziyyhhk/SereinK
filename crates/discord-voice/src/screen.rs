@@ -399,15 +399,11 @@ fn encode_loop(
 		let resumed = visible && !preview_shown;
 		preview_shown = visible;
 		let fresh = frame.is_some();
-		if let Some(frame) = &frame
-			&& first_frame_deadline.take().is_some()
-		{
+		if fresh && first_frame_deadline.take().is_some() {
 			captured.store(true, Ordering::Release);
 		}
-		if !visible {
-			if let Ok(mut slot) = preview.try_lock() {
-				slot.take();
-			}
+		if !visible && let Ok(mut slot) = preview.try_lock() {
+			slot.take();
 		}
 		let secure = ready.load(Ordering::Acquire);
 		let encode = retain_screen_frame(
@@ -833,6 +829,7 @@ fn validate_frame(frame: &RawFrame) -> Result<(usize, usize), &'static str> {
 	Ok((row_bytes, required))
 }
 
+#[cfg(test)]
 pub(super) fn preview_frame(frame: &RawFrame) -> Result<image::RgbaImage, &'static str> {
 	let mut image = image::RgbaImage::new(1, 1);
 	preview_frame_into(&mut image, frame)?;

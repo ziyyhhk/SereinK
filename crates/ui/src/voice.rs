@@ -5404,7 +5404,7 @@ pub(super) fn game_overlay(ctx: &egui::Context, state: &State, ui_state: &mut Me
 	if rows.is_empty() {
 		return;
 	}
-	egui::Area::new(egui::Id::new("serein-game-voice-overlay"))
+	egui::Area::new(egui::Id::unique("serein-game-voice-overlay"))
 		.anchor(egui::Align2::RIGHT_TOP, egui::vec2(-16.0, 16.0))
 		.interactable(false)
 		.order(egui::Order::Foreground)

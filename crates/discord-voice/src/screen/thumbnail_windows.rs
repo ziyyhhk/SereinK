@@ -130,7 +130,9 @@ fn thumbnail(frame: &mut Frame<'_>) -> Result<image::RgbaImage, &'static str> {
 fn blank(image: &image::RgbaImage) -> bool {
 	image
 		.as_raw()
-		.chunks_exact(4)
+		.as_chunks::<4>()
+		.0
+		.iter()
 		.all(|pixel| pixel[0] == 0 && pixel[1] == 0 && pixel[2] == 0)
 }
 

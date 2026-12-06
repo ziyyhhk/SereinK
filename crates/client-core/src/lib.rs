@@ -5138,6 +5138,8 @@ mod tests {
 			nonce
 		};
 		let first = queue();
+		// The closure holds a mutable borrow of `state`; release it before using state again.
+		drop(queue);
 		let throttle = |nonce: &str| Event::SendThrottled {
 			nonce: nonce.into(),
 		};

@@ -528,7 +528,7 @@ impl ScreenUi {
 				for source in row {
 					if source_card(
 						ui,
-						*source,
+						source,
 						&self.thumbnails,
 						colors,
 						selected == Some(source.id),

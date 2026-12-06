@@ -1517,12 +1517,10 @@ impl MessagingUi {
 							&language.text("settings-authorized-apps-page-refresh"),
 							design::ButtonKind::Outline,
 						)
-						.on_hover_text(&language.text("settings-authorized-apps-page-refresh-hint"))
-						.clicked()
+						.on_hover_text(language.text("settings-authorized-apps-page-refresh-hint"))
+						.clicked() && let Some(command) = state.request_authorized_apps()
 						{
-							if let Some(command) = state.request_authorized_apps() {
-								commands.push(command);
-							}
+							commands.push(command);
 						}
 					},
 				);

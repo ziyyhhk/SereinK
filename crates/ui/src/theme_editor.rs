@@ -1678,7 +1678,7 @@ fn color_input(ui: &mut egui::Ui, value: &mut String) -> bool {
 			if alpha_response.changed()
 				&& let Some([r, g, b, _]) = parsed
 			{
-				let a = ((u16::from(alpha) * 255 + 50) / 100) as u8;
+				let a = ((alpha * 255 + 50) / 100) as u8;
 				*value = format!("#{r:02X}{g:02X}{b:02X}{a:02X}");
 				changed = true;
 			}

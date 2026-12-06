@@ -364,18 +364,10 @@ mod background_video {
 		}
 	}
 
+	#[derive(Default)]
 	pub(super) struct Slot {
 		pub(super) frame: Option<Frame>,
 		pub(super) error: Option<&'static str>,
-	}
-
-	impl Default for Slot {
-		fn default() -> Self {
-			Self {
-				frame: None,
-				error: None,
-			}
-		}
 	}
 
 	/// The UI only takes a frame with `try_lock`; a busy slot drops frames instead of growing.

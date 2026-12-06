@@ -337,7 +337,7 @@ async fn listen<A: Applications>(
 				}
 			}, if workers.len() < MAX_CLIENTS => {
 				next_accept_web = Instant::now() + Duration::from_secs(5);
-				let Ok(Some((mut stream, peer))) = accepted else { continue };
+				let Ok(Some((stream, peer))) = accepted else { continue };
 				if !peer.ip().is_loopback() { continue; }
 				// Peek does not consume the request: the same socket can still be upgraded.
 				let mut head = [0; 5];

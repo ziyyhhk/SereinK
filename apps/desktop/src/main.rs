@@ -5971,33 +5971,6 @@ impl Desktop {
 			radius,
 		));
 	}
-	/// Executable names already reported as games by the local scan. Serein never guesses from
-	/// a bare process name: a game must be detected or registered on this device first.
-	fn game_voice_overlay_candidates(&self) -> Vec<String> {
-		let mut names = Vec::with_capacity(8);
-		let mut push = |path: &str| {
-			if let Some(normalized) = model::registered_games::normalize(path)
-				&& !names.contains(&normalized)
-				&& names.len() < 16
-			{
-				names.push(normalized);
-			}
-		};
-		if let Some(game) = &self.messaging.running_game {
-			push(&game.executable);
-		}
-		for game in self
-			.registered_games
-			.games()
-			.iter()
-			.filter(|game| !game.hidden)
-			.take(16)
-		{
-			push(&game.executable);
-		}
-		names
-	}
-
 	fn set_game_voice_overlay(&mut self, active: bool, ctx: &egui::Context) {
 		if self.game_voice_overlay.active == active {
 			return;

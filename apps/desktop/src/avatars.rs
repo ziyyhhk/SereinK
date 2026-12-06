@@ -23,9 +23,10 @@ const MAX_ENCODED: usize = 2 * 1024 * 1024;
 const MAX_ANIMATED_ENCODED: usize = 16 * 1024 * 1024;
 const MAX_MEDIA_ENCODED: usize = 32 * 1024 * 1024;
 const ANIMATION_CANVAS: u32 = 2048;
-// GIF decoding can hold a persistent canvas, a frame and a composited canvas; bound the
-// common case to two 1536x1536 RGBA buffers while the per-rendition frame cap still applies.
-const ANIMATION_ALLOC: u64 = 2 * 1536 * 1536 * 4;
+// GIF decoding can hold a persistent canvas, a frame and a composited canvas. This is a
+// transient decode workspace, not a retained cache, so it keeps room for a 2048px canvas;
+// the retained-frame bounds (ANIMATION_BYTES) are what actually shrink steady-state RAM.
+const ANIMATION_ALLOC: u64 = 3 * 2048 * 2048 * 4;
 const QUEUED: usize = 1024;
 // SereinK: bound total in-flight decoded image bytes; the per-image caps above still apply.
 const RESULT_BYTES: usize = 32 * 1024 * 1024;

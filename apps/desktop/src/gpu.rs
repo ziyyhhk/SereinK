@@ -264,9 +264,10 @@ mod tests {
 				None
 			)
 		);
+		// A saved API only adds its own preference; the automatic candidate set is unchanged.
 		assert_eq!(
-			backend_policy(GraphicsApi::DirectX12, None, enabled),
-			backend_policy(GraphicsApi::Automatic, None, enabled)
+			backend_policy(GraphicsApi::DirectX12, None, enabled).0,
+			backend_policy(GraphicsApi::Automatic, None, enabled).0
 		);
 		let (automatic, _) = backend_policy(GraphicsApi::Automatic, None, enabled);
 		assert_eq!(

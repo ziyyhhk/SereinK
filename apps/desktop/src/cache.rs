@@ -953,9 +953,10 @@ mod tests {
 			let safety = HistorySafety::default();
 			safety.block();
 			let mut store = Ok(LocalStore::open(std::path::Path::new(":memory:")).unwrap());
+			// SereinK defaults activity sharing on until the owner turns it off.
 			assert!(matches!(
 				execute(&mut store, &safety, Id(0), 0, Operation::LoadGameActivity),
-				Outcome::GameActivity(Ok(false))
+				Outcome::GameActivity(Ok(true))
 			));
 			assert!(matches!(
 				execute(

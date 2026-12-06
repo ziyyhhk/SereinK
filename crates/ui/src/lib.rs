@@ -5826,6 +5826,22 @@ impl MessagingUi {
 		{
 			commands.push(command);
 		}
+		if let Some((guild, page)) = self.server_menu.page_requested.take()
+			&& let Some(command) = self.preview_server_settings_page(state, guild, page)
+		{
+			commands.push(command);
+		}
+		if let Some(thread) = self.server_menu.threads_requested.take() {
+			if state.archives.is_some() {
+				commands.push(state.clear_archives());
+			}
+			if let Some(command) = state.select(thread) {
+				commands.push(command);
+			}
+		}
+		if std::mem::take(&mut self.server_menu.privacy_requested) {
+			self.open_messaging_permissions();
+		}
 		if let Some(guild) = self.server_menu.mark_read_requested.take()
 			&& let Some(command) = state.prepare_mark_guild_read(guild)
 		{

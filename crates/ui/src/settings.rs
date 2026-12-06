@@ -408,6 +408,13 @@ impl MessagingUi {
 		self.settings.query.clear();
 	}
 
+	/// The account's DM privacy controls, reached from a server's Privacy Settings item.
+	pub(super) fn open_messaging_permissions(&mut self) {
+		self.settings.open = true;
+		self.settings.page = Page::MessagingPermissions;
+		self.settings.query.clear();
+	}
+
 	/// Fixture-only entry point: opens the theme maker on the requested editor tab.
 	#[cfg(feature = "demo")]
 	pub fn preview_theme_maker(&mut self, tab: &str) {

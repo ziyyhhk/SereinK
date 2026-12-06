@@ -694,10 +694,22 @@ impl MessagingUi {
 							}
 							self.server_menu.read_item(ui, state, id);
 							ui.separator();
+							self.server_menu.page_items(ui, state, id);
 							let settings = self.server_menu.settings_item(ui, state, id);
 							let notifications = self.server_menu.notifications_item(ui, state, id);
+							self.server_menu.privacy_item(ui);
 							self.server_menu.info_item(ui, state, id);
 							self.server_menu.copy_info_menu(ui, state, id);
+							self.server_menu.limitation_item(
+								ui,
+								state,
+								id,
+								crate::icons::Icon::Pencil,
+								"Edit Per-server Profile",
+								"Edit Per-server Profile",
+								"SereinK does not implement per-server nicknames or avatars. Change your server nickname and avatar in the official Discord client.",
+								None,
+							);
 							self.server_menu.hide_muted_item(ui, state, id);
 							self.server_menu.channel_list_items(ui, state, id);
 							// Browse Channels draws for the active guild, so choosing it from
@@ -712,9 +724,39 @@ impl MessagingUi {
 							if self.server_menu.create_items(ui, state, id) {
 								ui.separator();
 							}
+							self.server_menu.limitation_item(
+								ui,
+								state,
+								id,
+								crate::icons::Icon::Calendar,
+								"Create Event",
+								"Create Event",
+								"SereinK does not implement scheduled server events. Create and manage events in the official Discord client.",
+								Some("https://support.discord.com/hc/en-us/articles/4409494123927"),
+							);
+							self.server_menu.threads_item(ui, state, id);
+							ui.separator();
+							self.server_menu.limitation_item(
+								ui,
+								state,
+								id,
+								crate::icons::Icon::Sliders,
+								"Security Actions",
+								"Security Actions",
+								"Discord does not expose raid protection actions such as pausing invites or locking the server to user accounts through a documented API. Use the official Discord client.",
+								None,
+							);
+							self.server_menu.report_raid_item(ui, id);
 							self.server_menu.report_item(ui, id);
 							let leave = self.server_menu.leave_item(ui, state, id);
-							if settings || notifications || leave {
+							let page = self
+								.server_menu
+								.page_requested
+								.is_some_and(|(guild, _)| guild == id);
+							let thread = self.server_menu.threads_requested.is_some_and(|thread| {
+								state.channel(thread).and_then(|channel| channel.guild) == Some(id)
+							});
+							if settings || notifications || leave || page || thread {
 								self.guild = Some(id);
 							}
 							ui.separator();

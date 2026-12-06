@@ -5,25 +5,70 @@ use client_core::{Command, State};
 use egui::Color32;
 use model::{
 	Id, Patch,
-	server_settings::{Edit, Settings, Trait},
+	server_settings::{Edit, OnboardingOption, OnboardingPrompt, Settings, Trait},
 };
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum Page {
 	#[default]
 	Profile,
+	Tag,
 	Engagement,
-	Safety,
+	Boost,
 	Emoji,
 	Stickers,
+	Soundboard,
 	Members,
 	Roles,
 	Invites,
+	Access,
 	Integrations,
-	Bans,
+	AppDirectory,
+	Safety,
 	AuditLog,
+	Bans,
+	Community,
+	Onboarding,
+	Insights,
+	WebPage,
+	Discovery,
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Group {
+	Server,
+	Expression,
+	People,
+	Apps,
+	Moderation,
+	Community,
+}
+impl Group {
+	fn label(self) -> &'static str {
+		match self {
+			Self::Server => "Server",
+			Self::Expression => "Expression",
+			Self::People => "People",
+			Self::Apps => "Apps",
+			Self::Moderation => "Moderation",
+			Self::Community => "Community",
+		}
+	}
 }
 impl Page {
+	fn group(self) -> Group {
+		match self {
+			Self::Profile | Self::Tag | Self::Engagement | Self::Boost => Group::Server,
+			Self::Emoji | Self::Stickers | Self::Soundboard => Group::Expression,
+			Self::Members | Self::Roles | Self::Invites | Self::Access => Group::People,
+			Self::Integrations | Self::AppDirectory => Group::Apps,
+			Self::Safety | Self::AuditLog | Self::Bans => Group::Moderation,
+			Self::Community
+			| Self::Onboarding
+			| Self::Insights
+			| Self::WebPage
+			| Self::Discovery => Group::Community,
+		}
+	}
 	/// Title and supporting line of the pages laid out here; the other pages head themselves.
 	fn heading(self) -> Option<(&'static str, &'static str)> {
 		match self {
@@ -31,26 +76,77 @@ impl Page {
 				"server-settings-profile-form-server-profile",
 				"server-settings-profile-form-customize-how-your-server-appears-in-invite-links-and-if",
 			)),
+			Self::Tag => Some((
+				"Server Tag",
+				"The tag Discord shows beside this server's name.",
+			)),
 			Self::Engagement => Some((
 				"server-settings-engagement-engagement",
 				"server-settings-engagement-manage-settings-that-help-keep-your-server-active",
 			)),
+			Self::Boost => Some((
+				"Boost Perks",
+				"This server's real boost tier, boost count and what each tier unlocks.",
+			)),
+			Self::Soundboard => Some((
+				"Soundboard",
+				"Sounds members can play in this server's voice channels.",
+			)),
+			Self::Access => Some((
+				"Access",
+				"Control who can join this server and how new members get in.",
+			)),
+			Self::AppDirectory => Some((
+				"App Directory",
+				"Apps installed in this server, plus Discord's official app directory.",
+			)),
 			Self::Safety => Some((
 				"server-settings-page-safety",
 				"server-settings-safety-subtitle",
+			)),
+			Self::Community => Some((
+				"Community Overview",
+				"Community channels, rules, language and verification.",
+			)),
+			Self::Onboarding => Some((
+				"Onboarding",
+				"Choose what new members answer before they can talk in this server.",
+			)),
+			Self::Insights => Some((
+				"Server Insights",
+				"A local snapshot of this server's size; Discord does not expose analytics to user accounts.",
+			)),
+			Self::WebPage => Some((
+				"Server Web Page",
+				"How this server appears on Discord's public server directory.",
+			)),
+			Self::Discovery => Some((
+				"Discovery",
+				"Whether this server appears in Discord's public server directory.",
 			)),
 			_ => None,
 		}
 	}
 	fn allowed(self, state: &State, guild: Id) -> bool {
 		match self {
-			Self::Profile | Self::Engagement | Self::Safety => state.can_manage_guild(guild),
-			Self::Emoji => state.can_open_emoji_settings(guild),
+			Self::Profile
+			| Self::Tag
+			| Self::Engagement
+			| Self::Boost
+			| Self::Community
+			| Self::Onboarding
+			| Self::Insights
+			| Self::WebPage
+			| Self::Discovery
+			| Self::Safety => state.can_manage_guild(guild),
+			Self::Emoji | Self::Soundboard => state.can_open_emoji_settings(guild),
 			Self::Stickers => state.can_open_sticker_settings(guild),
 			Self::Members => state.can_open_member_settings(guild),
 			Self::Roles => state.can_open_role_settings(guild),
-			Self::Invites => state.can_open_invite_settings(guild),
-			Self::Integrations => state.can_open_integration_settings(guild),
+			Self::Invites | Self::Access => {
+				state.can_open_invite_settings(guild) || state.can_manage_guild(guild)
+			}
+			Self::Integrations | Self::AppDirectory => state.can_open_integration_settings(guild),
 			Self::Bans => state.can_open_ban_settings(guild),
 			Self::AuditLog => state.can_open_audit_log_settings(guild),
 		}
@@ -58,16 +154,26 @@ impl Page {
 	fn label(self) -> &'static str {
 		match self {
 			Self::Profile => "server-settings-page-profile",
+			Self::Tag => "Server Tag",
 			Self::Engagement => "server-settings-page-engagement",
-			Self::Safety => "server-settings-page-safety",
+			Self::Boost => "Boost Perks",
 			Self::Emoji => "server-settings-page-emoji",
 			Self::Stickers => "server-settings-page-stickers",
+			Self::Soundboard => "Soundboard",
 			Self::Members => "server-settings-page-members",
 			Self::Roles => "server-settings-page-roles",
 			Self::Invites => "server-settings-page-invites",
+			Self::Access => "Access",
 			Self::Integrations => "server-settings-page-integrations",
-			Self::Bans => "Bans",
+			Self::AppDirectory => "App Directory",
+			Self::Safety => "server-settings-page-safety",
 			Self::AuditLog => "server-settings-page-audit-log",
+			Self::Bans => "Bans",
+			Self::Community => "Community Overview",
+			Self::Onboarding => "Onboarding",
+			Self::Insights => "Server Insights",
+			Self::WebPage => "Server Web Page",
+			Self::Discovery => "Discovery",
 		}
 	}
 }
@@ -299,6 +405,34 @@ impl MessagingUi {
 		}
 	}
 
+	/// Opens the same editor directly on a requested page, for context-menu shortcuts.
+	pub fn preview_server_settings_page(
+		&mut self,
+		state: &mut State,
+		guild: Id,
+		page: &str,
+	) -> Option<Command> {
+		let command = self.preview_server_settings(state, guild);
+		if self.server_settings.scope.map(|(_, open)| open) == Some(guild) {
+			let target = match page {
+				"tag" => Page::Tag,
+				"boost" => Page::Boost,
+				"access" => Page::Access,
+				"app-directory" => Page::AppDirectory,
+				"community" => Page::Community,
+				"onboarding" => Page::Onboarding,
+				"insights" => Page::Insights,
+				"web-page" => Page::WebPage,
+				"discovery" => Page::Discovery,
+				_ => Page::Profile,
+			};
+			if target.allowed(state, guild) {
+				self.server_settings.page = target;
+			}
+		}
+		command
+	}
+
 	pub fn take_server_icon_request(&mut self) -> Option<(u64, Id, u64)> {
 		let editor = &mut self.server_settings;
 		if !std::mem::take(&mut editor.icon_requested) {
@@ -403,6 +537,7 @@ impl Editor {
 				|| state.can_open_member_settings(guild)
 				|| state.can_open_role_settings(guild)
 				|| state.can_open_integration_settings(guild)
+				|| state.can_open_invite_settings(guild)
 				|| state.can_open_ban_settings(guild)
 				|| state.can_open_audit_log_settings(guild))
 			|| !state.guilds.iter().any(|known| known.id == guild)
@@ -435,6 +570,8 @@ impl Editor {
 				Page::Bans
 			} else if state.can_open_integration_settings(guild) {
 				Page::Integrations
+			} else if state.can_open_invite_settings(guild) {
+				Page::Invites
 			} else {
 				Page::AuditLog
 			};
@@ -454,12 +591,12 @@ impl Editor {
 			commands.push(command);
 		}
 		self.integrations.sync(state, guild);
-		if self.page == Page::Integrations
+		if matches!(self.page, Page::Integrations | Page::AppDirectory)
 			&& let Some(command) = self.integrations.load(state, guild)
 		{
 			commands.push(command);
 		}
-		if self.page == Page::Invites
+		if matches!(self.page, Page::Invites | Page::Access)
 			&& let Some(command) = self.invites.load(state, guild)
 		{
 			commands.push(command);
@@ -617,18 +754,28 @@ impl Editor {
 		avatars: &mut Avatars,
 		commands: &mut Vec<Command>,
 	) {
-		const PAGES: [Page; 11] = [
+		const PAGES: [Page; 21] = [
 			Page::Profile,
+			Page::Tag,
 			Page::Engagement,
-			Page::Safety,
+			Page::Boost,
 			Page::Emoji,
 			Page::Stickers,
+			Page::Soundboard,
 			Page::Members,
 			Page::Roles,
 			Page::Invites,
+			Page::Access,
 			Page::Integrations,
-			Page::Bans,
+			Page::AppDirectory,
+			Page::Safety,
 			Page::AuditLog,
+			Page::Bans,
+			Page::Community,
+			Page::Onboarding,
+			Page::Insights,
+			Page::WebPage,
+			Page::Discovery,
 		];
 		let colors = design::palette(ui);
 		if compact {
@@ -650,34 +797,23 @@ impl Editor {
 			}
 			self.navigation_header(ui, state, guild, avatars);
 			ui.add_space(12.0);
+			let mut current = None;
 			for page in PAGES {
 				if !page.allowed(state, guild) {
 					continue;
 				}
-				if page == Page::Emoji
-					|| (page == Page::Stickers && !Page::Emoji.allowed(state, guild))
-					|| matches!(page, Page::Members | Page::Integrations | Page::Bans)
-					|| (page == Page::Roles && !Page::Members.allowed(state, guild))
-					|| (page == Page::AuditLog && !Page::Bans.allowed(state, guild))
-				{
-					ui.add_space(10.0);
-					ui.separator();
-					ui.add_space(8.0);
+				if current != Some(page.group()) {
+					if current.is_some() {
+						ui.add_space(10.0);
+						ui.separator();
+						ui.add_space(8.0);
+					}
 					ui.label(design::eyebrow(
 						ui,
-						crate::i18n::translate_if_key(
-							if matches!(page, Page::AuditLog | Page::Bans) {
-								"server-settings-show-moderation"
-							} else if page == Page::Integrations {
-								"server-settings-show-apps"
-							} else if matches!(page, Page::Emoji | Page::Stickers) {
-								"server-settings-show-expression"
-							} else {
-								"server-settings-show-people"
-							},
-						),
+						crate::i18n::translate_if_key(page.group().label()),
 						colors.muted,
 					));
+					current = Some(page.group());
 				}
 				if crate::settings::nav_item(ui, page.label(), self.page == page).clicked() {
 					self.page = page;
@@ -903,7 +1039,25 @@ impl Editor {
 				);
 				return;
 			}
-			Page::Profile | Page::Engagement | Page::Safety => {}
+			Page::AppDirectory => {
+				self.app_directory(ui, state, guild);
+				return;
+			}
+			Page::Soundboard => {
+				self.soundboard(ui);
+				return;
+			}
+			Page::Profile
+			| Page::Tag
+			| Page::Engagement
+			| Page::Boost
+			| Page::Access
+			| Page::Safety
+			| Page::Community
+			| Page::Onboarding
+			| Page::Insights
+			| Page::WebPage
+			| Page::Discovery => {}
 		}
 		if let Some(error) = state.server_settings.error {
 			dialog::notice(ui, dialog::Level::Error, error);
@@ -938,13 +1092,133 @@ impl Editor {
 			if self.page == Page::Profile {
 				self.profile(ui, state, avatars);
 			} else if let Some(draft) = &mut self.draft {
-				if self.page == Page::Safety {
-					safety(ui, draft);
-				} else {
-					engagement(ui, state, draft);
+				match self.page {
+					Page::Safety => safety(ui, draft),
+					Page::Tag => tag_page(ui, draft),
+					Page::Boost => boost_page(ui, draft),
+					Page::Access => access_page(ui, state, draft),
+					Page::Community => community_page(ui, state, draft),
+					Page::Onboarding => onboarding_page(ui, state, draft),
+					Page::Insights => insights_page(ui, state, draft),
+					Page::WebPage => web_page(ui, state, draft),
+					Page::Discovery => discovery_page(ui, draft),
+					_ => engagement(ui, state, draft),
 				}
 			}
 		});
+	}
+
+	fn app_directory(&mut self, ui: &mut egui::Ui, state: &State, guild: Id) {
+		page_heading(ui, Page::AppDirectory);
+		ui.add_space(8.0);
+		design::notice(
+			ui,
+			design::Level::Info,
+			"Apps are the official Discord applications and bots installed in this server. SereinK extensions are separate and live in their own settings.",
+		);
+		ui.add_space(16.0);
+		design::section(ui, "Installed apps", None);
+		design::card(ui, |ui| {
+			let Some(snapshot) = state
+				.server_admin
+				.integrations
+				.as_ref()
+				.filter(|snapshot| snapshot.guild == guild)
+			else {
+				ui.add(egui::Label::new(
+					egui::RichText::new(if state.server_admin.pending {
+						"Loading installed apps…"
+					} else {
+						"Installed apps are not loaded yet."
+					})
+					.size(13.0)
+					.color(design::palette(ui).muted),
+				));
+				return;
+			};
+			let Some(apps) = &snapshot.integrations else {
+				ui.add(egui::Label::new(
+					egui::RichText::new(
+						"Discord did not return the installed app list for this account.",
+					)
+					.size(13.0)
+					.color(design::palette(ui).muted),
+				));
+				return;
+			};
+			if apps.is_empty() {
+				ui.add(egui::Label::new(
+					egui::RichText::new("No apps are installed in this server yet.")
+						.size(13.0)
+						.color(design::palette(ui).muted),
+				));
+				return;
+			}
+			let colors = design::palette(ui);
+			for (index, app) in apps.iter().enumerate() {
+				if index > 0 {
+					design::card_divider(ui);
+				}
+				ui.horizontal(|ui| {
+					ui.vertical(|ui| {
+						ui.label(design::semibold(ui, &app.name, 14.0));
+						let detail = app
+							.application
+							.as_ref()
+							.map(|application| application.description.as_str())
+							.unwrap_or_default();
+						if !detail.is_empty() {
+							ui.add(
+								egui::Label::new(
+									egui::RichText::new(detail).size(12.0).color(colors.muted),
+								)
+								.truncate(),
+							);
+						}
+					});
+					ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+						ui.label(
+							egui::RichText::new(if app.enabled { "Enabled" } else { "Disabled" })
+								.size(12.0)
+								.color(if app.enabled {
+									colors.positive
+								} else {
+									colors.muted
+								}),
+						);
+					});
+				});
+			}
+		});
+		ui.add_space(16.0);
+		ui.horizontal_wrapped(|ui| {
+			if ui.button("Open App Directory").clicked() {
+				ui.ctx().open_url(egui::OpenUrl::new_tab(
+					"https://discord.com/application-directory",
+				));
+			}
+			if ui.button("Manage in Integrations").clicked() {
+				self.page = Page::Integrations;
+			}
+		});
+	}
+
+	/// Server soundboard administration. Discord exposes no user-account API for the server
+	/// soundboard, so this page states the limitation rather than inventing sounds.
+	fn soundboard(&mut self, ui: &mut egui::Ui) {
+		page_heading(ui, Page::Soundboard);
+		ui.add_space(8.0);
+		design::notice(
+			ui,
+			design::Level::Warning,
+			"Discord does not expose server soundboard management to user accounts. Sounds can be managed in the official Discord client; SereinK does not show invented sounds.",
+		);
+		ui.add_space(12.0);
+		if design::button(ui, "Open Soundboard help", design::ButtonKind::Outline).clicked() {
+			ui.ctx().open_url(egui::OpenUrl::new_tab(
+				"https://support.discord.com/hc/en-us/articles/12612888127767",
+			));
+		}
 	}
 
 	fn save_bar(&mut self, ui: &mut egui::Ui, state: &mut State, commands: &mut Vec<Command>) {
@@ -1193,7 +1467,18 @@ impl Editor {
 						});
 					}
 					ui.advance_cursor_after_rect(icon_rect);
-					ui.label(design::semibold(ui, &draft.name, 16.0));
+					ui.horizontal_wrapped(|ui| {
+						ui.label(design::semibold(ui, &draft.name, 16.0));
+						if let Some(tag) = &draft.tag {
+							ui.add(
+								egui::Button::new(egui::RichText::new(tag.clone()).size(12.0))
+									.sense(egui::Sense::hover())
+									.fill(Color32::TRANSPARENT)
+									.stroke(egui::Stroke::new(1.0, colors.border))
+									.corner_radius(4),
+							);
+						}
+					});
 					ui.horizontal_wrapped(|ui| {
 						if let Some(count) = draft.online_count {
 							ui.colored_label(
@@ -1214,9 +1499,9 @@ impl Editor {
 					let seconds = ((draft.guild.0 >> 22) + 1_420_070_400_000) / 1000;
 					if let Ok(date) = time::OffsetDateTime::from_unix_timestamp(seconds as i64) {
 						ui.weak(format!(
-							"{} {} {}",
+							"{} {}/{}",
 							crate::i18n::translate("server-settings-preview-established"),
-							date.month(),
+							date.month() as u8,
 							date.year()
 						));
 					}
@@ -1230,7 +1515,7 @@ impl Editor {
 										if entry.emoji.is_some() { " " } else { "" },
 										entry.label
 									))
-									.wrap()
+									.wrap_mode(egui::TextWrapMode::Wrap)
 									.sense(egui::Sense::hover())
 									.fill(Color32::TRANSPARENT)
 									.stroke(egui::Stroke::new(1.0, colors.border))
@@ -1239,6 +1524,36 @@ impl Editor {
 							}
 						}
 					});
+					let badges: Vec<&str> = draft
+						.features
+						.iter()
+						.filter_map(|feature| match feature.as_str() {
+							"VERIFIED" => Some("Verified"),
+							"PARTNERED" => Some("Partnered"),
+							"DISCOVERABLE" => Some("Discoverable"),
+							"COMMUNITY" => Some("Community"),
+							"NEWS" => Some("Announcement channels"),
+							_ => None,
+						})
+						.collect();
+					if !badges.is_empty() {
+						ui.horizontal_wrapped(|ui| {
+							for badge in badges {
+								ui.add(
+									egui::Button::new(
+										egui::RichText::new(badge).size(11.0).color(colors.accent),
+									)
+									.sense(egui::Sense::hover())
+									.fill(colors.accent.gamma_multiply(0.12))
+									.stroke(egui::Stroke::new(
+										1.0,
+										colors.accent.gamma_multiply(0.4),
+									))
+									.corner_radius(4),
+								);
+							}
+						});
+					}
 					if !draft.description.is_empty() {
 						ui.add_space(8.0);
 						ui.label(&draft.description);
@@ -1332,6 +1647,22 @@ fn pending_page(ui: &mut egui::Ui, page: Page, guild: Id) {
 		}
 		Page::Engagement => pending_engagement(ui, label),
 		Page::Safety => pending_safety(ui, label),
+		Page::Tag
+		| Page::Boost
+		| Page::Access
+		| Page::Community
+		| Page::Onboarding
+		| Page::Insights
+		| Page::WebPage
+		| Page::Discovery => {
+			page_heading(ui, page);
+			ui.add_space(12.0);
+			ui.add(egui::Label::new(
+				egui::RichText::new(label)
+					.size(13.0)
+					.color(design::palette(ui).muted),
+			));
+		}
 		// These pages load their own data and sketch it themselves.
 		Page::Emoji
 		| Page::Stickers
@@ -1340,7 +1671,9 @@ fn pending_page(ui: &mut egui::Ui, page: Page, guild: Id) {
 		| Page::Invites
 		| Page::Integrations
 		| Page::Bans
-		| Page::AuditLog => {}
+		| Page::AuditLog
+		| Page::Soundboard
+		| Page::AppDirectory => {}
 	}
 }
 
@@ -2055,4 +2388,822 @@ fn timeout_picker(ui: &mut egui::Ui, timeout: &mut u32) {
 				);
 			}
 		});
+}
+
+/// One read-only labelled value inside a settings card.
+fn read_row(ui: &mut egui::Ui, label: &str, value: impl Into<String>) {
+	let value = value.into();
+	design::row(ui, label, None, |ui| {
+		ui.add(egui::Label::new(design::medium(ui, value.as_str(), 14.0)).truncate());
+	});
+}
+
+fn has_feature(draft: &Settings, name: &str) -> bool {
+	draft.features.iter().any(|feature| feature == name)
+}
+
+fn verification_name(level: u8) -> &'static str {
+	match level {
+		1 => "Low",
+		2 => "Medium",
+		3 => "High",
+		4 => "Highest",
+		_ => "None",
+	}
+}
+
+fn tag_page(ui: &mut egui::Ui, draft: &mut Settings) {
+	page_heading(ui, Page::Tag);
+	ui.set_max_width(ui.available_width().min(850.0));
+	design::notice(
+		ui,
+		design::Level::Info,
+		"Server tags are assigned by Discord. SereinK shows the tag this server already has; a user account cannot create or change one.",
+	);
+	ui.add_space(16.0);
+	design::section(
+		ui,
+		"Current tag",
+		Some("The short tag Discord shows beside this server's name."),
+	);
+	design::card(ui, |ui| {
+		if let Some(tag) = &draft.tag {
+			ui.horizontal(|ui| {
+				ui.label(design::semibold(ui, format!("#{tag}"), 18.0));
+				if design::button(ui, "Copy tag", design::ButtonKind::Outline).clicked() {
+					ui.ctx().copy_text(tag.clone());
+				}
+			});
+		} else {
+			ui.weak("Discord did not return a tag for this server. Most servers do not have one.");
+		}
+	});
+	ui.add_space(16.0);
+	if design::button(ui, "Open tag help", design::ButtonKind::Outline).clicked() {
+		ui.ctx().open_url(egui::OpenUrl::new_tab(
+			"https://support.discord.com/hc/en-us",
+		));
+	}
+}
+
+const BOOST_PERKS: [(&str, &str); 4] = [
+	("Tier 0", "No perks yet. Two boosts unlock Tier 1."),
+	(
+		"Tier 1",
+		"128 kbps audio, 50 extra emoji slots, animated server icon, invite splash background.",
+	),
+	(
+		"Tier 2",
+		"256 kbps audio, 100 extra emoji slots, 50 MB uploads, server banner.",
+	),
+	(
+		"Tier 3",
+		"384 kbps audio, 250 extra emoji slots, 100 MB uploads, vanity URL.",
+	),
+];
+
+fn boost_page(ui: &mut egui::Ui, draft: &mut Settings) {
+	page_heading(ui, Page::Boost);
+	ui.set_max_width(ui.available_width().min(850.0));
+	design::notice(
+		ui,
+		design::Level::Info,
+		"Boost counts and tier come from Discord. Buying, gifting or removing boosts happens in the official client.",
+	);
+	ui.add_space(16.0);
+	design::section(ui, "Boost status", None);
+	design::card(ui, |ui| {
+		read_row(
+			ui,
+			"Tier",
+			match draft.premium_tier {
+				1 => "Tier 1",
+				2 => "Tier 2",
+				3 => "Tier 3",
+				_ => "No tier",
+			},
+		);
+		design::card_divider(ui);
+		read_row(ui, "Boosts", draft.premium_subscription_count.to_string());
+		design::card_divider(ui);
+		let mut progress = draft.premium_progress_bar_enabled;
+		if design::switch(
+			ui,
+			"Show boost progress bar",
+			Some("Members see how close the server is to the next tier."),
+			&mut progress,
+		)
+		.changed()
+		{
+			draft.premium_progress_bar_enabled = progress;
+		}
+	});
+	ui.add_space(24.0);
+	design::section(ui, "Tier perks", Some("Documented Discord boost perks."));
+	design::card(ui, |ui| {
+		for (index, (tier, perks)) in BOOST_PERKS.into_iter().enumerate() {
+			if index > 0 {
+				design::card_divider(ui);
+			}
+			ui.label(design::semibold(ui, tier, 14.0));
+			ui.weak(perks);
+		}
+	});
+	ui.add_space(16.0);
+	if design::button(ui, "Open Boosting help", design::ButtonKind::Outline).clicked() {
+		ui.ctx().open_url(egui::OpenUrl::new_tab(
+			"https://support.discord.com/hc/en-us/articles/360028038352",
+		));
+	}
+}
+
+fn access_page(ui: &mut egui::Ui, state: &State, draft: &mut Settings) {
+	page_heading(ui, Page::Access);
+	ui.set_max_width(ui.available_width().min(850.0));
+	ui.add_space(4.0);
+	design::section(
+		ui,
+		"Join requirements",
+		Some("The level a member must reach before they can talk in this server."),
+	);
+	design::card(ui, |ui| {
+		for (level, (label, detail)) in (0u8..).zip(VERIFICATION_LEVELS) {
+			if design::radio_row(ui, draft.verification_level == level, label, Some(detail))
+				.clicked()
+			{
+				draft.verification_level = level;
+			}
+		}
+	});
+	ui.add_space(24.0);
+	design::section(ui, "Access overview", None);
+	design::card(ui, |ui| {
+		read_row(
+			ui,
+			"Public directory",
+			if has_feature(draft, "DISCOVERABLE") {
+				"Listed"
+			} else {
+				"Not listed"
+			},
+		);
+		design::card_divider(ui);
+		read_row(
+			ui,
+			"Required verification",
+			verification_name(draft.verification_level),
+		);
+		design::card_divider(ui);
+		read_row(ui, "Server ID", draft.guild.to_string());
+	});
+	ui.add_space(24.0);
+	design::section(
+		ui,
+		"Invite links",
+		Some("Real invite data this account can read."),
+	);
+	design::card(ui, |ui| {
+		if let Some(snapshot) = state
+			.server_admin
+			.invites
+			.as_ref()
+			.filter(|snapshot| snapshot.guild == draft.guild)
+		{
+			read_row(ui, "Active invites", snapshot.items.len().to_string());
+			if snapshot.paused() {
+				ui.add_space(8.0);
+				design::notice(
+					ui,
+					design::Level::Warning,
+					"Discord reports that invites are paused for this server.",
+				);
+			}
+		} else if state.server_admin.pending {
+			ui.weak("Loading invites…");
+		} else {
+			ui.weak("Invite links have not been loaded yet.");
+		}
+	});
+	ui.add_space(16.0);
+	design::notice(
+		ui,
+		design::Level::Info,
+		"Join requests and membership screening are not exposed to user accounts by Discord, so they are not shown here.",
+	);
+}
+
+const LOCALES: [&str; 34] = [
+	"en-US", "en-GB", "es-ES", "es-419", "pt-BR", "fr", "de", "it", "nl", "pl", "ru", "tr", "ja",
+	"ko", "zh-CN", "zh-TW", "vi", "cs", "da", "fi", "nb-NO", "sv-SE", "th", "uk", "hu", "ro", "el",
+	"bg", "hr", "lt", "lv", "et", "sl", "sk",
+];
+
+fn community_page(ui: &mut egui::Ui, state: &State, draft: &mut Settings) {
+	page_heading(ui, Page::Community);
+	ui.set_max_width(ui.available_width().min(850.0));
+	if !draft.community() {
+		design::notice(
+			ui,
+			design::Level::Warning,
+			"This server is not a Community server. Enabling Community requires accepting Discord's Community Guidelines in the official client.",
+		);
+		ui.add_space(12.0);
+		if design::button(ui, "Open Community help", design::ButtonKind::Outline).clicked() {
+			ui.ctx().open_url(egui::OpenUrl::new_tab(
+				"https://support.discord.com/hc/en-us/articles/360047206211",
+			));
+		}
+		return;
+	}
+	design::section(
+		ui,
+		"Community channels",
+		Some("Rules and public updates are published from these channels."),
+	);
+	design::card(ui, |ui| {
+		design::row(ui, "Rules channel", None, |ui| {
+			channel_picker(ui, state, draft.guild, &mut draft.rules_channel_id, false);
+		});
+		design::card_divider(ui);
+		design::row(ui, "Public updates channel", None, |ui| {
+			channel_picker(
+				ui,
+				state,
+				draft.guild,
+				&mut draft.public_updates_channel_id,
+				false,
+			);
+		});
+	});
+	ui.add_space(24.0);
+	design::section(
+		ui,
+		"Language",
+		Some("The language Discord uses for this server's system messages."),
+	);
+	design::card(ui, |ui| {
+		let _ = crate::design::Select::from_id_salt("server-locale")
+			.selected_text(draft.preferred_locale.clone())
+			.width(PICKER_WIDTH.min(ui.available_width()))
+			.show_ui(ui, |ui| {
+				for locale in LOCALES {
+					ui.selectable_value(&mut draft.preferred_locale, locale.to_owned(), locale);
+				}
+			});
+	});
+	ui.add_space(24.0);
+	design::section(
+		ui,
+		"Server features",
+		Some("Features Discord reports for this server."),
+	);
+	design::card(ui, |ui| {
+		if draft.features.is_empty() {
+			ui.weak("Discord reports no public features for this server.");
+		} else {
+			ui.horizontal_wrapped(|ui| {
+				for feature in &draft.features {
+					ui.label(
+						egui::RichText::new(feature)
+							.size(12.0)
+							.color(design::palette(ui).muted),
+					);
+				}
+			});
+		}
+	});
+}
+
+fn new_snowflake() -> Id {
+	let millis = std::time::SystemTime::now()
+		.duration_since(std::time::UNIX_EPOCH)
+		.map_or(0, |duration| duration.as_millis() as u64);
+	Id(((millis.saturating_sub(1_420_070_400_000)) << 22) | 1)
+}
+
+fn onboarding_page(ui: &mut egui::Ui, state: &State, draft: &mut Settings) {
+	page_heading(ui, Page::Onboarding);
+	ui.set_max_width(ui.available_width().min(850.0));
+	let guild = draft.guild;
+	let community = draft.community();
+	let Some(config) = draft.onboarding.as_mut() else {
+		design::notice(
+			ui,
+			design::Level::Warning,
+			if community {
+				"Discord did not return this server's onboarding configuration, or this account cannot read it."
+			} else {
+				"Onboarding is available for Community servers. This server is not a Community server yet."
+			},
+		);
+		return;
+	};
+	let mut enabled = config.enabled;
+	if design::switch(
+		ui,
+		"Onboarding",
+		Some("New members answer these prompts before they can talk."),
+		&mut enabled,
+	)
+	.changed()
+	{
+		config.enabled = enabled;
+	}
+	ui.add_space(20.0);
+	design::section(
+		ui,
+		"Default channels",
+		Some("The channels new members see first, up to seven."),
+	);
+	design::card(ui, |ui| {
+		let channels: Vec<(Id, String)> = state
+			.channels
+			.iter()
+			.filter(|channel| {
+				channel.guild == Some(guild)
+					&& state.can_view(channel.id)
+					&& matches!(channel.kind, 0 | 5)
+			})
+			.map(|channel| (channel.id, channel.name.clone()))
+			.collect();
+		if channels.is_empty() {
+			ui.weak("No visible text channels.");
+			return;
+		}
+		for (id, name) in channels {
+			let mut selected = config.default_channel_ids.contains(&id);
+			if ui.checkbox(&mut selected, name.as_str()).changed() {
+				if selected {
+					if config.default_channel_ids.len()
+						< model::server_settings::MAX_ONBOARDING_DEFAULT_CHANNELS
+					{
+						config.default_channel_ids.push(id);
+					}
+				} else {
+					config.default_channel_ids.retain(|known| *known != id);
+				}
+			}
+		}
+	});
+	ui.add_space(20.0);
+	design::section(ui, "Mode", None);
+	design::card(ui, |ui| {
+		for (mode, label) in [(0u8, "Default"), (1u8, "Advanced")] {
+			if design::radio_row(ui, config.mode == mode, label, None).clicked() {
+				config.mode = mode;
+			}
+		}
+	});
+	ui.add_space(24.0);
+	design::section(
+		ui,
+		"Prompts",
+		Some("Questions new members answer. Each prompt needs at least one option."),
+	);
+	let mut remove_prompt = None;
+	let mut add_option = None;
+	let mut remove_option = None;
+	for (prompt_index, prompt) in config.prompts.iter_mut().enumerate() {
+		let option_count = prompt.options.len();
+		let mut remove = false;
+		design::card(ui, |ui| {
+			ui.horizontal(|ui| {
+				design::input(
+					ui,
+					egui::TextEdit::singleline(&mut prompt.title)
+						.char_limit(120)
+						.hint_text("Prompt title"),
+				);
+				if design::button(ui, "Remove prompt", design::ButtonKind::Danger).clicked() {
+					remove = true;
+				}
+			});
+			ui.add_space(6.0);
+			ui.horizontal_wrapped(|ui| {
+				ui.checkbox(&mut prompt.single_select, "Single select");
+				ui.checkbox(&mut prompt.required, "Required");
+				ui.checkbox(&mut prompt.in_onboarding, "Show in onboarding");
+			});
+			ui.add_space(6.0);
+			crate::design::Select::from_id_salt(("prompt-kind", prompt_index))
+				.selected_text(if prompt.kind == 1 {
+					"Dropdown"
+				} else {
+					"Multiple choice"
+				})
+				.width(200.0)
+				.show_ui(ui, |ui| {
+					ui.selectable_value(&mut prompt.kind, 0u8, "Multiple choice");
+					ui.selectable_value(&mut prompt.kind, 1u8, "Dropdown");
+				});
+			ui.add_space(10.0);
+			let mut remove_option_here = None;
+			for (option_index, option) in prompt.options.iter_mut().enumerate() {
+				ui.add_space(6.0);
+				ui.label(design::eyebrow(
+					ui,
+					format!("Option {}", option_index + 1),
+					design::palette(ui).muted,
+				));
+				design::input(
+					ui,
+					egui::TextEdit::singleline(&mut option.title)
+						.char_limit(150)
+						.hint_text("Option title"),
+				);
+				design::input(
+					ui,
+					egui::TextEdit::multiline(&mut option.description)
+						.char_limit(150)
+						.desired_rows(2)
+						.hint_text("Optional description"),
+				);
+				if !option.channel_ids.is_empty() || !option.role_ids.is_empty() {
+					ui.weak(format!(
+						"Grants {} channel(s) and {} role(s).",
+						option.channel_ids.len(),
+						option.role_ids.len()
+					));
+				}
+				if let Some(channels) =
+					onboarding_channel_choices(state, guild, &option.channel_ids)
+				{
+					ui.collapsing("Edit channels", |ui| {
+						for (id, name) in channels {
+							let mut selected = option.channel_ids.contains(&id);
+							if ui.checkbox(&mut selected, name.as_str()).changed() {
+								if selected {
+									if option.channel_ids.len()
+										< model::server_settings::MAX_ONBOARDING_DEFAULT_CHANNELS
+									{
+										option.channel_ids.push(id);
+									}
+								} else {
+									option.channel_ids.retain(|known| *known != id);
+								}
+							}
+						}
+					});
+				}
+				if let Some(roles) = onboarding_role_choices(state, guild, &option.role_ids) {
+					ui.collapsing("Edit roles", |ui| {
+						for (id, name) in roles {
+							let mut selected = option.role_ids.contains(&id);
+							if ui.checkbox(&mut selected, name.as_str()).changed() {
+								if selected {
+									if option.role_ids.len() < 50 {
+										option.role_ids.push(id);
+									}
+								} else {
+									option.role_ids.retain(|known| *known != id);
+								}
+							}
+						}
+					});
+				}
+				if option_count > 1
+					&& design::button(ui, "Remove option", design::ButtonKind::Outline).clicked()
+				{
+					remove_option_here = Some(option_index);
+				}
+			}
+			ui.add_space(8.0);
+			if design::button(ui, "Add option", design::ButtonKind::Outline).clicked() {
+				add_option = Some(prompt_index);
+			}
+			if remove {
+				remove_prompt = Some(prompt_index);
+			}
+			if let Some(option_index) = remove_option_here {
+				remove_option = Some((prompt_index, option_index));
+			}
+		});
+		ui.add_space(12.0);
+	}
+	if let Some(index) = remove_prompt {
+		config.prompts.remove(index);
+	}
+	if let Some(index) = add_option
+		&& let Some(prompt) = config.prompts.get_mut(index)
+		&& prompt.options.len() < model::server_settings::MAX_ONBOARDING_OPTIONS
+	{
+		prompt.options.push(OnboardingOption {
+			id: new_snowflake(),
+			title: "New option".into(),
+			..Default::default()
+		});
+	}
+	if let Some((prompt_index, option_index)) = remove_option
+		&& let Some(prompt) = config.prompts.get_mut(prompt_index)
+		&& prompt.options.len() > 1
+	{
+		prompt.options.remove(option_index);
+	}
+	let at_limit = config.prompts.len() >= model::server_settings::MAX_ONBOARDING_PROMPTS;
+	let add_prompt = ui
+		.add_enabled_ui(!at_limit, |ui| {
+			design::button(ui, "Add prompt", design::ButtonKind::Outline)
+		})
+		.inner
+		.clicked();
+	if add_prompt {
+		config.prompts.push(OnboardingPrompt {
+			id: new_snowflake(),
+			title: "New prompt".into(),
+			options: vec![OnboardingOption {
+				id: new_snowflake(),
+				title: "New option".into(),
+				..Default::default()
+			}],
+			..Default::default()
+		});
+	}
+	ui.add_space(16.0);
+	design::notice(
+		ui,
+		design::Level::Info,
+		"Onboarding is saved with the rest of this page's settings. Discord requires every prompt to keep its existing options.",
+	);
+}
+
+fn onboarding_channel_choices(
+	state: &State,
+	guild: Id,
+	selected: &[Id],
+) -> Option<Vec<(Id, String)>> {
+	let mut choices: Vec<(Id, String)> = state
+		.channels
+		.iter()
+		.filter(|channel| {
+			channel.guild == Some(guild)
+				&& state.can_view(channel.id)
+				&& matches!(channel.kind, 0 | 4 | 5)
+		})
+		.map(|channel| (channel.id, channel.name.clone()))
+		.collect();
+	// Keep a channel the account can no longer see selectable so a save cannot silently drop it.
+	for id in selected {
+		if !choices.iter().any(|(known, _)| known == id)
+			&& let Some(channel) = state.channel(*id)
+		{
+			choices.push((*id, channel.name.clone()));
+		}
+	}
+	(!choices.is_empty()).then_some(choices)
+}
+
+fn onboarding_role_choices(state: &State, guild: Id, selected: &[Id]) -> Option<Vec<(Id, String)>> {
+	let mut choices: Vec<(Id, String)> = state
+		.guild_roles(guild)
+		.map(|roles| {
+			roles
+				.iter()
+				.map(|role| (role.id, role.name.clone()))
+				.collect()
+		})
+		.unwrap_or_default();
+	for id in selected {
+		if !choices.iter().any(|(known, _)| known == id)
+			&& let Some(role) = state
+				.guild_roles(guild)
+				.and_then(|roles| roles.iter().find(|role| role.id == *id))
+		{
+			choices.push((role.id, role.name.clone()));
+		}
+	}
+	(!choices.is_empty()).then_some(choices)
+}
+
+fn insights_page(ui: &mut egui::Ui, state: &State, draft: &mut Settings) {
+	page_heading(ui, Page::Insights);
+	ui.set_max_width(ui.available_width().min(850.0));
+	design::notice(
+		ui,
+		design::Level::Info,
+		"Discord does not expose server analytics such as message counts, retention or growth to user accounts. This page shows only counts this client can observe.",
+	);
+	ui.add_space(16.0);
+	let guild = draft.guild;
+	design::section(ui, "Members", None);
+	design::card(ui, |ui| {
+		read_row(
+			ui,
+			"Members",
+			draft
+				.member_count
+				.map_or_else(|| "Not reported".to_owned(), |count| count.to_string()),
+		);
+		design::card_divider(ui);
+		read_row(
+			ui,
+			"Online",
+			draft
+				.online_count
+				.map_or_else(|| "Not reported".to_owned(), |count| count.to_string()),
+		);
+	});
+	ui.add_space(24.0);
+	design::section(
+		ui,
+		"Structure",
+		Some("Channels and roles this account can see."),
+	);
+	design::card(ui, |ui| {
+		let visible = |kinds: &[u8]| {
+			state
+				.channels
+				.iter()
+				.filter(|channel| {
+					channel.guild == Some(guild)
+						&& state.can_view(channel.id)
+						&& kinds.contains(&channel.kind)
+				})
+				.count()
+		};
+		read_row(
+			ui,
+			"Visible channels",
+			state
+				.channels
+				.iter()
+				.filter(|channel| channel.guild == Some(guild) && state.can_view(channel.id))
+				.count()
+				.to_string(),
+		);
+		design::card_divider(ui);
+		read_row(ui, "Text channels", visible(&[0, 5]).to_string());
+		design::card_divider(ui);
+		read_row(ui, "Voice channels", visible(&[2, 13]).to_string());
+		design::card_divider(ui);
+		read_row(ui, "Forums", visible(&[15, 16]).to_string());
+		design::card_divider(ui);
+		read_row(
+			ui,
+			"Roles",
+			state
+				.guild_roles(guild)
+				.map_or(0, |roles| roles.len())
+				.to_string(),
+		);
+	});
+	ui.add_space(24.0);
+	design::section(ui, "Expression and boosts", None);
+	design::card(ui, |ui| {
+		read_row(
+			ui,
+			"Emoji",
+			state
+				.guild(guild)
+				.and_then(|guild| guild.emojis.as_ref())
+				.map_or(0, Vec::len)
+				.to_string(),
+		);
+		design::card_divider(ui);
+		read_row(
+			ui,
+			"Stickers",
+			state
+				.guild(guild)
+				.and_then(|guild| guild.stickers.as_ref())
+				.map_or(0, Vec::len)
+				.to_string(),
+		);
+		design::card_divider(ui);
+		read_row(ui, "Boosts", draft.premium_subscription_count.to_string());
+		design::card_divider(ui);
+		read_row(
+			ui,
+			"Boost tier",
+			match draft.premium_tier {
+				1 => "Tier 1",
+				2 => "Tier 2",
+				3 => "Tier 3",
+				_ => "No tier",
+			},
+		);
+	});
+}
+
+fn web_page(ui: &mut egui::Ui, state: &State, draft: &mut Settings) {
+	page_heading(ui, Page::WebPage);
+	ui.set_max_width(ui.available_width().min(850.0));
+	design::section(
+		ui,
+		"Public page",
+		Some("How this server appears when Discord lists it publicly."),
+	);
+	design::card(ui, |ui| {
+		read_row(
+			ui,
+			"Listed in the server directory",
+			if has_feature(draft, "DISCOVERABLE") {
+				"Yes"
+			} else {
+				"No"
+			},
+		);
+		design::card_divider(ui);
+		read_row(
+			ui,
+			"Vanity URL",
+			draft
+				.vanity_url_code
+				.as_ref()
+				.map_or_else(|| "Not set".to_owned(), |code| format!("discord.gg/{code}")),
+		);
+		design::card_divider(ui);
+		read_row(
+			ui,
+			"Public updates channel",
+			draft
+				.public_updates_channel_id
+				.and_then(|id| state.channel(id))
+				.map_or_else(|| "Not set".to_owned(), |channel| channel.name.clone()),
+		);
+	});
+	ui.add_space(16.0);
+	design::notice(
+		ui,
+		design::Level::Info,
+		"Managing a public server page requires Discord's Discovery settings, which are not exposed to user accounts. SereinK shows the real status and link instead.",
+	);
+	ui.add_space(12.0);
+	ui.horizontal_wrapped(|ui| {
+		if let Some(code) = &draft.vanity_url_code
+			&& design::button(ui, "Copy vanity URL", design::ButtonKind::Outline).clicked()
+		{
+			ui.ctx().copy_text(format!("https://discord.gg/{code}"));
+		}
+		if design::button(ui, "Open server directory", design::ButtonKind::Outline).clicked() {
+			ui.ctx()
+				.open_url(egui::OpenUrl::new_tab("https://discord.com/servers"));
+		}
+	});
+}
+
+fn discovery_page(ui: &mut egui::Ui, draft: &mut Settings) {
+	page_heading(ui, Page::Discovery);
+	ui.set_max_width(ui.available_width().min(850.0));
+	let discoverable = has_feature(draft, "DISCOVERABLE");
+	design::notice(
+		ui,
+		if discoverable {
+			design::Level::Success
+		} else {
+			design::Level::Info
+		},
+		if discoverable {
+			"This server is listed in Discord's public server directory."
+		} else {
+			"This server is not listed in Discord's public server directory."
+		},
+	);
+	ui.add_space(16.0);
+	design::section(ui, "Status", None);
+	design::card(ui, |ui| {
+		read_row(ui, "Discoverable", if discoverable { "Yes" } else { "No" });
+		design::card_divider(ui);
+		read_row(
+			ui,
+			"Members",
+			draft
+				.member_count
+				.map_or_else(|| "Not reported".to_owned(), |count| count.to_string()),
+		);
+		design::card_divider(ui);
+		read_row(
+			ui,
+			"Verification level",
+			verification_name(draft.verification_level),
+		);
+	});
+	ui.add_space(16.0);
+	design::section(
+		ui,
+		"Requirements",
+		Some("Discord's documented Discovery requirements."),
+	);
+	design::card(ui, |ui| {
+		for requirement in [
+			"At least 1,000 members.",
+			"An active Community server with rules and moderation.",
+			"Safe-for-work content and a clear server description.",
+			"Two-factor authentication required for moderators.",
+		] {
+			ui.label(egui::RichText::new(requirement).size(13.0));
+			ui.add_space(4.0);
+		}
+	});
+	ui.add_space(16.0);
+	design::notice(
+		ui,
+		design::Level::Info,
+		"Applying for and managing Discovery is restricted to Discord's official client and review process; it is not exposed to user accounts here.",
+	);
+	ui.add_space(12.0);
+	if design::button(ui, "Open Discovery help", design::ButtonKind::Outline).clicked() {
+		ui.ctx().open_url(egui::OpenUrl::new_tab(
+			"https://support.discord.com/hc/en-us/articles/360030843331",
+		));
+	}
 }

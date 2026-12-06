@@ -53,6 +53,7 @@ fn settings_edit(value: ServerSettingsPatch) -> Result<server_settings::Edit, St
 		afk_timeout: value.afk_timeout,
 		verification_level: None,
 		explicit_content_filter: None,
+		..Default::default()
 	})
 }
 

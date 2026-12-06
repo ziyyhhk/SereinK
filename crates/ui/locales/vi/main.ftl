@@ -5376,5 +5376,5 @@ server-bans-show-limit = The ban list reached its local entry or memory limit.
 
 # Untranslated keys keep the English text.
 guild-folders-server-folders-group-hint = Choose a server to put both in a folder
-guild-rail-counts = ? { $online } online ? { $members } members
+guild-rail-counts = ● { $online } online · { $members } members
 notifications-notification-rail-friends-online = { $count } ONLINE

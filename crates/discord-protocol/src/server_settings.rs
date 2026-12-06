@@ -3,7 +3,10 @@
 use crate::DecodeError;
 use model::{
 	Id, Patch,
-	server_settings::{ACTIVITY_DISABLED, ACTIVITY_ENABLED, Edit, Settings, Trait},
+	server_settings::{
+		ACTIVITY_DISABLED, ACTIVITY_ENABLED, Edit, Onboarding, OnboardingOption, OnboardingPrompt,
+		Settings, Trait,
+	},
 };
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -23,6 +26,25 @@ struct Guild {
 	verification_level: u8,
 	#[serde(default)]
 	explicit_content_filter: u8,
+	#[serde(default)]
+	premium_tier: u8,
+	#[serde(default)]
+	premium_subscription_count: u64,
+	#[serde(default)]
+	premium_progress_bar_enabled: bool,
+	#[serde(default)]
+	vanity_url_code: Option<String>,
+	#[serde(default)]
+	rules_channel_id: Option<Id>,
+	#[serde(default)]
+	public_updates_channel_id: Option<Id>,
+	#[serde(default = "default_locale")]
+	preferred_locale: String,
+	#[serde(default)]
+	nsfw_level: u8,
+}
+fn default_locale() -> String {
+	"en-US".into()
 }
 #[derive(Deserialize)]
 struct Profile {
@@ -31,9 +53,12 @@ struct Profile {
 	icon_hash: Option<String>,
 	description: Option<String>,
 	brand_color_primary: Option<String>,
+	#[serde(default)]
 	traits: Vec<ProfileTrait>,
 	online_count: Option<u64>,
 	member_count: Option<u64>,
+	#[serde(default)]
+	tag: Option<String>,
 }
 #[derive(Deserialize)]
 struct ProfileTrait {
@@ -118,6 +143,20 @@ pub fn decode_settings(
 		verification_level: metadata.verification_level,
 		explicit_content_filter: metadata.explicit_content_filter,
 		features: metadata.features,
+		premium_tier: metadata.premium_tier,
+		premium_subscription_count: metadata.premium_subscription_count,
+		premium_progress_bar_enabled: metadata.premium_progress_bar_enabled,
+		vanity_url_code: metadata.vanity_url_code.filter(|code| !code.is_empty()),
+		rules_channel_id: metadata.rules_channel_id,
+		public_updates_channel_id: metadata.public_updates_channel_id,
+		preferred_locale: if metadata.preferred_locale.is_empty() {
+			default_locale()
+		} else {
+			metadata.preferred_locale
+		},
+		nsfw_level: metadata.nsfw_level,
+		tag: profile.tag.filter(|tag| !tag.is_empty()),
+		onboarding: None,
 	};
 	if !settings.valid() {
 		return Err(DecodeError);
@@ -177,6 +216,18 @@ pub fn encode_edit(edit: &Edit, latest: &Settings) -> Result<(Value, Value), Dec
 	if let Some(value) = edit.explicit_content_filter {
 		guild.insert("explicit_content_filter".into(), json!(value));
 	}
+	insert_id(&mut guild, "rules_channel_id", &edit.rules_channel_id);
+	insert_id(
+		&mut guild,
+		"public_updates_channel_id",
+		&edit.public_updates_channel_id,
+	);
+	if let Some(value) = &edit.preferred_locale {
+		guild.insert("preferred_locale".into(), json!(value));
+	}
+	if let Some(value) = edit.premium_progress_bar_enabled {
+		guild.insert("premium_progress_bar_enabled".into(), json!(value));
+	}
 	if let Some(value) = edit.activity_feed {
 		let mut features: Vec<&str> = latest
 			.features
@@ -214,6 +265,119 @@ pub fn confirm_guild(bytes: &[u8], guild: Id) -> Result<(), DecodeError> {
 		return Err(DecodeError);
 	}
 	Ok(())
+}
+
+#[derive(Deserialize)]
+struct OnboardingEmoji {
+	#[serde(default)]
+	name: Option<String>,
+}
+#[derive(Deserialize)]
+struct OnboardingOptionWire {
+	id: Id,
+	title: String,
+	#[serde(default)]
+	description: String,
+	#[serde(default)]
+	emoji: Option<OnboardingEmoji>,
+	#[serde(default)]
+	channel_ids: Vec<Id>,
+	#[serde(default)]
+	role_ids: Vec<Id>,
+}
+#[derive(Deserialize)]
+struct OnboardingPromptWire {
+	id: Id,
+	title: String,
+	#[serde(default)]
+	single_select: bool,
+	#[serde(default)]
+	required: bool,
+	#[serde(default)]
+	in_onboarding: bool,
+	#[serde(default, rename = "type")]
+	kind: u8,
+	#[serde(default)]
+	options: Vec<OnboardingOptionWire>,
+}
+#[derive(Deserialize)]
+struct OnboardingWire {
+	#[serde(default)]
+	enabled: bool,
+	#[serde(default)]
+	mode: u8,
+	#[serde(default)]
+	default_channel_ids: Vec<Id>,
+	#[serde(default)]
+	prompts: Vec<OnboardingPromptWire>,
+}
+/// Decodes the administrator onboarding object; malformed or oversized answers are rejected
+/// rather than partially applied.
+pub fn onboarding(bytes: &[u8]) -> Result<Onboarding, DecodeError> {
+	if bytes.len() > MAX_SETTINGS_WIRE {
+		return Err(DecodeError);
+	}
+	let wire: OnboardingWire = crate::decode(bytes)?;
+	let config = Onboarding {
+		enabled: wire.enabled,
+		mode: wire.mode,
+		default_channel_ids: wire.default_channel_ids,
+		prompts: wire
+			.prompts
+			.into_iter()
+			.map(|prompt| OnboardingPrompt {
+				id: prompt.id,
+				title: prompt.title,
+				single_select: prompt.single_select,
+				required: prompt.required,
+				in_onboarding: prompt.in_onboarding,
+				kind: prompt.kind,
+				options: prompt
+					.options
+					.into_iter()
+					.map(|option| OnboardingOption {
+						id: option.id,
+						title: option.title,
+						description: option.description,
+						emoji: option.emoji.and_then(|emoji| emoji.name),
+						channel_ids: option.channel_ids,
+						role_ids: option.role_ids,
+					})
+					.collect(),
+			})
+			.collect(),
+	};
+	if !config.valid() {
+		return Err(DecodeError);
+	}
+	Ok(config)
+}
+/// The PUT body Discord expects; every prompt and option keeps its existing ID.
+pub fn onboarding_body(config: &Onboarding) -> Result<Value, DecodeError> {
+	if !config.valid() {
+		return Err(DecodeError);
+	}
+	Ok(json!({
+		"enabled": config.enabled,
+		"mode": config.mode,
+		"default_channel_ids": config.default_channel_ids,
+		"prompts": config.prompts.iter().map(|prompt| json!({
+			"id": prompt.id,
+			"title": prompt.title,
+			"single_select": prompt.single_select,
+			"required": prompt.required,
+			"in_onboarding": prompt.in_onboarding,
+			"type": prompt.kind,
+			"options": prompt.options.iter().map(|option| json!({
+				"id": option.id,
+				"title": option.title,
+				"description": option.description,
+				"emoji": option.emoji.as_ref().map(|name| json!({"id": null, "name": name, "animated": false})),
+				"channel_ids": option.channel_ids,
+				"role_ids": option.role_ids,
+			})).collect::<Vec<_>>(),
+		})).collect::<Vec<_>>(),
+	}))
 }
 
 #[cfg(test)]

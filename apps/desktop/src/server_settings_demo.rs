@@ -2,7 +2,7 @@
 use client_core::{Command, Envelope, Event, State};
 use model::{
 	Id,
-	server_settings::{Edit, Settings, Trait},
+	server_settings::{Edit, Onboarding, OnboardingOption, OnboardingPrompt, Settings, Trait},
 };
 
 fn snapshot(state: &State, guild: Id) -> Settings {
@@ -42,6 +42,32 @@ fn snapshot(state: &State, guild: Id) -> Settings {
 			"COMMUNITY".into(),
 			model::server_settings::ACTIVITY_ENABLED.into(),
 		],
+		tag: Some("serein".into()),
+		onboarding: Some(Onboarding {
+			enabled: true,
+			mode: 0,
+			default_channel_ids: vec![],
+			prompts: vec![OnboardingPrompt {
+				id: Id(901),
+				title: "What brings you here?".into(),
+				single_select: true,
+				required: true,
+				in_onboarding: true,
+				kind: 0,
+				options: vec![
+					OnboardingOption {
+						id: Id(902),
+						title: "Games".into(),
+						..Default::default()
+					},
+					OnboardingOption {
+						id: Id(903),
+						title: "Conversation".into(),
+						..Default::default()
+					},
+				],
+			}],
+		}),
 		..Default::default()
 	}
 }

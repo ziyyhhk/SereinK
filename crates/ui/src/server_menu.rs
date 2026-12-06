@@ -19,6 +19,14 @@ enum Dialog {
 	Leave(Id),
 	Notifications(Id),
 	Info(Id),
+	Threads(Id),
+	/// An action this client cannot perform, stated exactly instead of faked.
+	Limitation {
+		guild: Id,
+		title: &'static str,
+		body: &'static str,
+		link: Option<&'static str>,
+	},
 	Create {
 		guild: Id,
 		anchor: Id,
@@ -33,6 +41,8 @@ impl Dialog {
 			| Self::Leave(guild)
 			| Self::Notifications(guild)
 			| Self::Info(guild)
+			| Self::Threads(guild)
+			| Self::Limitation { guild, .. }
 			| Self::Create { guild, .. } => guild,
 		}
 	}
@@ -44,6 +54,12 @@ type InviteTarget = ((Id, Option<Id>, u64), Option<Id>);
 #[derive(Default)]
 pub(super) struct ServerMenu {
 	pub settings_requested: Option<Id>,
+	/// A context-menu shortcut asking for one server settings page.
+	pub page_requested: Option<(Id, &'static str)>,
+	/// A thread chosen from the Active Threads dialog.
+	pub threads_requested: Option<Id>,
+	/// Privacy Settings is account-scoped; the app opens the settings modal.
+	pub privacy_requested: bool,
 	pub mark_read_requested: Option<Id>,
 	pub mark_all_read_requested: bool,
 	pub mark_read_folder_requested: Option<Vec<Id>>,
@@ -355,6 +371,112 @@ impl ServerMenu {
 		}
 		false
 	}
+	/// Boost, Insights and App Directory open the real settings pages that back them.
+	pub fn page_items(&mut self, ui: &mut egui::Ui, state: &State, guild: Id) {
+		if state.can_manage_guild(guild) {
+			self.page_item(ui, guild, icons::Icon::Crown, "Server Boost", "boost");
+			self.page_item(
+				ui,
+				guild,
+				icons::Icon::ChartBar,
+				"Server Insights",
+				"insights",
+			);
+		}
+		if state.can_open_integration_settings(guild) {
+			self.page_item(
+				ui,
+				guild,
+				icons::Icon::Compass,
+				"App Directory",
+				"app-directory",
+			);
+		}
+	}
+	fn page_item(
+		&mut self,
+		ui: &mut egui::Ui,
+		guild: Id,
+		icon: icons::Icon,
+		label: &'static str,
+		page: &'static str,
+	) {
+		if menu_row(ui, icon, label, design::palette(ui).text).clicked() {
+			self.page_requested = Some((guild, page));
+			ui.close();
+		}
+	}
+	/// The server's loaded threads, opened in place instead of guessing a parent channel.
+	pub fn threads_item(&mut self, ui: &mut egui::Ui, state: &State, guild: Id) {
+		if state.guild(guild).is_none() {
+			return;
+		}
+		if menu_row(
+			ui,
+			icons::Icon::Threads,
+			"Active Threads",
+			design::palette(ui).text,
+		)
+		.clicked()
+		{
+			self.dialog = Some(Dialog::Threads(guild));
+			self.generation = state.generation;
+			ui.close();
+		}
+	}
+	/// Account privacy lives in the settings modal's Messaging Permissions page.
+	pub fn privacy_item(&mut self, ui: &mut egui::Ui) {
+		if menu_row(
+			ui,
+			icons::Icon::Lock,
+			"Privacy Settings",
+			design::palette(ui).text,
+		)
+		.clicked()
+		{
+			self.privacy_requested = true;
+			ui.close();
+		}
+	}
+	/// A row that opens an exact limitation instead of pretending the action exists.
+	pub fn limitation_item(
+		&mut self,
+		ui: &mut egui::Ui,
+		state: &State,
+		guild: Id,
+		icon: icons::Icon,
+		label: &'static str,
+		title: &'static str,
+		body: &'static str,
+		link: Option<&'static str>,
+	) {
+		if menu_row(ui, icon, label, design::palette(ui).text).clicked() {
+			self.dialog = Some(Dialog::Limitation {
+				guild,
+				title,
+				body,
+				link,
+			});
+			self.generation = state.generation;
+			ui.close();
+		}
+	}
+	/// Raid reports go to Discord's official support form with this server's ID copied.
+	pub fn report_raid_item(&mut self, ui: &mut egui::Ui, guild: Id) {
+		if menu_row(
+			ui,
+			icons::Icon::ShieldWarning,
+			"Report Raid",
+			design::palette(ui).danger,
+		)
+		.on_hover_text("Opens Discord's support form with this server's ID copied.")
+		.clicked()
+		{
+			ui.ctx().copy_text(guild.to_string());
+			ui.ctx().open_url(egui::OpenUrl::new_tab(REPORT_URL));
+			ui.close();
+		}
+	}
 	pub fn leave_item(&mut self, ui: &mut egui::Ui, state: &mut State, guild: Id) -> bool {
 		if state.leave_server_reason(guild).is_some() {
 			return false;
@@ -505,12 +627,40 @@ impl ServerMenu {
 					);
 					self.read_item(ui, state, guild);
 					ui.separator();
+					self.page_items(ui, state, guild);
 					self.settings_item(ui, state, guild);
+					ui.separator();
 					self.notifications_item(ui, state, guild);
+					self.privacy_item(ui);
 					self.info_item(ui, state, guild);
 					self.copy_info_menu(ui, state, guild);
+					self.limitation_item(
+						ui,
+						state,
+						guild,
+						icons::Icon::Pencil,
+						"Edit Per-server Profile",
+						"Edit Per-server Profile",
+						"SereinK does not implement per-server nicknames or avatars. Change your server nickname and avatar in the official Discord client.",
+						None,
+					);
 					self.hide_muted_item(ui, state, guild);
 					self.channel_list_items(ui, state, guild);
+					ui.separator();
+					if self.create_items(ui, state, guild) {
+						ui.separator();
+					}
+					self.limitation_item(
+						ui,
+						state,
+						guild,
+						icons::Icon::Calendar,
+						"Create Event",
+						"Create Event",
+						"SereinK does not implement scheduled server events. Create and manage events in the official Discord client.",
+						Some("https://support.discord.com/hc/en-us/articles/4409494123927"),
+					);
+					self.threads_item(ui, state, guild);
 					if ui
 						.add_enabled_ui(available, |ui| {
 							menu_row(
@@ -533,6 +683,17 @@ impl ServerMenu {
 						ui.close();
 					}
 					ui.separator();
+					self.limitation_item(
+						ui,
+						state,
+						guild,
+						icons::Icon::Sliders,
+						"Security Actions",
+						"Security Actions",
+						"Discord does not expose raid protection actions such as pausing invites or locking the server to user accounts through a documented API. Use the official Discord client.",
+						None,
+					);
+					self.report_raid_item(ui, guild);
 					self.report_item(ui, guild);
 					self.leave_item(ui, state, guild);
 					if !available {
@@ -601,6 +762,14 @@ impl ServerMenu {
 		match dialog {
 			Dialog::Info(_) => {
 				self.show_info(ctx, state, avatars, guild, commands);
+				return;
+			}
+			Dialog::Threads(_) => {
+				self.show_threads(ctx, state, guild);
+				return;
+			}
+			Dialog::Limitation { .. } => {
+				self.show_limitation(ctx);
 				return;
 			}
 			Dialog::Create {
@@ -723,8 +892,100 @@ impl ServerMenu {
 		self.invite = InviteDialog::default();
 		self.notifications = crate::server_notifications::Editor::default();
 		self.info_counts_requested = None;
+		self.page_requested = None;
+		self.threads_requested = None;
+		self.privacy_requested = false;
 		self.create_name.clear();
 		self.create_kind = CreateKind::Text;
+	}
+
+	/// Loaded threads for this server, opened through the ordinary channel selection path.
+	fn show_threads(&mut self, ctx: &egui::Context, state: &State, guild: Id) {
+		let mut threads: Vec<(Id, String, Option<String>)> = state
+			.channels
+			.iter()
+			.filter(|channel| {
+				channel.guild == Some(guild)
+					&& matches!(channel.kind, 10..=12)
+					&& state.can_view(channel.id)
+			})
+			.take(200)
+			.map(|channel| {
+				(
+					channel.id,
+					channel.name.clone(),
+					channel
+						.parent_id
+						.and_then(|parent| state.channel(parent))
+						.map(|parent| parent.name.clone()),
+				)
+			})
+			.collect();
+		threads.sort_by(|a, b| a.1.cmp(&b.1));
+		let mut close = false;
+		let mut open = None;
+		let response = dialog::Dialog::new(("server-threads", self.generation), "Active Threads")
+			.icon(icons::Icon::Threads)
+			.width(460.0)
+			.show(ctx, |d| {
+				d.content(|ui| {
+					if threads.is_empty() {
+						dialog::hint(
+							ui,
+							"No active threads are loaded for this server. Open a channel's threads and return here.",
+						);
+					}
+					for (id, name, parent) in &threads {
+						let label = parent
+							.as_ref()
+							.map_or_else(|| name.clone(), |parent| format!("#{parent} / {name}"));
+						if ui.selectable_label(false, label).clicked() {
+							open = Some(*id);
+						}
+					}
+				});
+				d.footer(|ui| {
+					close = dialog::action(ui, "server-menu-show-close", dialog::Action::Neutral)
+						.clicked();
+				});
+			});
+		if let Some(thread) = open {
+			self.threads_requested = Some(thread);
+			self.dialog = None;
+		} else if close || response.close {
+			self.dialog = None;
+		}
+	}
+
+	fn show_limitation(&mut self, ctx: &egui::Context) {
+		let Some(Dialog::Limitation {
+			title, body, link, ..
+		}) = self.dialog
+		else {
+			return;
+		};
+		let mut close = false;
+		let response = dialog::Dialog::new(("server-limitation", self.generation, title), title)
+			.icon(icons::Icon::Help)
+			.width(460.0)
+			.show(ctx, |d| {
+				d.content(|ui| {
+					dialog::notice(ui, dialog::Level::Info, body);
+					if let Some(link) = link
+						&& dialog::action(ui, "Open official page", dialog::Action::Outline)
+							.clicked()
+					{
+						ui.ctx().open_url(egui::OpenUrl::new_tab(link));
+					}
+				});
+				d.footer(|ui| {
+					close = dialog::action(ui, "server-menu-show-close", dialog::Action::Neutral)
+						.clicked();
+				});
+			});
+		if close || response.close {
+			self.dialog = None;
+		}
 	}
 
 	fn show_info(

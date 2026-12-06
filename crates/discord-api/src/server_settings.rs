@@ -28,9 +28,31 @@ impl DiscordApi {
 				MAX_SETTINGS_WIRE,
 			)
 			.await?;
-		wire::decode_settings(guild, &metadata, &profile)
-			.map(Box::new)
-			.map_err(|_| Failure::ProtocolAt("Server settings response was unsupported"))
+		let mut settings = *wire::decode_settings(guild, &metadata, &profile)
+			.map_err(|_| Failure::ProtocolAt("Server settings response was unsupported"))?;
+		if settings.community() {
+			settings.onboarding = match self
+				.request_limited(
+					Method::GET,
+					&format!("/guilds/{guild}/onboarding"),
+					None,
+					MAX_SETTINGS_WIRE,
+				)
+				.await
+			{
+				Ok(bytes) => match wire::onboarding(&bytes) {
+					Ok(config) => Some(config),
+					Err(_) => {
+						return Err(Failure::ProtocolAt(
+							"Server onboarding response was unsupported",
+						));
+					}
+				},
+				Err(Failure::Forbidden | Failure::Protocol) => None,
+				Err(failure) => return Err(failure),
+			};
+		}
+		Ok(Box::new(settings))
 	}
 	pub(super) async fn server_settings(
 		&self,
@@ -107,6 +129,28 @@ impl DiscordApi {
 				})?;
 			written = true;
 			wire::confirm_guild(&bytes, guild).map_err(|_| Failure::Ambiguous)?;
+		}
+		if let Some(config) = &edit.onboarding {
+			let body = wire::onboarding_body(config).map_err(|_| Failure::Protocol)?;
+			self.request_limited(
+				Method::PUT,
+				&format!("/guilds/{guild}/onboarding"),
+				Some(body),
+				MAX_SETTINGS_WIRE,
+			)
+			.await
+			.map_err(|failure| {
+				if failure.ends_session() {
+					failure
+				} else if written {
+					Failure::ProtocolAt(
+						"Some settings may have saved; review the refreshed server before retrying",
+					)
+				} else {
+					failure
+				}
+			})?;
+			written = true;
 		}
 		let saved = self.load_server_settings(guild).await.map_err(|failure| {
 			if failure.ends_session() {

@@ -7,13 +7,16 @@ permissions:
   contents: read
 
 jobs:
-  # The workspace check and the packaging run in parallel: they share nothing but the
-  # source, and each used to wait for the other in one sequential job.
+  # The full test/clippy gate runs on Linux: the same workspace checks take roughly half
+  # the wall time of the 2-core Windows runner.
   check:
-    runs-on: windows-latest
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Linux native dependencies
+        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev libwebkitgtk-6.0-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav libxkbcommon-dev libwayland-dev libx11-dev libxi-dev libxrandr-dev libxcursor-dev libvulkan-dev libasound2-dev libpulse-dev cmake libclang-dev python3 dpkg-dev desktop-file-utils xvfb xauth
 
       - name: Install pinned Rust with rustfmt and clippy
         uses: dtolnay/rust-toolchain@master
@@ -24,18 +27,14 @@ jobs:
       - name: Cache cargo artifacts
         uses: Swatinem/rust-cache@v2
         with:
-          key: sereink-check
-
-      - name: Check production build without development fixtures
-        run: cargo check --locked -p serein --bin serein --no-default-features
-
-      - name: Check offline demo targets
-        run: cargo check --locked -p serein -p ui --all-targets --features serein/demo
+          key: sereink-check-linux
 
       - name: Run the workspace check task
         run: cargo xtask check
 
-  package:
+  # Windows-specific modules (capture, overlay, installer) only compile here, and this
+  # job also produces the installable package.
+  windows:
     runs-on: windows-latest
     steps:
       - name: Checkout
@@ -50,6 +49,12 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           key: sereink-package
+
+      - name: Check production build without development fixtures
+        run: cargo check --locked -p serein --bin serein --no-default-features
+
+      - name: Check offline demo targets
+        run: cargo check --locked -p serein -p ui --all-targets --features serein/demo
 
       - name: Package the app
         run: cargo xtask package

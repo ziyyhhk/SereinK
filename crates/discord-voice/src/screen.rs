@@ -1029,7 +1029,7 @@ mod tests {
 			width: 960,
 			height: 540,
 			stride: 960 * 4,
-			data: vec![1u8, 2, 3, 255].repeat(960 * 540),
+			data: [1u8, 2, 3, 255].repeat(960 * 540),
 		};
 		let preview = preview_frame(&solid).unwrap();
 		assert_eq!((preview.width(), preview.height()), (480, 270));

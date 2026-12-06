@@ -5130,16 +5130,16 @@ mod tests {
 			gateway_connected: true,
 			..State::default()
 		};
-		let mut queue = || {
+		// Takes the state as an argument: a capturing closure would hold its mutable borrow
+		// for the whole test and block every later `apply(&mut state, ...)`.
+		let queue = |state: &mut State| {
 			state.drafts.insert(Id(1), "e".into());
 			let Command::Send { nonce, .. } = state.prepare_send().unwrap() else {
 				panic!()
 			};
 			nonce
 		};
-		let first = queue();
-		// The closure holds a mutable borrow of `state`; release it before using state again.
-		drop(queue);
+		let first = queue(&mut state);
 		let throttle = |nonce: &str| Event::SendThrottled {
 			nonce: nonce.into(),
 		};
@@ -5178,7 +5178,7 @@ mod tests {
 		assert!(state.pending.is_empty());
 		assert_eq!(state.send_throttle_count, 0);
 		assert!(!state.send_throttle_seen);
-		let second = queue();
+		let second = queue(&mut state);
 		for _ in 0..6 {
 			apply(&mut state, throttle(&second));
 		}

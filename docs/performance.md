@@ -2145,3 +2145,29 @@ no hardware decoder is installed. Real calls and streams were not run: the strea
 come from the synthetic source only, and stream and camera pictures are still copied on
 every platform. Package size was not measured. `video::gst::tests::native_mov_decodes_audio_video_and_seeks` fails
 on the Asahi machine ("no frame after seek") with and without this change.
+## SereinK server-management expansion - December 6, 2026
+
+Idle comparison on the owner's Windows machine (Intel HD 5500, 4 logical cores, software
+adapter unavailable so the OpenGL Intel adapter is used), same account and settings, one run
+per binary, 25 s warmup then an 8 s CPU sample:
+
+| Metric | 1.0.2 | 1.0.3 |
+| --- | ---: | ---: |
+| CPU, percent of one core | 6.8 | 5.1 |
+| Working set | 196 MB | 178 MB |
+| Private bytes | 130 MB | 129 MB |
+| Threads | 34 | 27 |
+
+Single runs on a shared machine; the differences are within noise and are reported only to
+show no regression, not as an improvement. The heavy server-settings pages were not measured
+interactively.
+
+Rendering work removed by this change (audited, not benchmarked): the members, emoji and role
+lists now lay out only visible rows instead of up to 100/1000/512 rows per frame, role search
+filters are cached until the query or catalog revision changes, the permissions search skips
+translation while its box is empty, and audit-log row text is memoized for the current page.
+
+No idle repaint loop was added. Server Settings still loads each page's data only when that
+page is opened, through the single bounded administration lane.
+
+Not measured: GPU utilization, frame timing, startup time, executable size, package size.

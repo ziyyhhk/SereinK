@@ -1,0 +1,45 @@
+name: SereinK checks (fmt, clippy, tests, package)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install pinned Rust with rustfmt and clippy
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.99.1
+          components: rustfmt, clippy
+
+      - name: Cache cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: sereink-checks
+
+      - name: Check production build without development fixtures
+        run: cargo check --locked -p serein --bin serein --no-default-features
+
+      - name: Check offline demo targets
+        run: cargo check --locked -p serein -p ui --all-targets --features serein/demo
+
+      - name: Run the workspace check task
+        run: cargo xtask check
+
+      - name: Package the app
+        run: cargo xtask package
+
+      - name: Upload package
+        uses: actions/upload-artifact@v4
+        with:
+          name: SereinK-package-windows-x64
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14

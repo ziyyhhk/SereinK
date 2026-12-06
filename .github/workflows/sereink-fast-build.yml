@@ -23,7 +23,8 @@ jobs:
       - name: Cache cargo artifacts
         uses: Swatinem/rust-cache@v2
         with:
-          key: fast-test-build
+          # Shared with the release build so compiled dependencies are reused.
+          key: sereink-shared
 
       - name: Build release binary
         run: cargo build --release -p serein --no-default-features

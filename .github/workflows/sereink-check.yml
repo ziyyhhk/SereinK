@@ -7,6 +7,8 @@ permissions:
   contents: read
 
 jobs:
+  # The workspace check and the packaging run in parallel: they share nothing but the
+  # source, and each used to wait for the other in one sequential job.
   check:
     runs-on: windows-latest
     steps:
@@ -22,7 +24,7 @@ jobs:
       - name: Cache cargo artifacts
         uses: Swatinem/rust-cache@v2
         with:
-          key: sereink-checks
+          key: sereink-check
 
       - name: Check production build without development fixtures
         run: cargo check --locked -p serein --bin serein --no-default-features
@@ -32,6 +34,22 @@ jobs:
 
       - name: Run the workspace check task
         run: cargo xtask check
+
+  package:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install pinned Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.99.1
+
+      - name: Cache cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: sereink-package
 
       - name: Package the app
         run: cargo xtask package

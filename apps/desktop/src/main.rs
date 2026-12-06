@@ -4370,6 +4370,7 @@ impl Desktop {
 				| Command::CancelProfile
 				| Command::CancelSearch
 				| Command::GuildCounts { .. }
+				| Command::AuthorizedApps
 				| Command::Prefetch(_) => return,
 				Command::ThreadStarter {
 					thread,

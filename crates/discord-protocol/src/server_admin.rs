@@ -4,7 +4,9 @@ use crate::{DecodeError, Timestamp, UserDto, permissions::List};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use model::{
 	Id,
-	server_admin::{self as m, Cursor, Emoji, Emojis, Member, Members, Query, Role},
+	server_admin::{
+		self as m, BanEntry, Bans, Cursor, Emoji, Emojis, Member, Members, Query, Role,
+	},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -260,6 +262,76 @@ pub fn members(bytes: &[u8], guild: Id, metadata: GuildMetadata) -> Result<Membe
 	}
 	Ok(result)
 }
+#[derive(Deserialize)]
+struct BanWire {
+	user: UserDto,
+	#[serde(default)]
+	reason: Option<String>,
+}
+fn ban_entry(wire: BanWire) -> Option<BanEntry> {
+	let user = wire.user;
+	if user.id.0 == 0 {
+		return None;
+	}
+	let clean = |value: String, max: usize| -> String {
+		value
+			.chars()
+			.filter(|character| !character.is_control())
+			.take(max)
+			.collect()
+	};
+	let username = clean(user.username, 128);
+	if username.is_empty() {
+		return None;
+	}
+	let entry = BanEntry {
+		user_id: user.id,
+		username,
+		global_name: user
+			.global_name
+			.map(|name| clean(name, 128))
+			.filter(|name| !name.is_empty()),
+		avatar: user.avatar.filter(|hash| model::valid_avatar_hash(hash)),
+		reason: wire
+			.reason
+			.unwrap_or_default()
+			.chars()
+			.take(m::MAX_BAN_REASON_CHARS)
+			.collect(),
+	};
+	entry.valid().then_some(entry)
+}
+/// Bans are read page by page. Rows are projected one at a time so one malformed ban never
+/// hides the others, and unknown fields (including any credential-looking ones) are dropped.
+pub fn bans(bytes: &[u8], guild: Id) -> Result<Bans, DecodeError> {
+	if bytes.len() > m::MAX_BYTES || guild.0 == 0 {
+		return Err(DecodeError);
+	}
+	let rows: List<Value, { m::MAX_BANS }> = crate::decode(bytes)?;
+	let has_more = rows.0.len() >= m::BANS_PAGE_SIZE;
+	let mut items = Vec::with_capacity(rows.0.len().min(m::BANS_PAGE_SIZE));
+	let mut seen = std::collections::BTreeSet::new();
+	for row in rows.0 {
+		let Ok(wire) = serde_json::from_value::<BanWire>(row) else {
+			continue;
+		};
+		if let Some(entry) = ban_entry(wire)
+			&& seen.insert(entry.user_id)
+		{
+			items.push(entry);
+		}
+	}
+	items.shrink_to_fit();
+	let page = Bans {
+		guild,
+		items,
+		has_more,
+	};
+	if !page.valid() {
+		return Err(DecodeError);
+	}
+	Ok(page)
+}
 pub fn query(query: &Query, now_millis: i64) -> Result<Value, DecodeError> {
 	if !query.valid() {
 		return Err(DecodeError);
@@ -419,6 +491,43 @@ pub fn timeout(seconds: Option<u32>, now_millis: i64) -> Result<Value, DecodeErr
 		None => None,
 	};
 	Ok(json!({"communication_disabled_until":until}))
+}
+
+#[cfg(test)]
+mod ban_tests {
+	use super::*;
+
+	#[test]
+	fn guild_bans_skip_malformed_rows_and_enforce_bounds() {
+		let body = serde_json::to_vec(&json!([
+			{"user":{"id":"2","username":"Owner","global_name":"Owner Name","avatar":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"reason":"spam"},
+			{"user":{"id":"2","username":"Duplicate"}},
+			{"user":{"id":"0","username":"Zero"}},
+			{"user":{"id":"3"}},
+			{"reason":"No user"},
+			{"user":{"id":"4","username":"Second","avatar":"not-a-hash"},"reason":"x".repeat(m::MAX_BAN_REASON_CHARS + 10)},
+		]))
+		.unwrap();
+		let page = bans(&body, Id(9)).unwrap();
+		assert_eq!(page.items.len(), 2);
+		assert_eq!(page.items[0].user_id, Id(2));
+		assert_eq!(page.items[0].global_name.as_deref(), Some("Owner Name"));
+		assert!(page.items[1].avatar.is_none());
+		assert_eq!(
+			page.items[1].reason.chars().count(),
+			m::MAX_BAN_REASON_CHARS
+		);
+		assert!(!page.has_more);
+		assert!(bans(&vec![b' '; m::MAX_BYTES + 1], Id(9)).is_err());
+		assert!(bans(&body, Id(0)).is_err());
+		let full = serde_json::to_vec(
+			&(1..=m::BANS_PAGE_SIZE)
+				.map(|id| json!({"user":{"id":id.to_string(),"username":"Member"}}))
+				.collect::<Vec<_>>(),
+		)
+		.unwrap();
+		assert!(bans(&full, Id(9)).unwrap().has_more);
+	}
 }
 
 #[cfg(test)]

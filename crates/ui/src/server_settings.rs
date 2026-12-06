@@ -20,6 +20,7 @@ enum Page {
 	Roles,
 	Invites,
 	Integrations,
+	Bans,
 	AuditLog,
 }
 impl Page {
@@ -50,6 +51,7 @@ impl Page {
 			Self::Roles => state.can_open_role_settings(guild),
 			Self::Invites => state.can_open_invite_settings(guild),
 			Self::Integrations => state.can_open_integration_settings(guild),
+			Self::Bans => state.can_open_ban_settings(guild),
 			Self::AuditLog => state.can_open_audit_log_settings(guild),
 		}
 	}
@@ -64,6 +66,7 @@ impl Page {
 			Self::Roles => "server-settings-page-roles",
 			Self::Invites => "server-settings-page-invites",
 			Self::Integrations => "server-settings-page-integrations",
+			Self::Bans => "Bans",
 			Self::AuditLog => "server-settings-page-audit-log",
 		}
 	}
@@ -94,6 +97,7 @@ pub(super) struct Editor {
 	invites: crate::server_invites::InvitesUi,
 	integrations: crate::server_integrations::IntegrationsUi,
 	audit_log: crate::server_audit_log::AuditLogUi,
+	bans: crate::server_admin::BansUi,
 }
 
 impl MessagingUi {
@@ -167,6 +171,8 @@ impl MessagingUi {
 			Page::Invites
 		} else if page == "members" {
 			Page::Members
+		} else if page == "bans" {
+			Page::Bans
 		} else if page == "stickers" {
 			Page::Stickers
 		} else {
@@ -191,6 +197,8 @@ impl MessagingUi {
 			self.server_settings.invites.load(state, guild)
 		} else if page == Page::Stickers {
 			self.server_settings.stickers.load(state, guild)
+		} else if page == Page::Bans {
+			self.server_settings.bans.load(state, guild)
 		} else {
 			self.server_settings
 				.admin
@@ -267,6 +275,9 @@ impl MessagingUi {
 			}
 			if state.can_open_sticker_settings(guild) {
 				return self.preview_server_admin(state, guild, "stickers");
+			}
+			if state.can_open_ban_settings(guild) {
+				return self.preview_server_admin(state, guild, "bans");
 			}
 			if state.can_open_integration_settings(guild) {
 				return self.preview_server_admin(state, guild, "integrations");
@@ -392,6 +403,7 @@ impl Editor {
 				|| state.can_open_member_settings(guild)
 				|| state.can_open_role_settings(guild)
 				|| state.can_open_integration_settings(guild)
+				|| state.can_open_ban_settings(guild)
 				|| state.can_open_audit_log_settings(guild))
 			|| !state.guilds.iter().any(|known| known.id == guild)
 		{
@@ -419,6 +431,8 @@ impl Editor {
 				Page::Stickers
 			} else if state.can_open_member_settings(guild) {
 				Page::Members
+			} else if state.can_open_ban_settings(guild) {
+				Page::Bans
 			} else if state.can_open_integration_settings(guild) {
 				Page::Integrations
 			} else {
@@ -430,6 +444,7 @@ impl Editor {
 			self.invites = crate::server_invites::InvitesUi::default();
 			self.integrations = crate::server_integrations::IntegrationsUi::default();
 			self.audit_log = crate::server_audit_log::AuditLogUi::default();
+			self.bans = crate::server_admin::BansUi::default();
 			state.close_server_admin();
 		}
 		self.invites.sync(state, guild);
@@ -461,6 +476,11 @@ impl Editor {
 		}
 		if self.page == Page::Stickers
 			&& let Some(command) = self.stickers.load(state, guild)
+		{
+			commands.push(command);
+		}
+		if self.page == Page::Bans
+			&& let Some(command) = self.bans.load(state, guild)
 		{
 			commands.push(command);
 		}
@@ -549,6 +569,7 @@ impl Editor {
 				self.invites = crate::server_invites::InvitesUi::default();
 				self.integrations = crate::server_integrations::IntegrationsUi::default();
 				self.audit_log = crate::server_audit_log::AuditLogUi::default();
+				self.bans = crate::server_admin::BansUi::default();
 				state.close_server_settings();
 				state.close_server_admin();
 			}
@@ -596,7 +617,7 @@ impl Editor {
 		avatars: &mut Avatars,
 		commands: &mut Vec<Command>,
 	) {
-		const PAGES: [Page; 10] = [
+		const PAGES: [Page; 11] = [
 			Page::Profile,
 			Page::Engagement,
 			Page::Safety,
@@ -606,6 +627,7 @@ impl Editor {
 			Page::Roles,
 			Page::Invites,
 			Page::Integrations,
+			Page::Bans,
 			Page::AuditLog,
 		];
 		let colors = design::palette(ui);
@@ -634,23 +656,26 @@ impl Editor {
 				}
 				if page == Page::Emoji
 					|| (page == Page::Stickers && !Page::Emoji.allowed(state, guild))
-					|| matches!(page, Page::Members | Page::Integrations | Page::AuditLog)
+					|| matches!(page, Page::Members | Page::Integrations | Page::Bans)
 					|| (page == Page::Roles && !Page::Members.allowed(state, guild))
+					|| (page == Page::AuditLog && !Page::Bans.allowed(state, guild))
 				{
 					ui.add_space(10.0);
 					ui.separator();
 					ui.add_space(8.0);
 					ui.label(design::eyebrow(
 						ui,
-						crate::i18n::translate_if_key(if page == Page::AuditLog {
-							"server-settings-show-moderation"
-						} else if page == Page::Integrations {
-							"server-settings-show-apps"
-						} else if matches!(page, Page::Emoji | Page::Stickers) {
-							"server-settings-show-expression"
-						} else {
-							"server-settings-show-people"
-						}),
+						crate::i18n::translate_if_key(
+							if matches!(page, Page::AuditLog | Page::Bans) {
+								"server-settings-show-moderation"
+							} else if page == Page::Integrations {
+								"server-settings-show-apps"
+							} else if matches!(page, Page::Emoji | Page::Stickers) {
+								"server-settings-show-expression"
+							} else {
+								"server-settings-show-people"
+							},
+						),
 						colors.muted,
 					));
 				}
@@ -825,7 +850,7 @@ impl Editor {
 	/// Pages whose own virtualized list scrolls; they must not sit inside a second scroll area.
 	fn scrolling_page(&self) -> bool {
 		match self.page {
-			Page::AuditLog | Page::Invites => true,
+			Page::AuditLog | Page::Invites | Page::Bans => true,
 			Page::Integrations => self.integrations.scrolls_itself(),
 			_ => false,
 		}
@@ -852,6 +877,10 @@ impl Editor {
 			}
 			Page::Invites => {
 				self.invites.show(ui, state, guild, avatars, commands);
+				return;
+			}
+			Page::Bans => {
+				self.bans.show(ui, state, guild, avatars, commands);
 				return;
 			}
 			Page::Roles => {
@@ -1310,6 +1339,7 @@ fn pending_page(ui: &mut egui::Ui, page: Page, guild: Id) {
 		| Page::Roles
 		| Page::Invites
 		| Page::Integrations
+		| Page::Bans
 		| Page::AuditLog => {}
 	}
 }

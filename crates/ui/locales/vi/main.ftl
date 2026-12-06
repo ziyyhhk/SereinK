@@ -5335,3 +5335,41 @@ group-add-title = Thêm bạn vào tin nhắn trực tiếp
 group-add-subtitle = Chọn một người bạn để thêm vào nhóm này.
 group-add-full = Nhóm này đã đạt giới hạn 10 người.
 group-add-confirm = Thêm bạn
+
+# Server context menu
+server-menu-info-item-server-info = Thông tin máy chủ
+server-menu-info-copy-server-info = Sao chép thông tin máy chủ
+server-menu-info-copy-server-id = Sao chép ID máy chủ
+server-menu-info-copy-server-name = Sao chép tên máy chủ
+server-menu-info-server-name = Tên máy chủ
+server-menu-info-server-id = ID máy chủ
+server-menu-info-members = Thành viên
+server-menu-info-online = Trực tuyến
+server-menu-info-copy = Sao chép
+server-menu-info-not-reported = Số lượng thành viên chưa được báo cáo.
+server-menu-report-item-report-server = Báo cáo máy chủ
+server-menu-report-hint = Mở biểu mẫu hỗ trợ của Discord trong trình duyệt và sao chép ID máy chủ
+server-menu-create-type-text = Văn bản
+server-menu-create-type-voice = Thoại
+server-menu-create-type-forum = Diễn đàn
+server-menu-create-type-announcement = Thông báo
+
+# Context: server_admin bans
+server-settings-page-bans = Bans
+server-bans-show-bans = Bans
+server-bans-header-subtitle = Banned members cannot rejoin this server until you unban them.
+server-bans-show-search = Search banned members
+server-bans-show-member = Member
+server-bans-show-reason = Reason
+server-bans-show-no-reason = No reason provided
+server-bans-show-unban = Unban
+server-bans-show-unban-member = Unban Member
+server-bans-unban-title = Unban { $name }?
+server-bans-unban-detail = They will be able to rejoin this server with a new invite.
+server-bans-show-loading = Loading bans...
+server-bans-show-load-bans = Load bans
+server-bans-show-reconnect = Reconnect to load the ban list.
+server-bans-show-no-banned-members = No banned members
+server-bans-show-empty-detail = Members you ban will appear here.
+server-bans-show-no-match = No bans match this search.
+server-bans-show-limit = The ban list reached its local entry or memory limit.

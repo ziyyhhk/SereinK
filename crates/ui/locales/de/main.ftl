@@ -5021,3 +5021,41 @@ group-add-title = Freunde zur DM hinzufügen
 group-add-subtitle = Wähle einen Freund aus, der zu dieser Gruppe hinzugefügt werden soll.
 group-add-full = Diese Gruppe hat das Limit von 10 Personen erreicht.
 group-add-confirm = Freund hinzufügen
+
+# Server context menu
+server-menu-info-item-server-info = Serverinfo
+server-menu-info-copy-server-info = Serverinfo kopieren
+server-menu-info-copy-server-id = Server-ID kopieren
+server-menu-info-copy-server-name = Servername kopieren
+server-menu-info-server-name = Servername
+server-menu-info-server-id = Server-ID
+server-menu-info-members = Mitglieder
+server-menu-info-online = Online
+server-menu-info-copy = Kopieren
+server-menu-info-not-reported = Mitgliederzahlen wurden noch nicht gemeldet.
+server-menu-report-item-report-server = Server melden
+server-menu-report-hint = Öffnet Discords Supportformular im Browser und kopiert die Server-ID
+server-menu-create-type-text = Text
+server-menu-create-type-voice = Sprache
+server-menu-create-type-forum = Forum
+server-menu-create-type-announcement = Ankündigung
+
+# Context: server_admin bans
+server-settings-page-bans = Bans
+server-bans-show-bans = Bans
+server-bans-header-subtitle = Banned members cannot rejoin this server until you unban them.
+server-bans-show-search = Search banned members
+server-bans-show-member = Member
+server-bans-show-reason = Reason
+server-bans-show-no-reason = No reason provided
+server-bans-show-unban = Unban
+server-bans-show-unban-member = Unban Member
+server-bans-unban-title = Unban { $name }?
+server-bans-unban-detail = They will be able to rejoin this server with a new invite.
+server-bans-show-loading = Loading bans...
+server-bans-show-load-bans = Load bans
+server-bans-show-reconnect = Reconnect to load the ban list.
+server-bans-show-no-banned-members = No banned members
+server-bans-show-empty-detail = Members you ban will appear here.
+server-bans-show-no-match = No bans match this search.
+server-bans-show-limit = The ban list reached its local entry or memory limit.

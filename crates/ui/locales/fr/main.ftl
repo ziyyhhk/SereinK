@@ -5016,3 +5016,41 @@ group-add-title = Ajouter des amis au DM
 group-add-subtitle = Choisissez un ami à ajouter à ce groupe.
 group-add-full = Ce groupe a atteint la limite de 10 personnes.
 group-add-confirm = Ajouter un ami
+
+# Server context menu
+server-menu-info-item-server-info = Infos du serveur
+server-menu-info-copy-server-info = Copier les infos du serveur
+server-menu-info-copy-server-id = Copier l'ID du serveur
+server-menu-info-copy-server-name = Copier le nom du serveur
+server-menu-info-server-name = Nom du serveur
+server-menu-info-server-id = ID du serveur
+server-menu-info-members = Membres
+server-menu-info-online = En ligne
+server-menu-info-copy = Copier
+server-menu-info-not-reported = Les nombres de membres n'ont pas encore été signalés.
+server-menu-report-item-report-server = Signaler le serveur
+server-menu-report-hint = Ouvre le formulaire d'assistance de Discord dans votre navigateur et copie l'ID du serveur
+server-menu-create-type-text = Texte
+server-menu-create-type-voice = Vocal
+server-menu-create-type-forum = Forum
+server-menu-create-type-announcement = Annonce
+
+# Context: server_admin bans
+server-settings-page-bans = Bans
+server-bans-show-bans = Bans
+server-bans-header-subtitle = Banned members cannot rejoin this server until you unban them.
+server-bans-show-search = Search banned members
+server-bans-show-member = Member
+server-bans-show-reason = Reason
+server-bans-show-no-reason = No reason provided
+server-bans-show-unban = Unban
+server-bans-show-unban-member = Unban Member
+server-bans-unban-title = Unban { $name }?
+server-bans-unban-detail = They will be able to rejoin this server with a new invite.
+server-bans-show-loading = Loading bans...
+server-bans-show-load-bans = Load bans
+server-bans-show-reconnect = Reconnect to load the ban list.
+server-bans-show-no-banned-members = No banned members
+server-bans-show-empty-detail = Members you ban will appear here.
+server-bans-show-no-match = No bans match this search.
+server-bans-show-limit = The ban list reached its local entry or memory limit.

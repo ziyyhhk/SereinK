@@ -361,6 +361,13 @@ pub fn execute_admin(
 		Action::Kick { user } | Action::Ban { user, .. } => Outcome::Kicked(user),
 		Action::Prune { .. } => Outcome::Pruned(Some(0)),
 		Action::ShowMembers { enabled } => Outcome::ChannelList(enabled),
+		// The offline fixture has no banned members; the page renders its empty state.
+		Action::LoadBans { .. } => Outcome::Bans(model::server_admin::Bans {
+			guild,
+			items: Vec::new(),
+			has_more: false,
+		}),
+		Action::Unban { user } => Outcome::Unbanned(user),
 	};
 	assert!(
 		result.valid(),

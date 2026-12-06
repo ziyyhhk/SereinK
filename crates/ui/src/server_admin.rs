@@ -36,6 +36,10 @@ pub(super) struct Admin {
 	query_changed: Option<f64>,
 	pub user_action: Option<user_menu::Action>,
 	pub message: Option<Id>,
+	/// Measured pitch of each member card, so the narrow member list can skip off-screen
+	/// cards without knowing their expanded height.
+	member_card_heights: Vec<f32>,
+	member_card_page: Option<(usize, Option<Id>, Option<Id>)>,
 }
 impl Admin {
 	pub fn preparing(&self) -> bool {
@@ -409,12 +413,12 @@ impl Admin {
 			}
 			return;
 		};
+		let mut counts = [0usize; 2];
+		for row in &catalog.items {
+			counts[row.emoji.animated as usize] += 1;
+		}
 		for animated in [false, true] {
-			let count = catalog
-				.items
-				.iter()
-				.filter(|row| row.emoji.animated == animated)
-				.count();
+			let count = counts[animated as usize];
 			let limit = if animated {
 				catalog.animated_limit
 			} else {
@@ -464,10 +468,15 @@ impl Admin {
 			} else {
 				design::card(ui, |ui| {
 					let (name_width, by_width) = emoji_table_header(ui);
+					let pitch = ROW + ui.spacing().item_spacing.y;
+					let range = visible_rows(ui, pitch, count);
+					ui.add_space(range.start as f32 * pitch);
 					for row in catalog
 						.items
 						.iter()
 						.filter(|row| row.emoji.animated == animated)
+						.skip(range.start)
+						.take(range.len())
 					{
 						ui.push_id(row.emoji.id, |ui| {
 							ui.horizontal(|ui| {
@@ -544,6 +553,13 @@ impl Admin {
 							});
 						});
 					}
+					let trailing = (count - range.end) as f32 * pitch
+						- if range.end < count {
+							ui.spacing().item_spacing.y
+						} else {
+							0.0
+						};
+					ui.add_space(trailing);
 				});
 			}
 			ui.add_space(24.0);
@@ -661,7 +677,38 @@ impl Admin {
 		ui.separator();
 		if let Some(members) = &state.server_admin.members {
 			if ui.available_width() < WIDE_MEMBERS {
-				for member in &members.items {
+				// Cards expand, so their pitch is measured once they have been on screen;
+				// rows above and below the viewport are replaced by their cached pitch.
+				let page_key = (
+					members.items.len(),
+					members.items.first().map(|member| member.user.id),
+					members.items.last().map(|member| member.user.id),
+				);
+				if self.member_card_page != Some(page_key) {
+					self.member_card_page = Some(page_key);
+					self.member_card_heights.clear();
+					self.member_card_heights
+						.resize(members.items.len(), MEMBER_CARD_PITCH);
+				}
+				let clip = ui.clip_rect();
+				let top = ui.cursor().min.y;
+				let mut offset = 0.0;
+				let mut first = 0;
+				while first < members.items.len()
+					&& top + offset + self.member_card_heights[first] <= clip.top()
+				{
+					offset += self.member_card_heights[first];
+					first += 1;
+				}
+				let mut end = first;
+				let mut filled = offset;
+				while end < members.items.len() && top + filled < clip.bottom() {
+					filled += self.member_card_heights[end];
+					end += 1;
+				}
+				ui.add_space(offset);
+				for (index, member) in members.items.iter().enumerate().take(end).skip(first) {
+					let start = ui.cursor().min.y;
 					ui.push_id(member.user.id, |ui| {
 						self.member_card(
 							ui,
@@ -674,7 +721,15 @@ impl Admin {
 							&mut action,
 						);
 					});
+					self.member_card_heights[index] = ui.cursor().min.y - start;
 				}
+				let trailing: f32 = self.member_card_heights[end..].iter().sum::<f32>()
+					- if end < members.items.len() {
+						ui.spacing().item_spacing.y
+					} else {
+						0.0
+					};
+				ui.add_space(trailing);
 			} else {
 				ui.scope(|ui| {
 					let MemberColumns {
@@ -683,7 +738,10 @@ impl Admin {
 						method,
 						roles,
 					} = member_table_header(ui);
-					for member in &members.items {
+					let pitch = ROW + ROW_SEPARATOR;
+					let range = visible_rows(ui, pitch, members.items.len());
+					ui.add_space(range.start as f32 * pitch);
+					for member in &members.items[range.clone()] {
 						ui.push_id(member.user.id, |ui| {
 							ui.horizontal(|ui| {
 								let user_row = ui
@@ -832,6 +890,7 @@ impl Admin {
 							ui.separator();
 						});
 					}
+					ui.add_space((members.items.len() - range.end) as f32 * pitch);
 				});
 			}
 			if members.items.is_empty() {
@@ -1361,13 +1420,406 @@ impl Admin {
 		}
 	}
 }
+/// The Moderation > Bans page: a bounded, searchable ban directory with confirmed unbans.
+#[derive(Default)]
+pub(super) struct BansUi {
+	search: String,
+	unban: Option<Id>,
+	unban_submitted: bool,
+}
+
+impl BansUi {
+	pub fn load(&mut self, state: &mut State, guild: Id) -> Option<Command> {
+		if state.server_admin.pending
+			|| state.server_admin.error.is_some()
+			|| (state.server_admin.guild == Some(guild) && state.server_admin.bans.is_some())
+		{
+			return None;
+		}
+		state.request_server_admin(guild, Action::LoadBans { after: None })
+	}
+	fn matches(row: &model::server_admin::BanEntry, needle: &str) -> bool {
+		needle.is_empty()
+			|| row.username.to_lowercase().contains(needle)
+			|| row
+				.global_name
+				.as_ref()
+				.is_some_and(|name| name.to_lowercase().contains(needle))
+			|| row.user_id.to_string().contains(needle)
+	}
+	pub fn show(
+		&mut self,
+		ui: &mut egui::Ui,
+		state: &mut State,
+		guild: Id,
+		avatars: &mut Avatars,
+		commands: &mut Vec<Command>,
+	) {
+		if self.unban_submitted && !state.server_admin.pending {
+			self.unban_submitted = false;
+			if state.server_admin.error.is_none() {
+				self.unban = None;
+			}
+		}
+		if self
+			.unban
+			.is_some_and(|user| !state.can_unban_guild_member(guild, user))
+			&& !state.server_admin.saving
+		{
+			self.unban = None;
+		}
+		let colors = design::palette(ui);
+		let mut action = None;
+		design::page_header(
+			ui,
+			"Bans",
+			Some("Banned members cannot rejoin this server until you unban them."),
+			|ui| {
+				if ui
+					.add_enabled_ui(!state.server_admin.pending, |ui| {
+						design::text_action(ui, "server-admin-show-reload")
+					})
+					.inner
+					.clicked()
+				{
+					action = Some(Action::LoadBans { after: None });
+				}
+			},
+		);
+		let search_width = (ui.available_width() - 44.0).clamp(100.0, 260.0);
+		ui.horizontal(|ui| {
+			egui::Frame::new()
+				.stroke(egui::Stroke::new(1.0, colors.border))
+				.corner_radius(7)
+				.inner_margin(egui::Margin::symmetric(8, 5))
+				.show(ui, |ui| {
+					ui.horizontal(|ui| {
+						icons::inline(ui, icons::Icon::Search, 14.0, colors.muted);
+						ui.add(
+							egui::TextEdit::singleline(&mut self.search)
+								.align(egui::Align2::LEFT_CENTER)
+								.frame(egui::Frame::NONE)
+								.font(egui::FontId::proportional(13.0))
+								.hint_text("Search banned members")
+								.desired_width(search_width)
+								.char_limit(100),
+						);
+					});
+				});
+		});
+		ui.add_space(10.0);
+		ui.separator();
+		if let Some(error) = state.server_admin.error {
+			design::notice(ui, design::Level::Error, error);
+			if ui
+				.add_enabled(
+					!state.server_admin.pending,
+					egui::Button::new(crate::i18n::translate("server-admin-show-reload")),
+				)
+				.clicked()
+			{
+				action = Some(Action::LoadBans { after: None });
+			}
+		}
+		let loaded = state.server_admin.bans.is_some();
+		if state.server_admin.pending {
+			ui.horizontal(|ui| {
+				ui.spinner();
+				ui.weak(if loaded {
+					crate::i18n::translate("server-admin-show-loading")
+				} else {
+					"Loading bans…".to_owned()
+				});
+			});
+		}
+		if !loaded && !state.server_admin.pending && state.server_admin.error.is_none() {
+			if !state.gateway_connected && !state.demo {
+				ui.weak("Reconnect to load the ban list.");
+			} else if ui.button("Load bans").clicked() {
+				action = Some(Action::LoadBans { after: None });
+			}
+		}
+		if let Some(page) = &state.server_admin.bans {
+			let needle = self.search.trim().to_lowercase();
+			let rows: Vec<_> = page
+				.items
+				.iter()
+				.filter(|row| Self::matches(row, &needle))
+				.collect();
+			if page.items.is_empty() {
+				design::empty_state(
+					ui,
+					icons::Icon::ShieldWarning,
+					"No banned members",
+					"Members you ban will appear here.",
+				);
+			} else if rows.is_empty() {
+				design::empty_state(ui, icons::Icon::Search, "No bans match this search.", "");
+			} else {
+				let paging = page.has_more || state.server_admin.ban_limit_reached;
+				let height = design::list_height(ui, if paging { 60.0 } else { 32.0 });
+				self.table(ui, state, guild, &rows, avatars, height);
+			}
+			ui.horizontal_wrapped(|ui| {
+				ui.weak(format!(
+					"{} {} {} {}",
+					crate::i18n::translate("server-admin-members-showing"),
+					rows.len(),
+					crate::i18n::translate("server-admin-members-of"),
+					page.items.len()
+				));
+				if paging_more(page, state)
+					&& ui
+						.add_enabled(
+							!state.server_admin.pending && !state.server_settings.saving,
+							egui::Button::new(crate::i18n::translate(
+								"server-audit-log-show-load-more",
+							)),
+						)
+						.clicked() && let Some(last) = page.items.last()
+				{
+					action = Some(Action::LoadBans {
+						after: Some(last.user_id),
+					});
+				}
+			});
+			if state.server_admin.ban_limit_reached {
+				ui.weak("The ban list reached its local entry or memory limit.");
+			}
+		}
+		if let Some(action) = action
+			&& let Some(command) = state.request_server_admin(guild, action)
+		{
+			commands.push(command);
+		}
+		self.dialog(ui.ctx(), state, guild, commands);
+	}
+	fn table(
+		&mut self,
+		ui: &mut egui::Ui,
+		state: &State,
+		guild: Id,
+		rows: &[&model::server_admin::BanEntry],
+		avatars: &mut Avatars,
+		height: f32,
+	) {
+		let colors = design::palette(ui);
+		let width = ui.available_width();
+		let shares = BAN_COLUMNS;
+		ui.horizontal(|ui| {
+			for (index, heading) in ["Member", "Reason", ""].into_iter().enumerate() {
+				let (rect, _) = ui.allocate_exact_size(
+					egui::vec2(width * shares[index], HEADING_ROW),
+					egui::Sense::hover(),
+				);
+				if !heading.is_empty() {
+					let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+					let text = design::medium(&child, heading, 12.0);
+					child.label(text);
+				}
+			}
+		});
+		ui.separator();
+		ui.spacing_mut().item_spacing.y = 0.0;
+		egui::ScrollArea::vertical()
+			.id_salt("server-bans")
+			.max_height(height)
+			.auto_shrink([false, true])
+			.show_rows(ui, BAN_ROW, rows.len(), |ui, range| {
+				for &row in &rows[range] {
+					let (rect, _) =
+						ui.allocate_exact_size(egui::vec2(width, BAN_ROW), egui::Sense::hover());
+					if ui.rect_contains_pointer(rect) {
+						ui.painter().rect_filled(rect.shrink(1.0), 6, colors.raised);
+					}
+					ui.painter().hline(
+						rect.x_range(),
+						rect.bottom(),
+						egui::Stroke::new(1.0, colors.border),
+					);
+					self.row(ui, state, guild, row, avatars, rect, shares);
+				}
+			});
+	}
+	#[allow(clippy::too_many_arguments)]
+	fn row(
+		&mut self,
+		ui: &mut egui::Ui,
+		state: &State,
+		guild: Id,
+		row: &model::server_admin::BanEntry,
+		avatars: &mut Avatars,
+		rect: egui::Rect,
+		shares: [f32; 3],
+	) {
+		let colors = design::palette(ui);
+		ban_cell(ui, rect, shares, 0, |ui| {
+			let user = model::User {
+				kind: Default::default(),
+				webhook: false,
+				id: row.user_id,
+				name: row
+					.global_name
+					.clone()
+					.unwrap_or_else(|| row.username.clone()),
+				username: Some(row.username.clone().into_boxed_str()),
+				avatar: row.avatar.clone(),
+				discriminator: 0,
+				primary_guild: None,
+				cosmetics: None,
+			};
+			avatars.show_quiet(ui, &user, 32.0, state.demo);
+			ui.add_space(4.0);
+			ui.vertical(|ui| {
+				ui.spacing_mut().item_spacing.y = 1.0;
+				ui.add(egui::Label::new(design::medium(ui, &user.name, 14.0)).truncate());
+				ui.add(
+					egui::Label::new(
+						RichText::new(format!("@{}", row.username))
+							.size(11.0)
+							.color(colors.muted),
+					)
+					.truncate(),
+				)
+				.on_hover_text(format!("@{} · {}", row.username, row.user_id));
+			});
+		});
+		ban_cell(ui, rect, shares, 1, |ui| {
+			if row.reason.is_empty() {
+				ui.weak("No reason provided");
+			} else {
+				ui.add(egui::Label::new(RichText::new(&row.reason).size(12.0)).truncate())
+					.on_hover_text(&row.reason);
+			}
+		});
+		ban_cell(ui, rect, shares, 2, |ui| {
+			if state.can_unban_guild_member(guild, row.user_id)
+				&& ui
+					.add_enabled(
+						!state.server_admin.pending && !state.server_admin.needs_refresh,
+						egui::Button::new("Unban"),
+					)
+					.clicked()
+			{
+				self.unban = Some(row.user_id);
+			}
+		});
+	}
+	fn dialog(
+		&mut self,
+		ctx: &egui::Context,
+		state: &mut State,
+		guild: Id,
+		commands: &mut Vec<Command>,
+	) {
+		let Some(user) = self.unban else {
+			return;
+		};
+		let name = state
+			.server_admin
+			.bans
+			.as_ref()
+			.and_then(|page| page.items.iter().find(|row| row.user_id == user))
+			.map_or_else(
+				|| user.to_string(),
+				|row| {
+					row.global_name
+						.clone()
+						.unwrap_or_else(|| row.username.clone())
+				},
+			);
+		let mut confirm = crate::dialog::Confirm::new(
+			"unban-server-member",
+			format!("Unban {name}?"),
+			"They will be able to rejoin this server with a new invite.",
+		)
+		.danger()
+		.confirm_label("Unban Member")
+		.enabled(!state.server_admin.pending && !state.server_admin.needs_refresh);
+		if let Some(error) = state.server_admin.error {
+			confirm = confirm.note(crate::dialog::Level::Error, error);
+		}
+		match confirm.show(ctx) {
+			Some(crate::dialog::Choice::Confirmed) => {
+				if let Some(command) = state.request_server_admin(guild, Action::Unban { user }) {
+					commands.push(command);
+					self.unban_submitted = true;
+				}
+			}
+			Some(crate::dialog::Choice::Cancelled) if !state.server_admin.saving => {
+				self.unban = None;
+			}
+			_ => {}
+		}
+	}
+}
+
+/// Member, reason and action shares of the ban table width.
+const BAN_COLUMNS: [f32; 3] = [0.42, 0.46, 0.12];
+
+/// Places `add` in one ban table column of `rect`, clipped to that column.
+fn ban_cell(
+	ui: &mut egui::Ui,
+	rect: egui::Rect,
+	shares: [f32; 3],
+	index: usize,
+	add: impl FnOnce(&mut egui::Ui),
+) {
+	let x = rect.left() + rect.width() * shares[..index].iter().sum::<f32>();
+	let area = egui::Rect::from_min_size(
+		egui::pos2(x, rect.top()),
+		egui::vec2(rect.width() * shares[index], rect.height()),
+	)
+	.shrink2(egui::vec2(8.0, 0.0));
+	ui.scope_builder(
+		egui::UiBuilder::new()
+			.max_rect(area)
+			.layout(egui::Layout::left_to_right(egui::Align::Center)),
+		|ui| {
+			ui.set_width(area.width());
+			ui.set_clip_rect(ui.clip_rect().intersect(area));
+			add(ui);
+		},
+	);
+}
+
+fn paging_more(page: &model::server_admin::Bans, state: &State) -> bool {
+	page.has_more && !state.server_admin.ban_limit_reached
+}
+
 /// Height of a member or emoji table row, and of the tables' heading rows.
 const ROW: f32 = 44.0;
 const HEADING_ROW: f32 = 32.0;
+/// Height of one ban directory row.
+const BAN_ROW: f32 = 56.0;
 /// Width of the emoji table's image column.
 const IMAGE_COLUMN: f32 = 44.0;
+/// Height of the separator under each member table row.
+const ROW_SEPARATOR: f32 = 6.0;
+/// Initial pitch of a member card before it has been measured on screen.
+const MEMBER_CARD_PITCH: f32 = 124.0;
 /// Pages at least this wide list members in a table instead of cards.
 const WIDE_MEMBERS: f32 = 820.0;
+
+/// The rows of a fixed-pitch list that intersect the enclosing scroll area's viewport.
+///
+/// Settings pages scroll in `dialog::settings_page`, outside this module, so a nested
+/// `ScrollArea::show_rows` would see an unbounded height and render every row. Reading the
+/// inherited clip rect gives the same visible range; callers pad the skipped and remaining
+/// rows so the page keeps its full height.
+pub(crate) fn visible_rows(ui: &egui::Ui, pitch: f32, rows: usize) -> std::ops::Range<usize> {
+	let clip = ui.clip_rect();
+	let top = ui.cursor().min.y;
+	if rows == 0 || pitch <= 0.0 || clip.bottom() <= top {
+		return 0..0;
+	}
+	let first = (((clip.top() - top).max(0.0)) / pitch).floor() as usize;
+	let last = (((clip.bottom() - top) / pitch).ceil() as usize)
+		.saturating_add(1)
+		.min(rows);
+	let first = first.min(rows);
+	first..last.max(first)
+}
 
 /// Widths of the wide member table's columns.
 struct MemberColumns {

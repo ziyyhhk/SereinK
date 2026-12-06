@@ -5002,3 +5002,41 @@ group-add-title = DM'e arkadaş ekle
 group-add-subtitle = Bu gruba eklemek için bir arkadaş seç.
 group-add-full = Bu grup 10 kişilik sınıra ulaştı.
 group-add-confirm = Arkadaş Ekle
+
+# Server context menu
+server-menu-info-item-server-info = Sunucu Bilgisi
+server-menu-info-copy-server-info = Sunucu Bilgisini Kopyala
+server-menu-info-copy-server-id = Sunucu Kimliğini Kopyala
+server-menu-info-copy-server-name = Sunucu Adını Kopyala
+server-menu-info-server-name = Sunucu Adı
+server-menu-info-server-id = Sunucu Kimliği
+server-menu-info-members = Üyeler
+server-menu-info-online = Çevrimiçi
+server-menu-info-copy = Kopyala
+server-menu-info-not-reported = Üye sayıları henüz bildirilmedi.
+server-menu-report-item-report-server = Sunucuyu Bildir
+server-menu-report-hint = Discord destek formunu tarayıcınızda açar ve sunucu kimliğini kopyalar
+server-menu-create-type-text = Metin
+server-menu-create-type-voice = Ses
+server-menu-create-type-forum = Forum
+server-menu-create-type-announcement = Duyuru
+
+# Context: server_admin bans
+server-settings-page-bans = Bans
+server-bans-show-bans = Bans
+server-bans-header-subtitle = Banned members cannot rejoin this server until you unban them.
+server-bans-show-search = Search banned members
+server-bans-show-member = Member
+server-bans-show-reason = Reason
+server-bans-show-no-reason = No reason provided
+server-bans-show-unban = Unban
+server-bans-show-unban-member = Unban Member
+server-bans-unban-title = Unban { $name }?
+server-bans-unban-detail = They will be able to rejoin this server with a new invite.
+server-bans-show-loading = Loading bans...
+server-bans-show-load-bans = Load bans
+server-bans-show-reconnect = Reconnect to load the ban list.
+server-bans-show-no-banned-members = No banned members
+server-bans-show-empty-detail = Members you ban will appear here.
+server-bans-show-no-match = No bans match this search.
+server-bans-show-limit = The ban list reached its local entry or memory limit.

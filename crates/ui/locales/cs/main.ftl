@@ -5144,3 +5144,41 @@ group-add-title = Přidat přátele do soukromé konverzace
 group-add-subtitle = Vyberte přítele, kterého chcete přidat do této skupiny.
 group-add-full = Tato skupina dosáhla limitu 10 osob.
 group-add-confirm = Přidat přítele
+
+# Server context menu
+server-menu-info-item-server-info = Informace o serveru
+server-menu-info-copy-server-info = Kopírovat informace o serveru
+server-menu-info-copy-server-id = Kopírovat ID serveru
+server-menu-info-copy-server-name = Kopírovat název serveru
+server-menu-info-server-name = Název serveru
+server-menu-info-server-id = ID serveru
+server-menu-info-members = Členové
+server-menu-info-online = Online
+server-menu-info-copy = Kopírovat
+server-menu-info-not-reported = Počty členů zatím nebyly nahlášeny.
+server-menu-report-item-report-server = Nahlásit server
+server-menu-report-hint = Otevře v prohlížeči formulář podpory Discordu a zkopíruje ID serveru
+server-menu-create-type-text = Text
+server-menu-create-type-voice = Hlas
+server-menu-create-type-forum = Fórum
+server-menu-create-type-announcement = Oznámení
+
+# Context: server_admin bans
+server-settings-page-bans = Bans
+server-bans-show-bans = Bans
+server-bans-header-subtitle = Banned members cannot rejoin this server until you unban them.
+server-bans-show-search = Search banned members
+server-bans-show-member = Member
+server-bans-show-reason = Reason
+server-bans-show-no-reason = No reason provided
+server-bans-show-unban = Unban
+server-bans-show-unban-member = Unban Member
+server-bans-unban-title = Unban { $name }?
+server-bans-unban-detail = They will be able to rejoin this server with a new invite.
+server-bans-show-loading = Loading bans...
+server-bans-show-load-bans = Load bans
+server-bans-show-reconnect = Reconnect to load the ban list.
+server-bans-show-no-banned-members = No banned members
+server-bans-show-empty-detail = Members you ban will appear here.
+server-bans-show-no-match = No bans match this search.
+server-bans-show-limit = The ban list reached its local entry or memory limit.

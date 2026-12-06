@@ -5299,3 +5299,41 @@ group-add-title = DM에 친구 추가
 group-add-subtitle = 이 그룹에 추가할 친구를 선택하세요.
 group-add-full = 이 그룹은 최대 인원인 10명에 도달했습니다.
 group-add-confirm = 친구 추가
+
+# Server context menu
+server-menu-info-item-server-info = 서버 정보
+server-menu-info-copy-server-info = 서버 정보 복사
+server-menu-info-copy-server-id = 서버 ID 복사
+server-menu-info-copy-server-name = 서버 이름 복사
+server-menu-info-server-name = 서버 이름
+server-menu-info-server-id = 서버 ID
+server-menu-info-members = 멤버
+server-menu-info-online = 온라인
+server-menu-info-copy = 복사
+server-menu-info-not-reported = 멤버 수가 아직 보고되지 않았습니다.
+server-menu-report-item-report-server = 서버 신고
+server-menu-report-hint = 브라우저에서 Discord 지원 양식을 열고 서버 ID를 복사합니다
+server-menu-create-type-text = 텍스트
+server-menu-create-type-voice = 음성
+server-menu-create-type-forum = 포럼
+server-menu-create-type-announcement = 공지
+
+# Context: server_admin bans
+server-settings-page-bans = Bans
+server-bans-show-bans = Bans
+server-bans-header-subtitle = Banned members cannot rejoin this server until you unban them.
+server-bans-show-search = Search banned members
+server-bans-show-member = Member
+server-bans-show-reason = Reason
+server-bans-show-no-reason = No reason provided
+server-bans-show-unban = Unban
+server-bans-show-unban-member = Unban Member
+server-bans-unban-title = Unban { $name }?
+server-bans-unban-detail = They will be able to rejoin this server with a new invite.
+server-bans-show-loading = Loading bans...
+server-bans-show-load-bans = Load bans
+server-bans-show-reconnect = Reconnect to load the ban list.
+server-bans-show-no-banned-members = No banned members
+server-bans-show-empty-detail = Members you ban will appear here.
+server-bans-show-no-match = No bans match this search.
+server-bans-show-limit = The ban list reached its local entry or memory limit.

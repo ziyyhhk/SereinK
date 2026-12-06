@@ -696,6 +696,23 @@ impl MessagingUi {
 							ui.separator();
 							let settings = self.server_menu.settings_item(ui, state, id);
 							let notifications = self.server_menu.notifications_item(ui, state, id);
+							self.server_menu.info_item(ui, state, id);
+							self.server_menu.copy_info_menu(ui, state, id);
+							self.server_menu.hide_muted_item(ui, state, id);
+							self.server_menu.channel_list_items(ui, state, id);
+							// Browse Channels draws for the active guild, so choosing it from
+							// the rail opens that server first, like clicking its rail tile.
+							if self.server_menu.browse_requested == Some(id) {
+								self.guild = Some(id);
+								if let Some(command) = state.select_guild(id) {
+									commands.push(command);
+								}
+							}
+							ui.separator();
+							if self.server_menu.create_items(ui, state, id) {
+								ui.separator();
+							}
+							self.server_menu.report_item(ui, id);
 							let leave = self.server_menu.leave_item(ui, state, id);
 							if settings || notifications || leave {
 								self.guild = Some(id);

@@ -1,19 +1,39 @@
 //! Server actions start from explicit menu choices, with one session-scoped dialog.
 use crate::{avatars::Avatars, design, dialog, icons, server_invite::InviteDialog};
-use client_core::{Command, State};
+use client_core::{
+	Command, State,
+	channel_actions::{Action, CreateKind},
+};
 use model::Id;
+use std::time::Instant;
+
+/// Discord's support form, the official destination for reporting a server.
+const REPORT_URL: &str = "https://support.discord.com/hc/en-us/requests/new";
 
 #[derive(Clone, Copy)]
 enum Dialog {
-	Invite { guild: Id, channel: Option<Id> },
+	Invite {
+		guild: Id,
+		channel: Option<Id>,
+	},
 	Leave(Id),
 	Notifications(Id),
+	Info(Id),
+	Create {
+		guild: Id,
+		anchor: Id,
+		category: bool,
+	},
 }
 
 impl Dialog {
 	fn guild(self) -> Id {
 		match self {
-			Self::Invite { guild, .. } | Self::Leave(guild) | Self::Notifications(guild) => guild,
+			Self::Invite { guild, .. }
+			| Self::Leave(guild)
+			| Self::Notifications(guild)
+			| Self::Info(guild)
+			| Self::Create { guild, .. } => guild,
 		}
 	}
 }
@@ -30,6 +50,12 @@ pub(super) struct ServerMenu {
 	/// Browse Channels was chosen for this server.
 	pub browse_requested: Option<Id>,
 	pub channel_list_requested: Option<(Id, client_core::channel_list::Change)>,
+	/// Hide Muted Channels requested from a menu; the app drains it into commands.
+	pub hide_muted_requested: Option<Command>,
+	/// Guild whose member counts the open Server Info dialog already asked for.
+	info_counts_requested: Option<Id>,
+	create_name: String,
+	create_kind: CreateKind,
 	dialog: Option<Dialog>,
 	generation: u64,
 	/// Where the header's invite shortcut creates its invite, found once per state revision.
@@ -118,6 +144,138 @@ impl ServerMenu {
 		.clicked()
 		{
 			self.browse_requested = Some(guild);
+			ui.close();
+		}
+	}
+	/// Opens the compact Server Info dialog. Its member counts are read once by `show`.
+	pub fn info_item(&mut self, ui: &mut egui::Ui, state: &State, guild: Id) -> bool {
+		if state.guild(guild).is_none() {
+			return false;
+		}
+		if menu_row(
+			ui,
+			icons::Icon::Help,
+			"server-menu-info-item-server-info",
+			design::palette(ui).text,
+		)
+		.clicked()
+		{
+			self.dialog = Some(Dialog::Info(guild));
+			self.generation = state.generation;
+			self.info_counts_requested = None;
+			ui.close();
+			return true;
+		}
+		false
+	}
+	/// Copy Server ID and Copy Server Name from the guild the menu was opened on.
+	pub fn copy_info_menu(&mut self, ui: &mut egui::Ui, state: &State, guild: Id) {
+		let Some(name) = state.guild(guild).map(|guild| guild.name.clone()) else {
+			return;
+		};
+		ui.menu_button(
+			crate::i18n::translate("server-menu-info-copy-server-info"),
+			|ui| {
+				if ui
+					.button(crate::i18n::translate("server-menu-info-copy-server-id"))
+					.clicked()
+				{
+					ui.ctx().copy_text(guild.to_string());
+					ui.close();
+				}
+				if ui
+					.button(crate::i18n::translate("server-menu-info-copy-server-name"))
+					.clicked()
+				{
+					ui.ctx().copy_text(name.clone());
+					ui.close();
+				}
+			},
+		);
+	}
+	/// Hide Muted Channels, applied through the same channel action as the sidebar menu.
+	pub fn hide_muted_item(&mut self, ui: &mut egui::Ui, state: &mut State, guild: Id) {
+		if state.guild(guild).is_none() {
+			return;
+		}
+		let Some(channel) = state
+			.channels
+			.iter()
+			.find(|channel| channel.guild == Some(guild) && state.can_view(channel.id))
+			.map(|channel| channel.id)
+		else {
+			return;
+		};
+		let mut hide = state.hides_muted_channels(guild) == Some(true);
+		if crate::channel_menu::toggle_row(
+			ui,
+			"channel-menu-sidebar-context-hide-muted-channels",
+			&mut hide,
+		)
+		.changed()
+		{
+			if let Some(command) = state.request_channel_action(channel, Action::HideMuted(hide)) {
+				self.hide_muted_requested = Some(command);
+			}
+			ui.close();
+		}
+	}
+	/// Create Channel and Create Category, anchored like the channel sidebar menu.
+	pub fn create_items(&mut self, ui: &mut egui::Ui, state: &mut State, guild: Id) -> bool {
+		if state.guild(guild).is_none() {
+			return false;
+		}
+		let available = (state.demo || state.gateway_connected) && !state.channel_action_pending();
+		let Some(anchor) = state
+			.channels
+			.iter()
+			.find(|channel| channel.guild == Some(guild) && state.can_manage_channel(channel.id))
+			.map(|channel| channel.id)
+		else {
+			return false;
+		};
+		let colors = design::palette(ui);
+		for (label, category) in [
+			("channel-menu-context-create-channel", false),
+			("channel-menu-context-create-category", true),
+		] {
+			if ui
+				.add_enabled_ui(available, |ui| {
+					menu_row(ui, icons::Icon::Plus, label, colors.text)
+				})
+				.inner
+				.clicked()
+			{
+				self.open_create(state, guild, anchor, category);
+				ui.close();
+			}
+		}
+		true
+	}
+	fn open_create(&mut self, state: &mut State, guild: Id, anchor: Id, category: bool) {
+		state.clear_channel_action_result(anchor);
+		self.dialog = Some(Dialog::Create {
+			guild,
+			anchor,
+			category,
+		});
+		self.generation = state.generation;
+		self.create_name.clear();
+		self.create_kind = CreateKind::Text;
+	}
+	/// Discord's support form, opened as a convenience link with the server ID copied.
+	pub fn report_item(&mut self, ui: &mut egui::Ui, guild: Id) {
+		if menu_row(
+			ui,
+			icons::Icon::ShieldWarning,
+			"server-menu-report-item-report-server",
+			design::palette(ui).danger,
+		)
+		.on_hover_text(crate::i18n::translate("server-menu-report-hint"))
+		.clicked()
+		{
+			ui.ctx().copy_text(guild.to_string());
+			ui.ctx().open_url(egui::OpenUrl::new_tab(REPORT_URL));
 			ui.close();
 		}
 	}
@@ -349,6 +507,9 @@ impl ServerMenu {
 					ui.separator();
 					self.settings_item(ui, state, guild);
 					self.notifications_item(ui, state, guild);
+					self.info_item(ui, state, guild);
+					self.copy_info_menu(ui, state, guild);
+					self.hide_muted_item(ui, state, guild);
 					self.channel_list_items(ui, state, guild);
 					if ui
 						.add_enabled_ui(available, |ui| {
@@ -372,6 +533,7 @@ impl ServerMenu {
 						ui.close();
 					}
 					ui.separator();
+					self.report_item(ui, guild);
 					self.leave_item(ui, state, guild);
 					if !available {
 						ui.small(crate::i18n::translate_if_key(
@@ -430,7 +592,26 @@ impl ServerMenu {
 			return;
 		};
 		let guild = dialog.guild();
-		if self.generation != state.generation || active != Some(guild) {
+		if self.generation != state.generation {
+			self.reset();
+			return;
+		}
+		// Info and creation are guild-scoped, so the rail menu can open them for a server
+		// that is not the active one.
+		match dialog {
+			Dialog::Info(_) => {
+				self.show_info(ctx, state, avatars, guild, commands);
+				return;
+			}
+			Dialog::Create {
+				anchor, category, ..
+			} => {
+				self.show_create(ctx, state, guild, anchor, category, commands);
+				return;
+			}
+			_ => {}
+		}
+		if active != Some(guild) {
 			self.dialog = None;
 			self.invite = InviteDialog::default();
 			self.notifications = crate::server_notifications::Editor::default();
@@ -442,9 +623,7 @@ impl ServerMenu {
 			.find(|g| g.id == guild)
 			.map(|g| g.name.clone())
 		else {
-			self.dialog = None;
-			self.invite = InviteDialog::default();
-			self.notifications = crate::server_notifications::Editor::default();
+			self.reset();
 			return;
 		};
 		if let Dialog::Invite { channel, .. } = &mut dialog {
@@ -538,6 +717,225 @@ impl ServerMenu {
 			Some(dialog)
 		};
 	}
+
+	fn reset(&mut self) {
+		self.dialog = None;
+		self.invite = InviteDialog::default();
+		self.notifications = crate::server_notifications::Editor::default();
+		self.info_counts_requested = None;
+		self.create_name.clear();
+		self.create_kind = CreateKind::Text;
+	}
+
+	fn show_info(
+		&mut self,
+		ctx: &egui::Context,
+		state: &mut State,
+		avatars: &mut Avatars,
+		guild: Id,
+		commands: &mut Vec<Command>,
+	) {
+		let Some(guild_data) = state.guild(guild).cloned() else {
+			self.dialog = None;
+			return;
+		};
+		if self.info_counts_requested != Some(guild) {
+			self.info_counts_requested = Some(guild);
+			if state.guild_count(guild).is_none()
+				&& let Some(command) = state.hover_guild_counts(guild, Instant::now())
+			{
+				commands.push(command);
+			}
+		}
+		let count = state.guild_count(guild);
+		let demo = state.demo;
+		let mut close = false;
+		let response = dialog::Dialog::new(
+			("server-info", self.generation),
+			crate::i18n::translate("server-menu-info-item-server-info"),
+		)
+		.icon(icons::Icon::Help)
+		.width(420.0)
+		.show(ctx, |d| {
+			d.content(|ui| {
+				ui.horizontal(|ui| {
+					let _ = avatars.show_guild_sized(ui, &guild_data, false, demo, 48.0);
+					ui.add(
+						egui::Label::new(design::semibold(ui, &guild_data.name, 16.0)).truncate(),
+					);
+				});
+				ui.add_space(6.0);
+				info_field(ui, "server-menu-info-server-name", &guild_data.name);
+				info_field(ui, "server-menu-info-server-id", &guild.to_string());
+				if let Some(count) = count {
+					info_field(ui, "server-menu-info-members", &count.members.to_string());
+					info_field(ui, "server-menu-info-online", &count.online.to_string());
+				} else {
+					dialog::hint(ui, "server-menu-info-not-reported");
+				}
+			});
+			d.footer(|ui| {
+				close =
+					dialog::action(ui, "server-menu-show-close", dialog::Action::Neutral).clicked();
+			});
+		});
+		if close || response.close {
+			self.dialog = None;
+			self.info_counts_requested = None;
+		}
+	}
+
+	fn show_create(
+		&mut self,
+		ctx: &egui::Context,
+		state: &mut State,
+		guild: Id,
+		anchor: Id,
+		category: bool,
+		commands: &mut Vec<Command>,
+	) {
+		if state.guild(guild).is_none() || state.channel(anchor).is_none() {
+			self.dialog = None;
+			return;
+		}
+		let allowed = state.can_manage_channel(anchor);
+		let pending = state.channel_action_pending();
+		let status = state.channel_action_status(anchor);
+		let succeeded = state.channel_action_succeeded(anchor);
+		let demo = state.demo;
+		let connected = state.gateway_connected;
+		let valid = client_core::channel_actions::valid_name(&self.create_name);
+		let title = crate::i18n::translate(if category {
+			"channel-menu-context-create-category"
+		} else {
+			"channel-menu-report-capacity-create-channel"
+		});
+		let mut close = false;
+		let mut submit = false;
+		let response = dialog::Dialog::new(("server-create", self.generation), title)
+			.icon(icons::Icon::Plus)
+			.width(420.0)
+			.show(ctx, |d| {
+				d.content(|ui| {
+					if !allowed {
+						dialog::notice(
+							ui,
+							dialog::Level::Warning,
+							"channel-menu-show-you-no-longer-have-permission-to-manage-this-channel",
+						);
+					}
+					let label = dialog::label(
+						ui,
+						if category {
+							"channel-menu-overview-category-name"
+						} else {
+							"channel-menu-overview-channel-name"
+						},
+					);
+					dialog::input(
+						ui,
+						egui::TextEdit::singleline(&mut self.create_name)
+							.hint_text(crate::i18n::translate(if category {
+								"channel-menu-overview-new-category"
+							} else {
+								"channel-menu-overview-new-channel"
+							}))
+							.char_limit(100),
+					)
+					.labelled_by(label.id);
+					if !category {
+						ui.add_space(10.0);
+						dialog::label(ui, "channel-menu-overview-channel-type");
+						for (kind, key) in [
+							(CreateKind::Text, "server-menu-create-type-text"),
+							(CreateKind::Voice, "server-menu-create-type-voice"),
+							(CreateKind::Forum, "server-menu-create-type-forum"),
+							(
+								CreateKind::Announcement,
+								"server-menu-create-type-announcement",
+							),
+						] {
+							if design::radio_row(ui, self.create_kind == kind, key, None).clicked()
+							{
+								self.create_kind = kind;
+							}
+						}
+					}
+					if let Some(status) = status {
+						dialog::notice(ui, dialog::Level::Error, status);
+					}
+				});
+				d.footer(|ui| {
+					submit = ui
+						.add_enabled_ui(allowed && valid && !pending && (demo || connected), |ui| {
+							dialog::action(
+								ui,
+								if pending {
+									"theme-editor-toolbar-working"
+								} else if category {
+									"channel-menu-context-create-category"
+								} else {
+									"channel-menu-report-capacity-create-channel"
+								},
+								dialog::Action::Primary,
+							)
+						})
+						.inner
+						.clicked();
+					close |= dialog::action(
+						ui,
+						if pending {
+							"channel-menu-show-close"
+						} else {
+							"channel-menu-show-cancel"
+						},
+						dialog::Action::Neutral,
+					)
+					.clicked();
+				});
+			});
+		if submit {
+			let action = if category {
+				Action::CreateCategory {
+					name: self.create_name.clone(),
+				}
+			} else {
+				Action::Create {
+					name: self.create_name.clone(),
+					kind: self.create_kind,
+				}
+			};
+			if let Some(command) = state.request_channel_action(anchor, action) {
+				commands.push(command);
+			}
+		}
+		if succeeded || close || response.close {
+			state.clear_channel_action_result(anchor);
+			self.dialog = None;
+			self.create_name.clear();
+			self.create_kind = CreateKind::Text;
+		}
+	}
+}
+
+/// A labelled guild field with its own Copy button.
+fn info_field(ui: &mut egui::Ui, label: &str, value: &str) {
+	let colors = design::palette(ui);
+	ui.horizontal(|ui| {
+		ui.label(
+			design::medium(ui, crate::i18n::translate_if_key(label), 12.0).color(colors.muted),
+		);
+		ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+			if ui
+				.button(crate::i18n::translate("server-menu-info-copy"))
+				.clicked()
+			{
+				ui.ctx().copy_text(value.to_owned());
+			}
+		});
+	});
+	ui.add(egui::Label::new(design::medium(ui, value, 14.0).color(colors.text)).truncate());
+	ui.separator();
 }
 
 fn menu_row(
@@ -847,5 +1245,50 @@ mod tests {
 				assert!(menu.dialog.is_none(), "old account dialogs close");
 			}
 		}
+	}
+	#[test]
+	fn hide_muted_from_the_header_requests_the_guild_setting() {
+		let ctx = egui::Context::default();
+		design::apply(&ctx);
+		let mut state = test_support::chat_demo_state();
+		let guild = Id(10);
+		let before = state.hides_muted_channels(guild) == Some(true);
+		let mut menu = ServerMenu::default();
+		let mut commands = vec![];
+		let (button, _) = frame(&ctx, 320.0, &mut menu, &mut state, vec![], &mut commands);
+		for pressed in [true, false] {
+			frame(
+				&ctx,
+				320.0,
+				&mut menu,
+				&mut state,
+				pointer(button.rect.center(), pressed),
+				&mut commands,
+			);
+		}
+		let (_, text) = frame(&ctx, 320.0, &mut menu, &mut state, vec![], &mut commands);
+		let position = text
+			.iter()
+			.find(|(label, _)| label == "Hide Muted Channels")
+			.unwrap_or_else(|| panic!("Missing Hide Muted Channels: {text:?}"))
+			.1
+			.center();
+		for pressed in [true, false] {
+			frame(
+				&ctx,
+				320.0,
+				&mut menu,
+				&mut state,
+				pointer(position, pressed),
+				&mut commands,
+			);
+		}
+		assert!(matches!(
+			menu.hide_muted_requested,
+			Some(Command::ChannelAction {
+				action: Action::HideMuted(hide),
+				..
+			}) if hide == !before
+		));
 	}
 }

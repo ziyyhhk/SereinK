@@ -12,6 +12,22 @@ pub(super) struct AuditLogUi {
 	query: Query,
 	expanded: Option<Id>,
 	preview_expand: bool,
+	/// Summary and timestamp per entry of the current page, rebuilt when the page,
+	/// filters or local date change. Never grows beyond the loaded entries.
+	memo: Vec<(Id, Option<(String, String)>)>,
+	memo_key: Option<MemoKey>,
+}
+
+/// Everything the memoized audit text depends on besides the entry itself.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct MemoKey {
+	user: Option<Id>,
+	action: Option<u16>,
+	before: Option<Id>,
+	entries: usize,
+	first: Option<Id>,
+	last: Option<Id>,
+	date: time::Date,
 }
 impl AuditLogUi {
 	pub fn preview(&mut self, expanded: bool) {
@@ -236,6 +252,21 @@ impl AuditLogUi {
 			.expanded
 			.and_then(|id| page.entries.iter().position(|entry| entry.id == id));
 		let extra = expanded_index.map_or(0.0, |i| details_height(&page.entries[i]));
+		let key = MemoKey {
+			user: self.query.user,
+			action: self.query.action,
+			before: self.query.before,
+			entries: page.entries.len(),
+			first: page.entries.first().map(|entry| entry.id),
+			last: page.entries.last().map(|entry| entry.id),
+			date: crate::local_time::now().date(),
+		};
+		if self.memo_key != Some(key) {
+			self.memo_key = Some(key);
+			self.memo.clear();
+			self.memo
+				.extend(page.entries.iter().map(|entry| (entry.id, None)));
+		}
 		let width = ui.available_width();
 		let total_height = page.entries.len() as f32 * ENTRY_PITCH + extra;
 		egui::ScrollArea::vertical()
@@ -283,13 +314,19 @@ impl AuditLogUi {
 						ui.scope_id().with(("audit-entry", entry.id)),
 						egui::Sense::click(),
 					);
-					let summary = summary(entry, page, state);
+					if self.memo[index].0 != entry.id || self.memo[index].1.is_none() {
+						self.memo[index] = (
+							entry.id,
+							Some((summary(entry, page, state), timestamp(entry.id))),
+						);
+					}
+					let (summary, timestamp) = self.memo[index].1.as_ref().expect("memoized above");
 					response.widget_info(|| {
 						egui::WidgetInfo::selected(
 							egui::Role::Button,
 							ui.is_enabled(),
 							expanded,
-							&summary,
+							summary,
 						)
 					});
 					if response.hovered() || response.has_focus() || expanded {
@@ -298,7 +335,7 @@ impl AuditLogUi {
 					if response.clicked() {
 						self.expanded = if expanded { None } else { Some(entry.id) };
 					}
-					response.on_hover_text(&summary);
+					response.on_hover_text(summary.as_str());
 					icons::paint(
 						ui.painter(),
 						event_icon(entry.action_type),
@@ -331,10 +368,12 @@ impl AuditLogUi {
 						let ui = &mut child;
 
 						ui.spacing_mut().item_spacing.y = 1.0;
-						ui.add(egui::Label::new(design::medium(ui, summary, 14.0)).truncate());
+						ui.add(
+							egui::Label::new(design::medium(ui, summary.as_str(), 14.0)).truncate(),
+						);
 						ui.add(
 							egui::Label::new(
-								RichText::new(timestamp(entry.id))
+								RichText::new(timestamp.as_str())
 									.color(colors.muted)
 									.size(12.0),
 							)

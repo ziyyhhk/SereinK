@@ -46,6 +46,10 @@ pub(super) struct RolesUi {
 	members_requested: bool,
 	adding_members: bool,
 	preview_tab: Option<Tab>,
+	/// Lowercase search text and the catalog revision it filtered, with the matching indices.
+	search_lower: String,
+	filter_key: Option<(String, u64)>,
+	filtered: Vec<usize>,
 }
 impl RolesUi {
 	pub fn preview_editor(&mut self, permissions: bool) {
@@ -272,8 +276,8 @@ impl RolesUi {
 		if let Some(catalog) = &state.server_admin.roles {
 			egui::ScrollArea::vertical()
 				.id_salt("role-navigation-scroll")
-				.show(ui, |ui| {
-					for role in &catalog.items {
+				.show_rows(ui, 36.0, catalog.items.len(), |ui, range| {
+					for role in &catalog.items[range] {
 						let color = rgb(role.colors.primary);
 						let response = ui.add_sized(
 							[width, 36.0],
@@ -424,14 +428,20 @@ impl RolesUi {
 			self.switch(Some(guild), guild);
 		}
 		ui.add_space(24.0);
-		ui.add(
-			egui::TextEdit::singleline(&mut self.search)
-				.align(egui::Align2::LEFT_CENTER)
-				.hint_text(crate::i18n::translate("server-roles-list-search-roles"))
-				.char_limit(100)
-				.desired_width(width)
-				.margin(egui::vec2(12.0, 10.0)),
-		);
+		if ui
+			.add(
+				egui::TextEdit::singleline(&mut self.search)
+					.align(egui::Align2::LEFT_CENTER)
+					.hint_text(crate::i18n::translate("server-roles-list-search-roles"))
+					.char_limit(100)
+					.desired_width(width)
+					.margin(egui::vec2(12.0, 10.0)),
+			)
+			.changed()
+		{
+			self.search_lower = self.search.to_lowercase();
+			self.filter_key = None;
+		}
 		design::hint(
 			ui,
 			"server-roles-list-members-use-the-color-of-the-highest-role-they-have",
@@ -443,7 +453,27 @@ impl RolesUi {
 			}
 			return;
 		};
-		let query = self.search.to_lowercase();
+		let revision = state.server_admin.revision;
+		if self
+			.filter_key
+			.as_ref()
+			.is_none_or(|(query, filtered)| query != &self.search_lower || *filtered != revision)
+		{
+			self.filtered.clear();
+			self.filtered.extend(
+				catalog
+					.items
+					.iter()
+					.enumerate()
+					.filter(|(_, role)| {
+						role.id != guild
+							&& (self.search_lower.is_empty()
+								|| role.name.to_lowercase().contains(&self.search_lower))
+					})
+					.map(|(index, _)| index),
+			);
+			self.filter_key = Some((self.search_lower.clone(), revision));
+		}
 		let count = catalog.items.iter().filter(|role| role.id != guild).count();
 		ui.horizontal(|ui| {
 			fixed_label(
@@ -464,9 +494,11 @@ impl RolesUi {
 		});
 		ui.separator();
 		let mut action = None;
-		for role in catalog.items.iter().filter(|role| {
-			role.id != guild && (query.is_empty() || role.name.to_lowercase().contains(&query))
-		}) {
+		let pitch = ROLE_ROW + 6.0 + 2.0 * ui.spacing().item_spacing.y;
+		let range = crate::server_admin::visible_rows(ui, pitch, self.filtered.len());
+		ui.add_space(range.start as f32 * pitch);
+		for position in range.clone() {
+			let role = &catalog.items[self.filtered[position]];
 			ui.push_id(role.id, |ui| {
 				let row = ui
 					.horizontal(|ui| {
@@ -612,6 +644,13 @@ impl RolesUi {
 				ui.separator();
 			});
 		}
+		let trailing = (self.filtered.len() - range.end) as f32 * pitch
+			- if range.end < self.filtered.len() {
+				ui.spacing().item_spacing.y
+			} else {
+				0.0
+			};
+		ui.add_space(trailing);
 		if let Some(action) = action
 			&& !Self::dispatch(state, guild, action, commands)
 		{
@@ -1554,7 +1593,12 @@ fn permissions(
 			))
 			.desired_width(f32::INFINITY),
 	);
-	let query = search.to_lowercase();
+	let query = (!search.is_empty()).then(|| search.to_lowercase());
+	let matches = |label: &str| {
+		query
+			.as_ref()
+			.is_none_or(|query| crate::i18n::translate(label).to_lowercase().contains(query))
+	};
 	for (group, values) in [
 		(
 			"server-roles-permissions-general-server",
@@ -1658,19 +1702,11 @@ fn permissions(
 			&[(p::ADMINISTRATOR, "server-roles-permissions-administrator")][..],
 		),
 	] {
-		if !values.iter().any(|(_, label)| {
-			crate::i18n::translate(label)
-				.to_lowercase()
-				.contains(&query)
-		}) {
+		if !values.iter().any(|(_, label)| matches(label)) {
 			continue;
 		}
 		section(ui, group);
-		for &(bit, label) in values.iter().filter(|(_, label)| {
-			crate::i18n::translate(label)
-				.to_lowercase()
-				.contains(&query)
-		}) {
+		for &(bit, label) in values.iter().filter(|(_, label)| matches(label)) {
 			let mut enabled = role.permissions & bit != 0;
 			ui.add_enabled_ui(
 				editable && (enabled || state.can_grant_role_permission(guild, bit)),

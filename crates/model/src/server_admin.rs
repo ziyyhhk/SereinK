@@ -3,6 +3,12 @@ use crate::{CustomEmoji, Id, User, permissions};
 
 pub const PAGE_SIZE: usize = 100;
 pub const MAX_BYTES: usize = 1024 * 1024;
+/// One ban page requested from the service; the retained list keeps up to [`MAX_BANS`].
+pub const BANS_PAGE_SIZE: usize = 100;
+pub const MAX_BANS: usize = 1000;
+/// Discord limits a ban reason to 512 characters; the wire may spend 4 bytes on each.
+pub const MAX_BAN_REASON_CHARS: usize = 512;
+pub const MAX_BAN_REASON_BYTES: usize = 2048;
 pub const MAX_IMAGE_BYTES: usize = 256 * 1024;
 pub const MAX_IMAGE_URI: usize = 24 + 4 * MAX_IMAGE_BYTES.div_ceil(3);
 pub const MAX_STICKER_FILE_BYTES: usize = 512 * 1024;
@@ -62,6 +68,65 @@ pub struct Members {
 pub struct Cursor {
 	pub user: Id,
 	pub joined_at: i64,
+}
+/// One banned account. The service returns only its user object and reason, so the rest of
+/// the profile (roles, join date) stays unknown rather than being invented.
+#[derive(Clone)]
+pub struct BanEntry {
+	pub user_id: Id,
+	pub username: String,
+	pub global_name: Option<String>,
+	pub avatar: Option<String>,
+	pub reason: String,
+}
+impl BanEntry {
+	pub fn bytes(&self) -> usize {
+		size_of::<Self>()
+			+ self.username.capacity()
+			+ self.global_name.as_ref().map_or(0, String::capacity)
+			+ self.avatar.as_ref().map_or(0, String::capacity)
+			+ self.reason.capacity()
+	}
+	pub fn valid(&self) -> bool {
+		self.user_id.0 != 0
+			&& !self.username.is_empty()
+			&& self.username.len() <= 512
+			&& self.username.chars().count() <= 128
+			&& !self.username.chars().any(char::is_control)
+			&& self.global_name.as_ref().is_none_or(|name| {
+				name.len() <= 512
+					&& name.chars().count() <= 128
+					&& !name.chars().any(char::is_control)
+			}) && self.avatar.as_deref().is_none_or(crate::valid_avatar_hash)
+			&& self.reason.len() <= MAX_BAN_REASON_BYTES
+			&& self.reason.chars().count() <= MAX_BAN_REASON_CHARS
+			&& self.bytes() <= 4096
+	}
+}
+/// The retained ban directory: pages appended up to the item and byte caps.
+#[derive(Clone)]
+pub struct Bans {
+	pub guild: Id,
+	pub items: Vec<BanEntry>,
+	/// The service filled the requested page; another one may exist.
+	pub has_more: bool,
+}
+impl Bans {
+	pub fn bytes(&self) -> usize {
+		size_of::<Self>()
+			+ self.items.iter().map(BanEntry::bytes).sum::<usize>()
+			+ self.items.capacity().saturating_sub(self.items.len()) * size_of::<BanEntry>()
+	}
+	pub fn valid(&self) -> bool {
+		let mut seen = std::collections::BTreeSet::new();
+		self.guild.0 != 0
+			&& self.items.len() <= MAX_BANS
+			&& self.bytes() <= MAX_BYTES
+			&& self
+				.items
+				.iter()
+				.all(|row| row.valid() && seen.insert(row.user_id))
+	}
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Query {
@@ -138,6 +203,13 @@ pub enum Action {
 		id: Id,
 	},
 	LoadMembers(Query),
+	/// Loads one ban page; `after` is the last loaded user ID.
+	LoadBans {
+		after: Option<Id>,
+	},
+	Unban {
+		user: Id,
+	},
 	SetRole {
 		user: Id,
 		role: Id,
@@ -185,6 +257,7 @@ impl Action {
 				| Self::LoadEmojis
 				| Self::LoadStickers
 				| Self::LoadMembers(_)
+				| Self::LoadBans { .. }
 				| Self::Prune { execute: false, .. }
 		)
 	}
@@ -272,6 +345,8 @@ impl Action {
 			}
 			Self::DeleteSticker { id } => id.0 != 0,
 			Self::LoadMembers(query) => query.valid(),
+			Self::LoadBans { after } => after.is_none_or(|id| id.0 != 0),
+			Self::Unban { user } => user.0 != 0,
 			Self::SetRole { user, role, .. } => user.0 != 0 && role.0 != 0,
 			Self::SetNickname { user, nick } => {
 				user.0 != 0
@@ -304,6 +379,9 @@ pub enum Result {
 	Stickers(Stickers),
 	Members(Members),
 	Member(Member),
+	Bans(Bans),
+	/// The ban was lifted for this user.
+	Unbanned(Id),
 	/// The member was removed by a kick or a ban.
 	Kicked(Id),
 	Pruned(Option<u64>),
@@ -380,6 +458,7 @@ impl Result {
 				}
 				Self::Members(page) => page.bytes(),
 				Self::Member(member) => member.bytes(),
+				Self::Bans(page) => page.bytes(),
 				_ => 0,
 			}
 	}
@@ -432,7 +511,8 @@ impl Result {
 				}
 				Self::Members(page) => page.valid(),
 				Self::Member(member) => member.valid(),
-				Self::Kicked(id) | Self::VoiceUpdated(id) => id.0 != 0,
+				Self::Bans(page) => page.valid(),
+				Self::Kicked(id) | Self::VoiceUpdated(id) | Self::Unbanned(id) => id.0 != 0,
 				_ => true,
 			}
 	}

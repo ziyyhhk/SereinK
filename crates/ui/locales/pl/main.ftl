@@ -5018,3 +5018,41 @@ group-add-title = Dodaj znajomych do DM
 group-add-subtitle = Wybierz znajomego, którego chcesz dodać do tej grupy.
 group-add-full = Ta grupa osiągnęła limit 10 osób.
 group-add-confirm = Dodaj znajomego
+
+# Server context menu
+server-menu-info-item-server-info = Informacje o serwerze
+server-menu-info-copy-server-info = Kopiuj informacje o serwerze
+server-menu-info-copy-server-id = Kopiuj ID serwera
+server-menu-info-copy-server-name = Kopiuj nazwę serwera
+server-menu-info-server-name = Nazwa serwera
+server-menu-info-server-id = ID serwera
+server-menu-info-members = Członkowie
+server-menu-info-online = Online
+server-menu-info-copy = Kopiuj
+server-menu-info-not-reported = Liczba członków nie została jeszcze zgłoszona.
+server-menu-report-item-report-server = Zgłoś serwer
+server-menu-report-hint = Otwiera formularz pomocy Discorda w przeglądarce i kopiuje ID serwera
+server-menu-create-type-text = Tekst
+server-menu-create-type-voice = Głos
+server-menu-create-type-forum = Forum
+server-menu-create-type-announcement = Ogłoszenie
+
+# Context: server_admin bans
+server-settings-page-bans = Bans
+server-bans-show-bans = Bans
+server-bans-header-subtitle = Banned members cannot rejoin this server until you unban them.
+server-bans-show-search = Search banned members
+server-bans-show-member = Member
+server-bans-show-reason = Reason
+server-bans-show-no-reason = No reason provided
+server-bans-show-unban = Unban
+server-bans-show-unban-member = Unban Member
+server-bans-unban-title = Unban { $name }?
+server-bans-unban-detail = They will be able to rejoin this server with a new invite.
+server-bans-show-loading = Loading bans...
+server-bans-show-load-bans = Load bans
+server-bans-show-reconnect = Reconnect to load the ban list.
+server-bans-show-no-banned-members = No banned members
+server-bans-show-empty-detail = Members you ban will appear here.
+server-bans-show-no-match = No bans match this search.
+server-bans-show-limit = The ban list reached its local entry or memory limit.

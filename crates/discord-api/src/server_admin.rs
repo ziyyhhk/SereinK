@@ -64,6 +64,21 @@ impl DiscordApi {
 			.await?;
 		wire::member(&bytes, user).map_err(|_| Failure::Protocol)
 	}
+	async fn admin_bans(&self, guild: Id, after: Option<Id>) -> Result<Outcome, Failure> {
+		let mut path = format!(
+			"/guilds/{guild}/bans?limit={}",
+			model::server_admin::BANS_PAGE_SIZE
+		);
+		if let Some(after) = after {
+			path.push_str(&format!("&after={after}"));
+		}
+		let bytes = self
+			.request_limited(Method::GET, &path, None, model::server_admin::MAX_BYTES)
+			.await?;
+		wire::bans(&bytes, guild)
+			.map(Outcome::Bans)
+			.map_err(|_| Failure::ProtocolAt("Ban list exceeded safe bounds or was unreadable"))
+	}
 	async fn server_admin_action(&self, guild: Id, action: &Action) -> Result<Outcome, Failure> {
 		if guild.0 == 0 || !action.valid() {
 			return Err(Failure::Protocol);
@@ -242,6 +257,22 @@ impl DiscordApi {
 					return Err(Failure::Ambiguous);
 				}
 				self.admin_stickers(guild).await.map_err(reconcile_failure)
+			}
+			Action::LoadBans { after } => self.admin_bans(guild, *after).await,
+			Action::Unban { user } => {
+				let bytes = self
+					.request_limited(
+						Method::DELETE,
+						&format!("/guilds/{guild}/bans/{user}"),
+						None,
+						4096,
+					)
+					.await
+					.map_err(write_failure)?;
+				if !bytes.is_empty() {
+					return Err(Failure::Ambiguous);
+				}
+				Ok(Outcome::Unbanned(*user))
 			}
 			Action::LoadMembers(query) => {
 				let now = std::time::SystemTime::now()

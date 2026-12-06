@@ -5016,3 +5016,41 @@ group-add-title = Aggiungi amici alla DM
 group-add-subtitle = Scegli un amico da aggiungere a questo gruppo.
 group-add-full = Questo gruppo ha raggiunto il limite di 10 persone.
 group-add-confirm = Aggiungi amico
+
+# Server context menu
+server-menu-info-item-server-info = Informazioni sul server
+server-menu-info-copy-server-info = Copia informazioni sul server
+server-menu-info-copy-server-id = Copia ID del server
+server-menu-info-copy-server-name = Copia nome del server
+server-menu-info-server-name = Nome del server
+server-menu-info-server-id = ID del server
+server-menu-info-members = Membri
+server-menu-info-online = Online
+server-menu-info-copy = Copia
+server-menu-info-not-reported = I conteggi dei membri non sono ancora stati segnalati.
+server-menu-report-item-report-server = Segnala server
+server-menu-report-hint = Apre il modulo di assistenza di Discord nel browser e copia l'ID del server
+server-menu-create-type-text = Testo
+server-menu-create-type-voice = Voce
+server-menu-create-type-forum = Forum
+server-menu-create-type-announcement = Annuncio
+
+# Context: server_admin bans
+server-settings-page-bans = Bans
+server-bans-show-bans = Bans
+server-bans-header-subtitle = Banned members cannot rejoin this server until you unban them.
+server-bans-show-search = Search banned members
+server-bans-show-member = Member
+server-bans-show-reason = Reason
+server-bans-show-no-reason = No reason provided
+server-bans-show-unban = Unban
+server-bans-show-unban-member = Unban Member
+server-bans-unban-title = Unban { $name }?
+server-bans-unban-detail = They will be able to rejoin this server with a new invite.
+server-bans-show-loading = Loading bans...
+server-bans-show-load-bans = Load bans
+server-bans-show-reconnect = Reconnect to load the ban list.
+server-bans-show-no-banned-members = No banned members
+server-bans-show-empty-detail = Members you ban will appear here.
+server-bans-show-no-match = No bans match this search.
+server-bans-show-limit = The ban list reached its local entry or memory limit.

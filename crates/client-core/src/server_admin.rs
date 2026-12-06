@@ -29,6 +29,8 @@ pub struct View {
 	pub emojis: Option<Emojis>,
 	pub stickers: Option<Stickers>,
 	pub members: Option<Members>,
+	pub bans: Option<model::server_admin::Bans>,
+	pub ban_limit_reached: bool,
 	pub query: Query,
 	pub pending: bool,
 	pub saving: bool,
@@ -79,6 +81,8 @@ impl View {
 		};
 		if relevant {
 			self.webhook_url = None;
+			self.bans = None;
+			self.ban_limit_reached = false;
 			self.permission_revision = self.permission_revision.wrapping_add(1);
 		}
 	}
@@ -237,6 +241,10 @@ impl State {
 	pub fn can_open_member_settings(&self, guild: Id) -> bool {
 		self.can_manage_guild(guild)
 	}
+	/// Reading bans needs Ban Members; Manage Server alone does not grant it.
+	pub fn can_open_ban_settings(&self, guild: Id) -> bool {
+		self.guild_permission(guild, p::BAN_MEMBERS)
+	}
 	fn admin_member(&self, guild: Id, user: Id) -> Option<&model::server_admin::Member> {
 		(self.server_admin.guild == Some(guild)).then_some(())?;
 		self.server_admin
@@ -368,6 +376,40 @@ impl State {
 	pub fn can_kick_guild_member(&self, guild: Id, user: Id) -> bool {
 		self.can_moderate_member(guild, user, p::KICK_MEMBERS)
 	}
+	/// Unban needs Ban Members, a loaded ban row, and the ban hierarchy check. A banned
+	/// account normally has no member row left to rank, so when its roles are unknown the
+	/// service's own hierarchy check stays authoritative.
+	pub fn can_unban_guild_member(&self, guild: Id, user: Id) -> bool {
+		if !self.can_open_ban_settings(guild)
+			|| self.server_admin.guild != Some(guild)
+			|| self.user.as_ref().is_some_and(|own| own.id == user)
+			|| !self
+				.server_admin
+				.bans
+				.as_ref()
+				.is_some_and(|page| page.items.iter().any(|row| row.user_id == user))
+		{
+			return false;
+		}
+		if self.loaded_member_roles(guild, user).is_some() {
+			return self.can_moderate_member(guild, user, p::BAN_MEMBERS);
+		}
+		true
+	}
+	/// A further ban page needs the permission, a live list and its last user as the cursor.
+	fn ban_list_action_allowed(&self, guild: Id, after: Option<Id>) -> bool {
+		if !self.can_open_ban_settings(guild) {
+			return false;
+		}
+		let Some(after) = after else {
+			return true;
+		};
+		self.server_admin.guild == Some(guild)
+			&& !self.server_admin.ban_limit_reached
+			&& self.server_admin.bans.as_ref().is_some_and(|page| {
+				page.has_more && page.items.last().is_some_and(|row| row.user_id == after)
+			})
+	}
 	/// Holds Kick, Ban or Moderate Members. Context-menu moderation uses the administration
 	/// state with these alone, so access cleanup must not treat it as settings-only.
 	pub(crate) fn can_moderate_guild(&self, guild: Id) -> bool {
@@ -476,6 +518,8 @@ impl State {
 				self.can_edit_guild_sticker(guild, *id)
 			}
 			Action::LoadMembers(_) => self.can_open_member_settings(guild),
+			Action::LoadBans { after } => self.ban_list_action_allowed(guild, *after),
+			Action::Unban { user } => self.can_unban_guild_member(guild, *user),
 			Action::SetRole { user, role, .. } => self.can_edit_member_role(guild, *user, *role),
 			Action::SetNickname { user, .. } => self.can_edit_guild_nickname(guild, *user),
 			Action::Kick { user } => self.can_kick_guild_member(guild, *user),
@@ -556,6 +600,10 @@ impl State {
 		{
 			self.server_admin.query = query.clone();
 			self.server_admin.member_role_filter = *role;
+		}
+		if let Action::LoadBans { after: None } = &action {
+			self.server_admin.bans = None;
+			self.server_admin.ban_limit_reached = false;
 		}
 		self.server_admin.webhook_url = None;
 		self.server_admin.guild = Some(guild);
@@ -641,6 +689,39 @@ impl State {
 			self.server_admin.sequence = self.server_admin.sequence.wrapping_add(1);
 		}
 	}
+	/// Appends one ban page, de-duplicating the cursor overlap and stopping at the caps.
+	pub(crate) fn apply_bans(&mut self, mut page: model::server_admin::Bans) {
+		if let Some(old) = self.server_admin.bans.as_mut() {
+			if old.items.len() + page.items.len() > model::server_admin::MAX_BANS
+				|| old.bytes().saturating_add(page.bytes()) > model::server_admin::MAX_BYTES
+			{
+				old.has_more = false;
+				self.server_admin.ban_limit_reached = true;
+				return;
+			}
+			let before = old.items.len();
+			for row in page.items {
+				if !old.items.iter().any(|known| known.user_id == row.user_id) {
+					old.items.push(row);
+				}
+			}
+			// A page that added nothing must not offer the same cursor again.
+			old.has_more = page.has_more && old.items.len() > before;
+			old.items.shrink_to_fit();
+		} else {
+			page.has_more &= !page.items.is_empty();
+			self.server_admin.bans = Some(page);
+		}
+		if let Some(page) = self.server_admin.bans.as_mut() {
+			if !page.valid() {
+				self.server_admin.bans = None;
+				self.server_admin.error = Some("Ban list exceeded safe bounds; reload to continue");
+			} else if page.has_more && page.items.len() >= model::server_admin::MAX_BANS {
+				page.has_more = false;
+				self.server_admin.ban_limit_reached = true;
+			}
+		}
+	}
 	pub(crate) fn apply_server_admin(&mut self, event: Event) -> Result<(), &'static str> {
 		if self.server_admin.guild != Some(event.guild)
 			|| self.server_admin.sequence != event.request
@@ -677,6 +758,8 @@ impl State {
 					}
 					_ => false,
 				}
+			} else if matches!(action, Action::LoadBans { .. } | Action::Unban { .. }) {
+				!self.can_open_ban_settings(event.guild)
 			} else if let Some(permission) = moderation_permission(action) {
 				!self.guild_permission(event.guild, permission)
 			} else {
@@ -701,6 +784,12 @@ impl State {
 				if matches!(action, Some(Action::AuditLog(_))) && failure == Failure::Forbidden {
 					self.server_admin.revoke_audit_access();
 				}
+				if matches!(action, Some(Action::LoadBans { .. } | Action::Unban { .. }))
+					&& failure == Failure::Forbidden
+				{
+					self.server_admin.bans = None;
+					self.server_admin.ban_limit_reached = false;
+				}
 				self.server_admin.error = Some(failure.label());
 				self.server_admin.needs_refresh |=
 					action.as_ref().is_some_and(Action::write) && failure == Failure::Ambiguous;
@@ -716,6 +805,16 @@ impl State {
 		{
 			self.server_admin.audit_log = None;
 			self.server_admin.error = Some("Server permissions changed; reload the audit log");
+			return Ok(());
+		}
+		if matches!(action, Some(Action::LoadBans { .. } | Action::Unban { .. }))
+			&& self.server_admin.requested_permission_revision
+				!= self.server_admin.permission_revision
+		{
+			self.server_admin.bans = None;
+			self.server_admin.ban_limit_reached = false;
+			self.server_admin.error = Some("Server permissions changed; reload bans to continue");
+			self.server_admin.needs_refresh |= matches!(action, Some(Action::Unban { .. }));
 			return Ok(());
 		}
 		if matches!(action, Some(Action::Integrations(_)))
@@ -764,6 +863,8 @@ impl State {
 			(Some(Action::AuditLog(query)), Outcome::AuditLog(page)) => {
 				page.guild == event.guild && page.matches_query(query)
 			}
+			(Some(Action::LoadBans { .. }), Outcome::Bans(page)) => page.guild == event.guild,
+			(Some(Action::Unban { user }), Outcome::Unbanned(id)) => user == id,
 			(Some(Action::Integrations(action)), Outcome::Integrations(snapshot)) => {
 				snapshot.guild == event.guild
 					&& crate::server_integrations::expected(action, snapshot)
@@ -906,6 +1007,13 @@ impl State {
 				}
 				self.server_admin.members = Some(page);
 			}
+			Outcome::Bans(page) => self.apply_bans(page),
+			Outcome::Unbanned(user) => {
+				if let Some(page) = &mut self.server_admin.bans {
+					page.items.retain(|row| row.user_id != user);
+					page.items.shrink_to_fit();
+				}
+			}
 			Outcome::Member(mut member) => {
 				if matches!(action, Some(Action::SetRole { .. }))
 					&& self
@@ -1032,6 +1140,7 @@ impl State {
 					| Action::Invites(model::server_invites::Action::Load)
 					| Action::Integrations(model::server_integrations::Action::Load { .. })
 					| Action::LoadMembers(_)
+					| Action::LoadBans { after: None }
 					| Action::Roles(model::server_roles::Action::Load)
 			)
 		) {
@@ -1503,6 +1612,56 @@ mod moderation_tests {
 		] {
 			assert!(!state.server_admin_action_allowed(Id(2), &action));
 		}
+	}
+
+	#[test]
+	fn bans_need_ban_members_and_unban_needs_a_listed_user_below_you() {
+		let mut state = moderator(p::BAN_MEMBERS);
+		state.server_admin.guild = Some(Id(2));
+		state.server_admin.bans = Some(model::server_admin::Bans {
+			guild: Id(2),
+			items: [5, 6, 99]
+				.map(|id| model::server_admin::BanEntry {
+					user_id: Id(id),
+					username: "Banned".into(),
+					global_name: None,
+					avatar: None,
+					reason: String::new(),
+				})
+				.to_vec(),
+			has_more: false,
+		});
+		assert!(state.can_open_ban_settings(Id(2)));
+		assert!(state.can_unban_guild_member(Id(2), Id(5)), "lower rank");
+		assert!(!state.can_unban_guild_member(Id(2), Id(6)), "higher rank");
+		assert!(!state.can_unban_guild_member(Id(2), Id(99)), "owner");
+		assert!(!state.can_unban_guild_member(Id(2), Id(8)), "not banned");
+		assert!(!state.can_unban_guild_member(Id(2), Id(1)), "yourself");
+		let mut requester = moderator(p::BAN_MEMBERS);
+		requester.server_admin.guild = Some(Id(2));
+		assert!(
+			requester
+				.request_server_admin(Id(2), Action::LoadBans { after: None })
+				.is_some()
+		);
+		let mut unban = moderator(p::BAN_MEMBERS);
+		unban.server_admin.guild = Some(Id(2));
+		unban.server_admin.bans = state.server_admin.bans.clone();
+		assert!(
+			unban
+				.request_server_admin(Id(2), Action::Unban { user: Id(5) })
+				.is_some()
+		);
+		let mut denied = moderator(p::MANAGE_GUILD);
+		denied.server_admin.guild = Some(Id(2));
+		denied.server_admin.bans = state.server_admin.bans.clone();
+		assert!(!denied.can_open_ban_settings(Id(2)));
+		assert!(!denied.can_unban_guild_member(Id(2), Id(5)));
+		assert!(
+			denied
+				.request_server_admin(Id(2), Action::LoadBans { after: None })
+				.is_none()
+		);
 	}
 
 	#[test]

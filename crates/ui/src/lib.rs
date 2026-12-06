@@ -5809,10 +5809,14 @@ impl MessagingUi {
 		{
 			self.channel_browser.open(state, guild);
 		}
+		// The change is guild-scoped, so the rail menu may apply it to a server that is not
+		// the active one.
 		if let Some((guild, change)) = self.server_menu.channel_list_requested.take()
-			&& Some(guild) == self.guild
 			&& let Some(command) = state.change_channel_list(guild, change)
 		{
+			commands.push(command);
+		}
+		if let Some(command) = self.server_menu.hide_muted_requested.take() {
 			commands.push(command);
 		}
 		self.channel_browser

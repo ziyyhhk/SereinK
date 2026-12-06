@@ -5113,3 +5113,41 @@ group-add-title = 新增朋友到私訊
 group-add-subtitle = 選擇要新增到此群組的朋友。
 group-add-full = 此群組已達 10 人上限。
 group-add-confirm = 新增朋友
+
+# Server context menu
+server-menu-info-item-server-info = 伺服器資訊
+server-menu-info-copy-server-info = 複製伺服器資訊
+server-menu-info-copy-server-id = 複製伺服器 ID
+server-menu-info-copy-server-name = 複製伺服器名稱
+server-menu-info-server-name = 伺服器名稱
+server-menu-info-server-id = 伺服器 ID
+server-menu-info-members = 成員
+server-menu-info-online = 線上
+server-menu-info-copy = 複製
+server-menu-info-not-reported = 尚未回報成員人數。
+server-menu-report-item-report-server = 檢舉伺服器
+server-menu-report-hint = 在瀏覽器中開啟 Discord 支援表單並複製伺服器 ID
+server-menu-create-type-text = 文字
+server-menu-create-type-voice = 語音
+server-menu-create-type-forum = 論壇
+server-menu-create-type-announcement = 公告
+
+# Context: server_admin bans
+server-settings-page-bans = Bans
+server-bans-show-bans = Bans
+server-bans-header-subtitle = Banned members cannot rejoin this server until you unban them.
+server-bans-show-search = Search banned members
+server-bans-show-member = Member
+server-bans-show-reason = Reason
+server-bans-show-no-reason = No reason provided
+server-bans-show-unban = Unban
+server-bans-show-unban-member = Unban Member
+server-bans-unban-title = Unban { $name }?
+server-bans-unban-detail = They will be able to rejoin this server with a new invite.
+server-bans-show-loading = Loading bans...
+server-bans-show-load-bans = Load bans
+server-bans-show-reconnect = Reconnect to load the ban list.
+server-bans-show-no-banned-members = No banned members
+server-bans-show-empty-detail = Members you ban will appear here.
+server-bans-show-no-match = No bans match this search.
+server-bans-show-limit = The ban list reached its local entry or memory limit.

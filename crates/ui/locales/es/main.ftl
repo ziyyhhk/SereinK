@@ -5019,3 +5019,41 @@ group-add-title = Agregar amigos al MD
 group-add-subtitle = Elige un amigo para agregarlo a este grupo.
 group-add-full = Este grupo ha alcanzado el límite de 10 personas.
 group-add-confirm = Agregar amigo
+
+# Server context menu
+server-menu-info-item-server-info = Información del servidor
+server-menu-info-copy-server-info = Copiar información del servidor
+server-menu-info-copy-server-id = Copiar ID del servidor
+server-menu-info-copy-server-name = Copiar nombre del servidor
+server-menu-info-server-name = Nombre del servidor
+server-menu-info-server-id = ID del servidor
+server-menu-info-members = Miembros
+server-menu-info-online = En línea
+server-menu-info-copy = Copiar
+server-menu-info-not-reported = Aún no se han notificado los recuentos de miembros.
+server-menu-report-item-report-server = Denunciar servidor
+server-menu-report-hint = Abre el formulario de soporte de Discord en tu navegador y copia el ID del servidor
+server-menu-create-type-text = Texto
+server-menu-create-type-voice = Voz
+server-menu-create-type-forum = Foro
+server-menu-create-type-announcement = Anuncio
+
+# Context: server_admin bans
+server-settings-page-bans = Bans
+server-bans-show-bans = Bans
+server-bans-header-subtitle = Banned members cannot rejoin this server until you unban them.
+server-bans-show-search = Search banned members
+server-bans-show-member = Member
+server-bans-show-reason = Reason
+server-bans-show-no-reason = No reason provided
+server-bans-show-unban = Unban
+server-bans-show-unban-member = Unban Member
+server-bans-unban-title = Unban { $name }?
+server-bans-unban-detail = They will be able to rejoin this server with a new invite.
+server-bans-show-loading = Loading bans...
+server-bans-show-load-bans = Load bans
+server-bans-show-reconnect = Reconnect to load the ban list.
+server-bans-show-no-banned-members = No banned members
+server-bans-show-empty-detail = Members you ban will appear here.
+server-bans-show-no-match = No bans match this search.
+server-bans-show-limit = The ban list reached its local entry or memory limit.

@@ -3425,7 +3425,9 @@ mod tests {
 			"unsolicited".into(),
 			Some(ColorImage::filled([128, 128], egui::Color32::WHITE)),
 		);
-		assert_eq!(avatars.textures.len(), TEXTURES);
+		// The item cap still holds; the tighter byte budget may bind first.
+		assert!(avatars.textures.len() <= TEXTURES);
+		assert!(avatars.bytes <= TEXTURE_BYTES);
 		avatars.request("emoji-9001".into());
 		avatars.take_requests();
 		avatars.accept(

@@ -137,18 +137,17 @@ pub fn check(mut state: State) {
 		.collect();
 	assert_eq!(histories.len(), 1);
 	assert!(matches!(histories[0], Command::History { channel: id, .. } if *id == channel));
+	assert_eq!(state.freshness, Freshness::Loading);
+	// SereinK: a Reload click always supersedes a stranded in-flight request, so a lost
+	// response can never disable the button forever.
+	let commands = click(&ctx, &mut view, &mut state, "Reload history");
+	let histories: Vec<_> = commands
+		.iter()
+		.filter(|command| matches!(command, Command::History { .. }))
+		.collect();
+	assert_eq!(histories.len(), 1);
 	let request = state.request;
 	assert_eq!(state.freshness, Freshness::Loading);
-	let commands = click(&ctx, &mut view, &mut state, "Reload history");
-	assert!(
-		!commands
-			.iter()
-			.any(|command| matches!(command, Command::History { .. }))
-	);
-	assert_eq!(
-		state.request, request,
-		"Refresh must not replace an in-flight REST request"
-	);
 	apply(&mut state, Event::Disconnected);
 	assert!(state.history_pending);
 	assert_eq!(

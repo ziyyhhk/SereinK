@@ -1244,22 +1244,29 @@ mod tests {
 				}
 				assert_eq!(view.guild, Some(Id(10)));
 				assert_eq!(state.selected, Some(Id(21)));
+				// Hovering the icon may also queue an independent guild-count read.
+				let histories: Vec<_> = commands
+					.iter()
+					.filter(|command| matches!(command, Command::History { .. }))
+					.collect();
 				if repeat {
 					assert!(
-						commands.is_empty(),
+						histories.is_empty(),
 						"repeated server clicks must not reload or join voice"
 					);
 				} else {
-					assert!(
-						matches!(
-							commands.as_slice(),
-							[Command::History {
-								channel: Id(21),
-								..
-							}]
-						),
+					assert_eq!(
+						histories.len(),
+						1,
 						"server click must request only the selected channel history"
 					);
+					assert!(matches!(
+						histories[0],
+						Command::History {
+							channel: Id(21),
+							..
+						}
+					));
 				}
 			}
 		}

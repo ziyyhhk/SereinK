@@ -5337,3 +5337,8 @@ server-bans-show-no-banned-members = No banned members
 server-bans-show-empty-detail = Members you ban will appear here.
 server-bans-show-no-match = No bans match this search.
 server-bans-show-limit = The ban list reached its local entry or memory limit.
+
+# Untranslated keys keep the English text.
+guild-folders-server-folders-group-hint = Choose a server to put both in a folder
+guild-rail-counts = ? { $online } online ? { $members } members
+notifications-notification-rail-friends-online = { $count } ONLINE

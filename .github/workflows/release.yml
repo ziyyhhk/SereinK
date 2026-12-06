@@ -2,8 +2,9 @@ name: Release
 run-name: ${{ inputs.channel || 'nightly' }} release by @${{ github.actor }}
 
 on:
-  schedule:
-    - cron: '17 3 * * *'
+  # SereinK: the upstream nightly schedule cannot publish this fork's releases and
+  # failed every night here. Releases run from sereink-release.yml; keep this
+  # workflow available for manual upstream-style packaging only.
   workflow_dispatch:
     inputs:
       channel:

@@ -820,7 +820,7 @@ impl ProxyFormat {
 		match self {
 			Self::LosslessWebp => &[("format", "webp"), ("quality", "lossless")],
 			Self::AnimatedWebp => &[("format", "webp"), ("animated", "true")],
-			Self::Gif => &[("format", "gif")],
+			Self::Gif => &[("format", "gif"), ("quality", "lossless")],
 		}
 	}
 }
@@ -1539,15 +1539,27 @@ async fn load(job: Job) -> Loaded {
 	if let Some(client) = &client
 		&& Instant::now() >= cooldown
 	{
+		// A single-frame primary must not short-circuit the animated fallback:
+		// remember it as a still candidate and keep trying the remaining URLs.
+		let mut still_candidate = None;
 		for url in std::iter::once(url).chain(fallback) {
 			let Some(bytes) = fetch(client, &key, url, &mut until).await else {
 				continue;
 			};
-			(image, frames, fetched) =
+			let result =
 				decode_blocking(&key, bytes, lottie_key(&key), budget, early.clone()).await;
-			if image.is_some() {
+			if result.0.is_some() && (!animated || result.1.len() >= 2) {
+				(image, frames, fetched) = result;
 				break;
 			}
+			if result.0.is_some() && still_candidate.is_none() {
+				still_candidate = Some(result);
+			}
+		}
+		if image.is_none()
+			&& let Some(candidate) = still_candidate
+		{
+			(image, frames, fetched) = candidate;
 		}
 	}
 	let fetched = fetched.filter(|_| image.is_some());
@@ -1920,13 +1932,13 @@ fn decode_motion_video(
 					let image = resize_to(image, fit);
 					let frame_bytes = image.width() as usize * image.height() as usize * 4;
 					// accept_frames also keeps one playback texture the size of this frame.
-					if total + 2 * frame_bytes > budget.bytes && shrinks > 0 {
+					if total + frame_bytes > budget.bytes && shrinks > 0 {
 						shrinks -= 1;
 						fit = ((fit as f32 * 0.707) as u32).max(1);
 						posted = false;
 						continue 'decode;
 					}
-					if frames.len() >= budget.count || total + 2 * frame_bytes > budget.bytes {
+					if frames.len() >= budget.count || total + frame_bytes > budget.bytes {
 						frames = frames.chunks(2).map(|pair| pair[0].clone()).collect();
 						total = frames
 							.iter()
@@ -2006,21 +2018,28 @@ fn decode_animation(
 				.flatten()
 		});
 	}
-	let started = Instant::now();
 	let mut fit = budget.fit;
 	let mut shrinks = budget.shrinks;
 	let mut posted = false;
 	'decode: loop {
+		// Each shrink restart gets its own decode deadline.
+		let started = Instant::now();
 		let mut frames: ui::GifFrames = Vec::new();
 		let mut total = 0;
 		let mut stride = 1;
 		for (index, frame) in animation_frames(bytes)?.enumerate() {
-			// A partial clip would loop with a visible jump; keep the still first frame instead.
-			// The deadline waits for two frames so one slow resize of a short GIF still animates.
+			// Stop at the frame/decode limits and keep what decoded: a partial clip
+			// still animates (the loop jump beats a permanent still). The deadline
+			// waits for two frames so a short GIF still animates after one slow resize.
 			if index == 600 || (frames.len() >= 2 && started.elapsed() > Duration::from_secs(3)) {
-				return None;
+				break;
 			}
-			let frame = frame.ok()?;
+			let Ok(frame) = frame else {
+				if frames.len() >= 2 {
+					break;
+				}
+				return None;
+			};
 			let (numerator, denominator) = frame.delay().numer_denom_ms();
 			let delay = Duration::from_millis(
 				(u64::from(numerator) / u64::from(denominator.max(1))).clamp(20, 10_000),
@@ -2031,14 +2050,15 @@ fn decode_animation(
 			}
 			let image = resize_to(frame.into_buffer(), fit);
 			let frame_bytes = image.width() as usize * image.height() as usize * 4;
-			// accept_frames also keeps one playback texture the size of this frame.
-			if total + 2 * frame_bytes > budget.bytes && shrinks > 0 {
+			// accept_frames also keeps ONE playback texture the size of this frame,
+			// so the frame itself is counted once, not twice.
+			if total + frame_bytes > budget.bytes && shrinks > 0 {
 				shrinks -= 1;
 				fit = ((fit as f32 * 0.707) as u32).max(1);
 				posted = false;
 				continue 'decode;
 			}
-			if frames.len() >= budget.count || total + 2 * frame_bytes > budget.bytes {
+			if frames.len() >= budget.count || total + frame_bytes > budget.bytes {
 				frames = frames
 					.chunks(2)
 					.map(|pair| {

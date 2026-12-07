@@ -157,6 +157,23 @@ pub fn encode_patch(edit: &Edit) -> Result<Value, DecodeError> {
 	insert_patch(&mut body, "emoji_name", &edit.emoji_name);
 	Ok(Value::Object(body))
 }
+/// The send body for `POST /channels/{channel.id}/send-soundboard-sound`.
+/// `source_guild_id` is included iff the sound's guild is nonzero and differs
+/// from the channel's guild; an unavailable sound or a zero sound ID is rejected.
+pub fn encode_send(
+	sound: &model::soundboard::Sound,
+	channel_guild: Option<Id>,
+) -> Result<Value, DecodeError> {
+	if sound.id.0 == 0 || !sound.available {
+		return Err(DecodeError);
+	}
+	let mut body = Map::new();
+	body.insert("sound_id".into(), json!(sound.id));
+	if sound.guild.0 != 0 && channel_guild != Some(sound.guild) {
+		body.insert("source_guild_id".into(), json!(sound.guild));
+	}
+	Ok(Value::Object(body))
+}
 fn insert_patch<T: serde::Serialize>(body: &mut Map<String, Value>, key: &str, patch: &Patch<T>) {
 	match patch {
 		Patch::Value(value) => {
@@ -336,5 +353,44 @@ mod tests {
 			})
 			.is_err()
 		);
+	}
+
+	#[test]
+	fn send_body_includes_source_guild_only_cross_guild_and_rejects_unplayable_sounds() {
+		const SOURCE: Id = Id(987654321);
+		fn playable_sound(guild: Id) -> Sound {
+			Sound {
+				id: Id(1106714396018884649),
+				guild,
+				name: "airhorn".into(),
+				emoji_id: None,
+				emoji_name: None,
+				volume: 1.0,
+				available: true,
+				user: None,
+			}
+		}
+		assert_eq!(
+			encode_send(&playable_sound(SOURCE), Some(GUILD)).unwrap(),
+			json!({"sound_id":"1106714396018884649","source_guild_id":"987654321"})
+		);
+		assert_eq!(
+			encode_send(&playable_sound(SOURCE), None).unwrap(),
+			json!({"sound_id":"1106714396018884649","source_guild_id":"987654321"})
+		);
+		assert_eq!(
+			encode_send(&playable_sound(GUILD), Some(GUILD)).unwrap(),
+			json!({"sound_id":"1106714396018884649"})
+		);
+		assert_eq!(
+			encode_send(&playable_sound(Id(0)), Some(GUILD)).unwrap(),
+			json!({"sound_id":"1106714396018884649"})
+		);
+		let mut unavailable = playable_sound(GUILD);
+		unavailable.available = false;
+		assert!(encode_send(&unavailable, Some(GUILD)).is_err());
+		let mut missing_id = playable_sound(GUILD);
+		missing_id.id = Id(0);
+		assert!(encode_send(&missing_id, Some(GUILD)).is_err());
 	}
 }

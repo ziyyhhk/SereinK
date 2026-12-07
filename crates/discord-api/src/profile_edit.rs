@@ -3,6 +3,15 @@ use discord_protocol::{UserDto, profile};
 use model::{Id, ProfileEdit, UserProfile};
 use wreq::Method;
 
+fn write_failure(failure: Failure) -> Failure {
+	// A response exceeding admission bounds can still belong to a completed write.
+	if failure == Failure::Capacity {
+		Failure::Ambiguous
+	} else {
+		failure
+	}
+}
+
 impl DiscordApi {
 	/// Read-only optional enrichment in the existing cancellable profile worker.
 	pub(super) async fn load_profile_board_games(
@@ -47,6 +56,7 @@ impl DiscordApi {
 		}
 		if let Some(changes) = &changes {
 			let body = profile::encode_edit(changes).map_err(|_| Failure::Protocol)?;
+			let clan_body = profile::encode_clan(changes);
 			if changes != &ProfileEdit::default() {
 				// One explicitly requested write, without retries. Account responses may
 				// contain tokens; ignore those fields and clear the owned response buffer.
@@ -66,6 +76,17 @@ impl DiscordApi {
 				})?;
 				if saved.id != user || saved.bot {
 					return Err(Failure::Protocol);
+				}
+				if let Some(clan_body) = clan_body {
+					let _ = self
+						.request_limited(
+							Method::PUT,
+							"/users/@me/clan",
+							Some(clan_body),
+							profile::MAX_PROFILE_WIRE,
+						)
+						.await
+						.map_err(write_failure)?;
 				}
 			}
 		}
@@ -103,6 +124,24 @@ impl DiscordApi {
 				"Profile changes were not confirmed; reload before retrying",
 			));
 		}
+		if let Some(changes) = changes
+			&& changes.primary_guild_id.is_some()
+		{
+			let guild_id = changes.primary_guild_id.flatten();
+			let enabled = changes.primary_guild_enabled.unwrap_or(false) && guild_id.is_some();
+			let confirmed = if enabled {
+				saved
+					.user
+					.primary_guild
+					.as_deref()
+					.is_some_and(|clan| Some(clan.guild) == guild_id)
+			} else {
+				saved.user.primary_guild.is_none()
+			};
+			if !confirmed {
+				return Err(Failure::Ambiguous);
+			}
+		}
 		Ok(Box::new(saved))
 	}
 }
@@ -139,6 +178,7 @@ mod tests {
 
 	const GET: &str = "GET /users/1/profile?with_mutual_guilds=false&with_mutual_friends=false&with_mutual_friends_count=false";
 	const PATCH: &str = "PATCH /users/@me";
+	const PUT_CLAN: &str = "PUT /users/@me/clan";
 	const USER: &str =
 		r#"{"id":"1","username":"synthetic","global_name":null,"avatar":null,"discriminator":"0"}"#;
 	const PROFILE: &str = r#"{"user":{"id":"1","username":"synthetic","global_name":null,"avatar":null,"discriminator":"0"},"user_profile":{"bio":"hello","pronouns":"","accent_color":null},"mutual_guilds":null,"mutual_friends":null}"#;
@@ -204,6 +244,8 @@ mod tests {
 				pronouns: Some(String::new()),
 				accent_color: Some(None),
 				avatar: None,
+				primary_guild_id: None,
+				primary_guild_enabled: None,
 			};
 			let server = async {
 				respond(
@@ -242,6 +284,8 @@ mod tests {
 				pronouns: Some("they/them".into()),
 				accent_color: Some(Some(0x123456)),
 				avatar: None,
+				primary_guild_id: None,
+				primary_guild_enabled: None,
 			};
 			let server = async {
 				respond(&listener, PATCH, Some(json!({"global_name":"New name","bio":"","pronouns":"they/them","accent_color":0x123456})), 200, USER).await;
@@ -250,6 +294,51 @@ mod tests {
 			};
 			let (result, ()) = tokio::join!(api.edit_profile(Id(1), Some(set)), server);
 			assert_eq!(result.unwrap().user.name, "New name");
+
+			let worn = ProfileEdit {
+				bio: Some("hello".into()),
+				primary_guild_id: Some(Some(Id(2))),
+				primary_guild_enabled: Some(true),
+				..Default::default()
+			};
+			let worn_profile = r#"{"user":{"id":"1","username":"synthetic","global_name":null,"avatar":null,"discriminator":"0","primary_guild":{"identity_guild_id":"2","identity_enabled":true,"tag":"SRN"}},"user_profile":{"bio":"hello","pronouns":"","accent_color":null},"mutual_guilds":null,"mutual_friends":null}"#;
+			let server = async {
+				respond(&listener, PATCH, Some(json!({"bio":"hello"})), 200, USER).await;
+				respond(
+					&listener,
+					PUT_CLAN,
+					Some(json!({"identity_guild_id":"2","identity_enabled":true})),
+					200,
+					"{}",
+				)
+				.await;
+				respond(&listener, GET, None, 200, worn_profile).await;
+			};
+			let (result, ()) = tokio::join!(api.edit_profile(Id(1), Some(worn)), server);
+			assert_eq!(
+				result.unwrap().clan.as_ref().map(|clan| clan.guild),
+				Some(Id(2))
+			);
+			let removal = ProfileEdit {
+				bio: Some("hello".into()),
+				primary_guild_id: Some(None),
+				primary_guild_enabled: Some(false),
+				..Default::default()
+			};
+			let server = async {
+				respond(&listener, PATCH, Some(json!({"bio":"hello"})), 200, USER).await;
+				respond(
+					&listener,
+					PUT_CLAN,
+					Some(json!({"identity_guild_id":null,"identity_enabled":false})),
+					200,
+					"{}",
+				)
+				.await;
+				respond(&listener, GET, None, 200, worn_profile).await;
+			};
+			let (result, ()) = tokio::join!(api.edit_profile(Id(1), Some(removal)), server);
+			assert_eq!(result.err(), Some(Failure::Ambiguous));
 
 			let only_bio = ProfileEdit {
 				bio: Some("hello".into()),

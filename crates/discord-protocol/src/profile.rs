@@ -37,6 +37,16 @@ pub fn encode_edit(changes: &model::ProfileEdit) -> Result<serde_json::Value, De
 	}
 	Ok(serde_json::Value::Object(fields))
 }
+/// Body for `PUT /users/@me/clan` when the server tag was explicitly changed;
+/// an enabled tag needs a guild, and a removal carries a null guild.
+pub fn encode_clan(changes: &model::ProfileEdit) -> Option<serde_json::Value> {
+	let guild_id = changes.primary_guild_id?;
+	let enabled = changes.primary_guild_enabled.unwrap_or(false) && guild_id.is_some();
+	Some(serde_json::json!({
+		"identity_guild_id": guild_id,
+		"identity_enabled": enabled,
+	}))
+}
 #[derive(Deserialize)]
 struct ProfileDto {
 	user: ProfileUser,
@@ -666,6 +676,39 @@ mod tests {
 		assert!(decode(&value, false).limited);
 		value["mutual_guilds"] = json!({});
 		assert!(decode_profile(value.to_string().as_bytes(), None, false).is_err());
+	}
+	#[test]
+	fn clan_edit_encodes_wear_removal_and_untouched() {
+		use model::ProfileEdit;
+		assert_eq!(encode_clan(&ProfileEdit::default()), None);
+		let worn = ProfileEdit {
+			primary_guild_id: Some(Some(Id(2))),
+			primary_guild_enabled: Some(true),
+			..Default::default()
+		};
+		assert_eq!(
+			encode_clan(&worn),
+			Some(json!({"identity_guild_id":"2","identity_enabled":true}))
+		);
+		let guild_without_enabled = ProfileEdit {
+			primary_guild_id: Some(Some(Id(2))),
+			..Default::default()
+		};
+		assert_eq!(
+			encode_clan(&guild_without_enabled),
+			Some(json!({"identity_guild_id":"2","identity_enabled":false}))
+		);
+		for enabled in [None, Some(false)] {
+			let removal = ProfileEdit {
+				primary_guild_id: Some(None),
+				primary_guild_enabled: enabled,
+				..Default::default()
+			};
+			assert_eq!(
+				encode_clan(&removal),
+				Some(json!({"identity_guild_id":null,"identity_enabled":false}))
+			);
+		}
 	}
 	/// The official client reads `private` from the profile response (unofficial).
 	#[test]

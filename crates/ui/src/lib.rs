@@ -914,6 +914,18 @@ impl MessagingUi {
 	) {
 		self.server_menu.accept_profile_image(ctx, request, result);
 	}
+	/// Pending event cover selection: (generation, guild, sequence).
+	pub fn take_event_image_request(&mut self) -> Option<(u64, Id, u64)> {
+		self.server_menu.take_event_image_request()
+	}
+	pub fn accept_event_image(
+		&mut self,
+		ctx: &egui::Context,
+		request: (u64, Id, u64),
+		result: Result<Option<(String, egui::ColorImage)>, &'static str>,
+	) {
+		self.server_menu.accept_event_image(ctx, request, result);
+	}
 	pub fn take_group_icon_request(&mut self) -> Option<(u64, Id, u64)> {
 		self.group_menu.icon_request.take()
 	}

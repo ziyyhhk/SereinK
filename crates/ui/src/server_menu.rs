@@ -10,14 +10,6 @@ use std::time::Instant;
 /// Discord's support form, the official destination for reporting a server.
 const REPORT_URL: &str = "https://support.discord.com/hc/en-us/requests/new";
 
-/// One menu row that opens an exact limitation dialog.
-pub(super) struct Limitation {
-	pub icon: icons::Icon,
-	pub label: &'static str,
-	pub body: &'static str,
-	pub link: Option<&'static str>,
-}
-
 #[derive(Clone, Copy)]
 enum Dialog {
 	Invite {
@@ -31,13 +23,6 @@ enum Dialog {
 	OwnProfile(Id),
 	Security(Id),
 	Events(Id),
-	/// An action this client cannot perform, stated exactly instead of faked.
-	Limitation {
-		guild: Id,
-		title: &'static str,
-		body: &'static str,
-		link: Option<&'static str>,
-	},
 	Create {
 		guild: Id,
 		anchor: Id,
@@ -56,7 +41,6 @@ impl Dialog {
 			| Self::OwnProfile(guild)
 			| Self::Security(guild)
 			| Self::Events(guild)
-			| Self::Limitation { guild, .. }
 			| Self::Create { guild, .. } => guild,
 		}
 	}
@@ -121,6 +105,10 @@ pub(super) struct ServerMenu {
 	event_submitted: bool,
 	event_error: Option<&'static str>,
 	event_delete_confirm: Option<Id>,
+	event_image: Option<String>,
+	event_image_preview: Option<egui::TextureHandle>,
+	event_image_request: Option<(u64, Id, u64)>,
+	event_image_sequence: u64,
 }
 
 impl ServerMenu {
@@ -481,31 +469,6 @@ impl ServerMenu {
 			ui.close();
 		}
 	}
-	/// A row that opens an exact limitation instead of pretending the action exists.
-	pub fn limitation_item(
-		&mut self,
-		ui: &mut egui::Ui,
-		state: &State,
-		guild: Id,
-		limitation: Limitation,
-	) {
-		let Limitation {
-			icon,
-			label,
-			body,
-			link,
-		} = limitation;
-		if menu_row(ui, icon, label, design::palette(ui).text).clicked() {
-			self.dialog = Some(Dialog::Limitation {
-				guild,
-				title: label,
-				body,
-				link,
-			});
-			self.generation = state.generation;
-			ui.close();
-		}
-	}
 	/// Raid reports go to Discord's official support form with this server's ID copied.
 	pub fn report_raid_item(&mut self, ui: &mut egui::Ui, guild: Id) {
 		if menu_row(
@@ -614,6 +577,34 @@ impl ServerMenu {
 			Err(error) => self.profile_error = Some(error),
 		}
 	}
+	/// Pending event cover selection: (generation, guild, sequence).
+	pub fn take_event_image_request(&mut self) -> Option<(u64, Id, u64)> {
+		self.event_image_request.take()
+	}
+	pub fn accept_event_image(
+		&mut self,
+		ctx: &egui::Context,
+		request: (u64, Id, u64),
+		result: Result<Option<(String, egui::ColorImage)>, &'static str>,
+	) {
+		if request.0 != self.generation || request.2 != self.event_image_sequence {
+			return;
+		}
+		match result {
+			Ok(Some((uri, image))) => {
+				let texture = ctx.load_texture(
+					"guild-event-cover-draft",
+					image,
+					egui::TextureOptions::LINEAR,
+				);
+				self.event_image = Some(uri);
+				self.event_image_preview = Some(texture);
+				self.event_error = None;
+			}
+			Ok(None) => {}
+			Err(error) => self.event_error = Some(error),
+		}
+	}
 	/// Raid and invite safety actions for this server (Safety Setup, documented routes).
 	pub fn security_item(&mut self, ui: &mut egui::Ui, state: &State, guild: Id) -> bool {
 		if state.guild(guild).is_none() {
@@ -663,6 +654,9 @@ impl ServerMenu {
 			self.event_submitted = false;
 			self.event_error = None;
 			self.event_delete_confirm = None;
+			self.event_image = None;
+			self.event_image_preview = None;
+			self.event_image_request = None;
 			self.dialog = Some(Dialog::Events(guild));
 			self.generation = state.generation;
 			ui.close();
@@ -811,7 +805,7 @@ impl ServerMenu {
 					ui.set_width(232.0);
 					// The full menu is taller than short windows; cap it and scroll
 					// instead of clipping the last actions.
-					let max_height = ui.available_height().min(620.0).max(160.0);
+					let max_height = ui.available_height().clamp(160.0, 620.0);
 					egui::ScrollArea::vertical()
 						.max_height(max_height)
 						.auto_shrink([false, true])
@@ -941,10 +935,6 @@ impl ServerMenu {
 			}
 			Dialog::Threads(_) => {
 				self.show_threads(ctx, state, guild);
-				return;
-			}
-			Dialog::Limitation { .. } => {
-				self.show_limitation(ctx);
 				return;
 			}
 			Dialog::OwnProfile(_) => {
@@ -1106,6 +1096,9 @@ impl ServerMenu {
 		self.event_submitted = false;
 		self.event_error = None;
 		self.event_delete_confirm = None;
+		self.event_image = None;
+		self.event_image_preview = None;
+		self.event_image_request = None;
 		self.create_name.clear();
 		self.create_kind = CreateKind::Text;
 	}
@@ -1170,37 +1163,6 @@ impl ServerMenu {
 		}
 	}
 
-	fn show_limitation(&mut self, ctx: &egui::Context) {
-		let Some(Dialog::Limitation {
-			title, body, link, ..
-		}) = self.dialog
-		else {
-			return;
-		};
-		let mut close = false;
-		let response = dialog::Dialog::new(("server-limitation", self.generation, title), title)
-			.icon(icons::Icon::Help)
-			.width(460.0)
-			.show(ctx, |d| {
-				d.content(|ui| {
-					dialog::notice(ui, dialog::Level::Info, body);
-					if let Some(link) = link
-						&& dialog::action(ui, "Open official page", dialog::Action::Outline)
-							.clicked()
-					{
-						ui.ctx().open_url(egui::OpenUrl::new_tab(link));
-					}
-				});
-				d.footer(|ui| {
-					close = dialog::action(ui, "server-menu-show-close", dialog::Action::Neutral)
-						.clicked();
-				});
-			});
-		if close || response.close {
-			self.dialog = None;
-		}
-	}
-
 	fn show_own_profile(
 		&mut self,
 		ctx: &egui::Context,
@@ -1220,6 +1182,24 @@ impl ServerMenu {
 		let generation = state.generation;
 		let mut close = false;
 		let mut save = false;
+		let mut clan: Option<model::ProfileEdit> = None;
+		let wearing = state
+			.user
+			.as_ref()
+			.and_then(|own| own.primary_guild.as_ref())
+			.is_some_and(|tag| tag.guild == guild);
+		let tags_enabled = wearing
+			|| state
+				.server_settings
+				.snapshot
+				.as_ref()
+				.filter(|settings| settings.guild == guild)
+				.is_some_and(|settings| {
+					settings
+						.features
+						.iter()
+						.any(|feature| feature == model::server_settings::GUILD_TAGS)
+				});
 		let response = dialog::Dialog::new(
 			("server-own-profile", self.generation, guild.0),
 			"Edit Per-server Profile",
@@ -1315,6 +1295,30 @@ impl ServerMenu {
 						.desired_rows(2)
 						.hint_text("Shown on your member profile in this server"),
 				);
+				if tags_enabled {
+					ui.add_space(12.0);
+					if design::button(
+						ui,
+						if wearing {
+							"Stop wearing this server's tag"
+						} else {
+							"Wear this server's tag"
+						},
+						design::ButtonKind::Outline,
+					)
+					.clicked()
+					{
+						clan = Some(model::ProfileEdit {
+							primary_guild_id: if wearing {
+								Some(None)
+							} else {
+								Some(Some(guild))
+							},
+							primary_guild_enabled: Some(!wearing),
+							..Default::default()
+						});
+					}
+				}
 				if let Some(error) = state.server_admin.error {
 					ui.add_space(8.0);
 					dialog::notice(ui, dialog::Level::Error, error);
@@ -1332,6 +1336,11 @@ impl ServerMenu {
 				});
 			});
 		});
+		if let Some(edit) = clan
+			&& let Some(command) = state.save_own_profile(edit)
+		{
+			commands.push(command);
+		}
 		if save {
 			let nick = if self.profile_nick == self.profile_nick_seed {
 				None
@@ -1368,10 +1377,8 @@ impl ServerMenu {
 					"Could not save this profile. Check your nickname permission and connection.",
 				);
 			}
-		} else if close || response.close {
-			if !saving {
-				self.dialog = None;
-			}
+		} else if (close || response.close) && !saving {
+			self.dialog = None;
 		}
 	}
 
@@ -1610,6 +1617,9 @@ impl ServerMenu {
 				self.event_name.clear();
 				self.event_description.clear();
 				self.event_location.clear();
+				self.event_image = None;
+				self.event_image_preview = None;
+				self.event_image_request = None;
 			}
 		}
 		let pending = state.server_admin.pending;
@@ -1768,6 +1778,47 @@ impl ServerMenu {
 						self.event_end = iso_tomorrow_evening_plus(1);
 					}
 				});
+				ui.add_space(8.0);
+				dialog::label(ui, "Cover image");
+				if let Some(texture) = &self.event_image_preview {
+					ui.add(
+						egui::Image::from_texture(texture)
+							.max_size(egui::vec2(160.0, 160.0))
+							.corner_radius(8),
+					);
+					ui.add_space(4.0);
+				}
+				ui.add_enabled_ui(!pending, |ui| {
+					ui.horizontal_wrapped(|ui| {
+						let has_cover = self.event_image.is_some();
+						if design::button(
+							ui,
+							if has_cover {
+								"Change cover"
+							} else {
+								"Add cover image"
+							},
+							design::ButtonKind::Outline,
+						)
+						.clicked()
+						{
+							self.event_image_sequence =
+								self.event_image_sequence.wrapping_add(1);
+							self.event_image_request = Some((
+								self.generation,
+								guild,
+								self.event_image_sequence,
+							));
+						}
+						if has_cover
+							&& design::button(ui, "Remove cover", design::ButtonKind::Outline)
+								.clicked()
+						{
+							self.event_image = None;
+							self.event_image_preview = None;
+						}
+					});
+				});
 				if let Some(error) = self.event_error {
 					ui.add_space(8.0);
 					dialog::notice(ui, dialog::Level::Error, error);
@@ -1799,7 +1850,7 @@ impl ServerMenu {
 							} else {
 								None
 							},
-							image: None,
+							image: self.event_image.clone(),
 						};
 						if new_event.valid() {
 							action = Some(Action::CreateScheduledEvent { event: new_event });

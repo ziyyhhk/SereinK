@@ -76,6 +76,30 @@ impl DiscordApi {
 		.map_err(write_failure)?;
 		Ok(())
 	}
+	/// Sends one available sound to a voice channel the caller is connected to.
+	/// Documented requirements are `SPEAK` and `USE_SOUNDBOARD` in that channel,
+	/// plus `USE_EXTERNAL_SOUNDS` for a sound from another guild. Non-idempotent:
+	/// an ambiguous failure is never retried here.
+	pub async fn send_sound(
+		&self,
+		channel: Id,
+		sound: &Sound,
+		channel_guild: Option<Id>,
+	) -> Result<(), Failure> {
+		if channel.0 == 0 {
+			return Err(Failure::Protocol);
+		}
+		let body = wire::encode_send(sound, channel_guild).map_err(|_| Failure::Protocol)?;
+		self.request_limited(
+			Method::POST,
+			&format!("/channels/{channel}/send-soundboard-sound"),
+			Some(body),
+			MAX_SOUND_WIRE,
+		)
+		.await
+		.map_err(write_failure)?;
+		Ok(())
+	}
 }
 fn write_failure(failure: Failure) -> Failure {
 	if failure == Failure::Capacity {

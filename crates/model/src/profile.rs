@@ -18,6 +18,10 @@ pub struct ProfileEdit {
 	pub accent_color: Option<Option<u32>>,
 	/// New picture as a PNG data URI; nested `None` removes the current picture.
 	pub avatar: Option<Option<String>>,
+	/// Displayed server ("clan") guild; outer `None` untouched, nested `None` removes it.
+	pub primary_guild_id: Option<Option<Id>>,
+	/// Whether the server tag is displayed; `Some(true)` requires a guild above.
+	pub primary_guild_enabled: Option<bool>,
 }
 impl ProfileEdit {
 	fn text_bytes(&self) -> usize {
@@ -58,6 +62,13 @@ impl ProfileEdit {
 				.accent_color
 				.flatten()
 				.is_none_or(|color| color <= 0xff_ffff)
+			&& match (self.primary_guild_id, self.primary_guild_enabled) {
+				(_, Some(true)) => {
+					matches!(self.primary_guild_id, Some(Some(id)) if id.0 != 0)
+				}
+				(Some(Some(id)), _) => id.0 != 0,
+				_ => true,
+			}
 	}
 }
 
@@ -85,6 +96,8 @@ mod edit_tests {
 			pronouns: Some("🦀".repeat(MAX_PROFILE_PRONOUNS_CHARS)),
 			accent_color: Some(Some(0xff_ffff)),
 			avatar: Some(Some("data:image/png;base64,iVBORw0KGgo=".into())),
+			primary_guild_id: None,
+			primary_guild_enabled: None,
 		};
 		assert!(edit.valid());
 		edit.avatar = Some(Some("data:image/jpeg;base64,/9j/".into()));
@@ -112,6 +125,21 @@ mod edit_tests {
 		edit.pronouns = Some("they\0them".into());
 		assert!(!edit.valid());
 		edit.pronouns = Some(String::with_capacity(MAX_PROFILE_EDIT_BYTES));
+		assert!(!edit.valid());
+		edit.pronouns = Some("they/them".into());
+		edit.primary_guild_id = Some(Some(Id(2)));
+		edit.primary_guild_enabled = Some(true);
+		assert!(edit.valid());
+		edit.primary_guild_id = Some(Some(Id(0)));
+		assert!(!edit.valid());
+		edit.primary_guild_id = Some(None);
+		assert!(!edit.valid());
+		edit.primary_guild_enabled = Some(false);
+		assert!(edit.valid());
+		edit.primary_guild_enabled = None;
+		assert!(edit.valid());
+		edit.primary_guild_id = None;
+		edit.primary_guild_enabled = Some(true);
 		assert!(!edit.valid());
 	}
 }

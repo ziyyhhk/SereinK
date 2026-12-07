@@ -1129,6 +1129,7 @@ struct Desktop {
 	profile_avatar: group_icon::GroupIcon,
 	guild_profile_avatar: group_icon::GroupIcon,
 	guild_profile_banner: group_icon::GroupIcon,
+	event_cover: group_icon::GroupIcon,
 	server_icon: group_icon::GroupIcon,
 	role_icon: group_icon::GroupIcon,
 	role_icon_scope: Option<(u64, model::Id, model::Id, u64)>,
@@ -2723,6 +2724,7 @@ impl Desktop {
 			profile_avatar: group_icon::GroupIcon::default(),
 			guild_profile_avatar: group_icon::GroupIcon::default(),
 			guild_profile_banner: group_icon::GroupIcon::default(),
+			event_cover: group_icon::GroupIcon::default(),
 			server_icon: group_icon::GroupIcon::default(),
 			role_icon: group_icon::GroupIcon::default(),
 			role_icon_scope: None,
@@ -7130,6 +7132,13 @@ impl eframe::App for Desktop {
 				result,
 			);
 		}
+		if let Some((scope, result)) = self
+			.event_cover
+			.poll_scoped(self.state.generation, |guild| {
+				self.state.guild(guild).is_some()
+			}) {
+			self.messaging.accept_event_image(&ctx, scope, result);
+		}
 		if let Some((scope, result)) = self.server_icon.poll_server(&self.state) {
 			self.messaging.accept_server_icon(&ctx, scope, result);
 		}
@@ -7616,6 +7625,27 @@ impl eframe::App for Desktop {
 				if let Err(error) = result {
 					self.messaging
 						.accept_guild_profile_image(&ctx, request, Err(error));
+				}
+			}
+			if let Some(request) = self.messaging.take_event_image_request() {
+				let (generation, guild, sequence) = request;
+				let scope = (generation, guild, sequence);
+				let available =
+					generation == self.state.generation && self.state.guild(guild).is_some();
+				let result = if !available {
+					Err("This server is no longer available")
+				} else {
+					self.event_cover.start(
+						scope,
+						self.runtime.handle(),
+						&ctx,
+						self.window.clone(),
+						"Choose event cover",
+						256,
+					)
+				};
+				if let Err(error) = result {
+					self.messaging.accept_event_image(&ctx, request, Err(error));
 				}
 			}
 			if let Some(scope) = self.messaging.take_group_icon_request() {

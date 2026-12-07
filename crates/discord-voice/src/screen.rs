@@ -829,7 +829,8 @@ fn validate_frame(frame: &RawFrame) -> Result<(usize, usize), &'static str> {
 	Ok((row_bytes, required))
 }
 
-#[cfg(test)]
+// Linux capture pulls preview pictures in production; tests use it on every platform.
+#[cfg(any(test, target_os = "linux"))]
 pub(super) fn preview_frame(frame: &RawFrame) -> Result<image::RgbaImage, &'static str> {
 	let mut image = image::RgbaImage::new(1, 1);
 	preview_frame_into(&mut image, frame)?;

@@ -1286,7 +1286,8 @@ mod tests {
 		let mut response = None;
 		let output = ctx.run_ui(
 			egui::RawInput {
-				screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(width, 550.0))),
+				// Tall enough for the full server menu; the narrow width is what this covers.
+				screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(width, 900.0))),
 				events,
 				..Default::default()
 			},

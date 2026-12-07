@@ -805,7 +805,7 @@ impl ServerMenu {
 					ui.set_width(232.0);
 					// The full menu is taller than short windows; cap it and scroll
 					// instead of clipping the last actions.
-					let max_height = ui.available_height().clamp(160.0, 620.0);
+					let max_height = ui.available_height().max(160.0);
 					egui::ScrollArea::vertical()
 						.max_height(max_height)
 						.auto_shrink([false, true])

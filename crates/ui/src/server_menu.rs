@@ -10,6 +10,14 @@ use std::time::Instant;
 /// Discord's support form, the official destination for reporting a server.
 const REPORT_URL: &str = "https://support.discord.com/hc/en-us/requests/new";
 
+/// One menu row that opens an exact limitation dialog.
+pub(super) struct Limitation {
+	pub icon: icons::Icon,
+	pub label: &'static str,
+	pub body: &'static str,
+	pub link: Option<&'static str>,
+}
+
 #[derive(Clone, Copy)]
 enum Dialog {
 	Invite {
@@ -444,11 +452,14 @@ impl ServerMenu {
 		ui: &mut egui::Ui,
 		state: &State,
 		guild: Id,
-		icon: icons::Icon,
-		label: &'static str,
-		body: &'static str,
-		link: Option<&'static str>,
+		limitation: Limitation,
 	) {
+		let Limitation {
+			icon,
+			label,
+			body,
+			link,
+		} = limitation;
 		if menu_row(ui, icon, label, design::palette(ui).text).clicked() {
 			self.dialog = Some(Dialog::Limitation {
 				guild,
@@ -637,10 +648,12 @@ impl ServerMenu {
 						ui,
 						state,
 						guild,
-						icons::Icon::Pencil,
-						"Edit Per-server Profile",
-						"SereinK does not implement per-server nicknames or avatars. Change your server nickname and avatar in the official Discord client.",
-						None,
+						Limitation {
+							icon: icons::Icon::Pencil,
+							label: "Edit Per-server Profile",
+							body: "SereinK does not implement per-server nicknames or avatars. Change your server nickname and avatar in the official Discord client.",
+							link: None,
+						},
 					);
 					self.hide_muted_item(ui, state, guild);
 					self.channel_list_items(ui, state, guild);
@@ -652,10 +665,12 @@ impl ServerMenu {
 						ui,
 						state,
 						guild,
-						icons::Icon::Calendar,
-						"Create Event",
-						"SereinK does not implement scheduled server events. Create and manage events in the official Discord client.",
-						Some("https://support.discord.com/hc/en-us/articles/4409494123927"),
+						Limitation {
+							icon: icons::Icon::Calendar,
+							label: "Create Event",
+							body: "SereinK does not implement scheduled server events. Create and manage events in the official Discord client.",
+							link: Some("https://support.discord.com/hc/en-us/articles/4409494123927"),
+						},
 					);
 					self.threads_item(ui, state, guild);
 					if ui
@@ -684,10 +699,12 @@ impl ServerMenu {
 						ui,
 						state,
 						guild,
-						icons::Icon::Sliders,
-						"Security Actions",
-						"Discord does not expose raid protection actions such as pausing invites or locking the server to user accounts through a documented API. Use the official Discord client.",
-						None,
+						Limitation {
+							icon: icons::Icon::Sliders,
+							label: "Security Actions",
+							body: "Discord does not expose raid protection actions such as pausing invites or locking the server to user accounts through a documented API. Use the official Discord client.",
+							link: None,
+						},
 					);
 					self.report_raid_item(ui, guild);
 					self.report_item(ui, guild);
@@ -917,7 +934,9 @@ impl ServerMenu {
 				)
 			})
 			.collect();
-		threads.sort_by(|a, b| a.1.cmp(&b.1));
+		// Parent first, then thread name, so one channel's threads stay together.
+		threads
+			.sort_by_cached_key(|thread| (thread.2.clone().unwrap_or_default(), thread.1.clone()));
 		let mut close = false;
 		let mut open = None;
 		let response = dialog::Dialog::new(("server-threads", self.generation), "Active Threads")

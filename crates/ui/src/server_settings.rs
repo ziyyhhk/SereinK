@@ -30,7 +30,7 @@ enum Page {
 	Community,
 	Onboarding,
 	Insights,
-	WebPage,
+	Web,
 	Discovery,
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -62,11 +62,9 @@ impl Page {
 			Self::Members | Self::Roles | Self::Invites | Self::Access => Group::People,
 			Self::Integrations | Self::AppDirectory => Group::Apps,
 			Self::Safety | Self::AuditLog | Self::Bans => Group::Moderation,
-			Self::Community
-			| Self::Onboarding
-			| Self::Insights
-			| Self::WebPage
-			| Self::Discovery => Group::Community,
+			Self::Community | Self::Onboarding | Self::Insights | Self::Web | Self::Discovery => {
+				Group::Community
+			}
 		}
 	}
 	/// Title and supporting line of the pages laid out here; the other pages head themselves.
@@ -116,7 +114,7 @@ impl Page {
 				"Server Insights",
 				"A local snapshot of this server's size; Discord does not expose analytics to user accounts.",
 			)),
-			Self::WebPage => Some((
+			Self::Web => Some((
 				"Server Web Page",
 				"How this server appears on Discord's public server directory.",
 			)),
@@ -136,7 +134,7 @@ impl Page {
 			| Self::Community
 			| Self::Onboarding
 			| Self::Insights
-			| Self::WebPage
+			| Self::Web
 			| Self::Discovery
 			| Self::Safety => state.can_manage_guild(guild),
 			Self::Emoji | Self::Soundboard => state.can_open_emoji_settings(guild),
@@ -172,7 +170,7 @@ impl Page {
 			Self::Community => "Community Overview",
 			Self::Onboarding => "Onboarding",
 			Self::Insights => "Server Insights",
-			Self::WebPage => "Server Web Page",
+			Self::Web => "Server Web Page",
 			Self::Discovery => "Discovery",
 		}
 	}
@@ -422,7 +420,7 @@ impl MessagingUi {
 				"community" => Page::Community,
 				"onboarding" => Page::Onboarding,
 				"insights" => Page::Insights,
-				"web-page" => Page::WebPage,
+				"web-page" => Page::Web,
 				"discovery" => Page::Discovery,
 				_ => Page::Profile,
 			};
@@ -774,7 +772,7 @@ impl Editor {
 			Page::Community,
 			Page::Onboarding,
 			Page::Insights,
-			Page::WebPage,
+			Page::Web,
 			Page::Discovery,
 		];
 		let colors = design::palette(ui);
@@ -1056,7 +1054,7 @@ impl Editor {
 			| Page::Community
 			| Page::Onboarding
 			| Page::Insights
-			| Page::WebPage
+			| Page::Web
 			| Page::Discovery => {}
 		}
 		if let Some(error) = state.server_settings.error {
@@ -1100,7 +1098,7 @@ impl Editor {
 					Page::Community => community_page(ui, state, draft),
 					Page::Onboarding => onboarding_page(ui, state, draft),
 					Page::Insights => insights_page(ui, state, draft),
-					Page::WebPage => web_page(ui, state, draft),
+					Page::Web => web_page(ui, state, draft),
 					Page::Discovery => discovery_page(ui, draft),
 					_ => engagement(ui, state, draft),
 				}
@@ -1652,7 +1650,7 @@ fn pending_page(ui: &mut egui::Ui, page: Page, guild: Id) {
 		| Page::Community
 		| Page::Onboarding
 		| Page::Insights
-		| Page::WebPage
+		| Page::Web
 		| Page::Discovery => {
 			page_heading(ui, page);
 			ui.add_space(12.0);
@@ -3079,7 +3077,7 @@ fn insights_page(ui: &mut egui::Ui, state: &State, draft: &mut Settings) {
 }
 
 fn web_page(ui: &mut egui::Ui, state: &State, draft: &mut Settings) {
-	page_heading(ui, Page::WebPage);
+	page_heading(ui, Page::Web);
 	ui.set_max_width(ui.available_width().min(850.0));
 	design::section(
 		ui,

@@ -704,10 +704,12 @@ impl MessagingUi {
 								ui,
 								state,
 								id,
-								crate::icons::Icon::Pencil,
-								"Edit Per-server Profile",
-								"SereinK does not implement per-server nicknames or avatars. Change your server nickname and avatar in the official Discord client.",
-								None,
+								crate::server_menu::Limitation {
+									icon: crate::icons::Icon::Pencil,
+									label: "Edit Per-server Profile",
+									body: "SereinK does not implement per-server nicknames or avatars. Change your server nickname and avatar in the official Discord client.",
+									link: None,
+								},
 							);
 							self.server_menu.hide_muted_item(ui, state, id);
 							self.server_menu.channel_list_items(ui, state, id);
@@ -727,10 +729,14 @@ impl MessagingUi {
 								ui,
 								state,
 								id,
-								crate::icons::Icon::Calendar,
-								"Create Event",
-								"SereinK does not implement scheduled server events. Create and manage events in the official Discord client.",
-								Some("https://support.discord.com/hc/en-us/articles/4409494123927"),
+								crate::server_menu::Limitation {
+									icon: crate::icons::Icon::Calendar,
+									label: "Create Event",
+									body: "SereinK does not implement scheduled server events. Create and manage events in the official Discord client.",
+									link: Some(
+										"https://support.discord.com/hc/en-us/articles/4409494123927",
+									),
+								},
 							);
 							self.server_menu.threads_item(ui, state, id);
 							ui.separator();
@@ -738,10 +744,12 @@ impl MessagingUi {
 								ui,
 								state,
 								id,
-								crate::icons::Icon::Sliders,
-								"Security Actions",
-								"Discord does not expose raid protection actions such as pausing invites or locking the server to user accounts through a documented API. Use the official Discord client.",
-								None,
+								crate::server_menu::Limitation {
+									icon: crate::icons::Icon::Sliders,
+									label: "Security Actions",
+									body: "Discord does not expose raid protection actions such as pausing invites or locking the server to user accounts through a documented API. Use the official Discord client.",
+									link: None,
+								},
 							);
 							self.server_menu.report_raid_item(ui, id);
 							self.server_menu.report_item(ui, id);

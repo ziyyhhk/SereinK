@@ -680,59 +680,71 @@ impl MessagingUi {
 					response.context_menu(|ui| {
 						if let Item::Server(id) = item {
 							ui.set_width(232.0);
-							crate::extensions_ui::context_menu_items(
-								ui,
-								extensions::MenuTarget::Server {
-									guild_id: id.to_string(),
-								},
-							);
-							// The invite dialog belongs to the active server, so choosing it
-							// from the rail also opens that server, like settings do.
-							let invite = self.server_menu.invite_item(ui, state, id);
-							if invite {
-								self.guild = Some(id);
-							}
-							self.server_menu.read_item(ui, state, id);
-							ui.separator();
-							self.server_menu.page_items(ui, state, id);
-							let settings = self.server_menu.settings_item(ui, state, id);
-							let notifications = self.server_menu.notifications_item(ui, state, id);
-							self.server_menu.privacy_item(ui);
-							self.server_menu.info_item(ui, state, id);
-							self.server_menu.copy_info_menu(ui, state, id);
-							self.server_menu.own_profile_item(ui, state, id);
-							self.server_menu.hide_muted_item(ui, state, id);
-							self.server_menu.channel_list_items(ui, state, id);
-							// Browse Channels draws for the active guild, so choosing it from
-							// the rail opens that server first, like clicking its rail tile.
-							if self.server_menu.browse_requested == Some(id) {
-								self.guild = Some(id);
-								if let Some(command) = state.select_guild(id) {
-									commands.push(command);
-								}
-							}
-							ui.separator();
-							if self.server_menu.create_items(ui, state, id) {
-								ui.separator();
-							}
-							self.server_menu.events_item(ui, state, id);
-							self.server_menu.threads_item(ui, state, id);
-							ui.separator();
-							self.server_menu.security_item(ui, state, id);
-							self.server_menu.report_raid_item(ui, id);
-							self.server_menu.report_item(ui, id);
-							let leave = self.server_menu.leave_item(ui, state, id);
-							let page = self
-								.server_menu
-								.page_requested
-								.is_some_and(|(guild, _)| guild == id);
-							let thread = self.server_menu.threads_requested.is_some_and(|thread| {
-								state.channel(thread).and_then(|channel| channel.guild) == Some(id)
-							});
-							if settings || notifications || leave || page || thread {
-								self.guild = Some(id);
-							}
-							ui.separator();
+							// The full menu is taller than short windows; scroll instead of
+							// clipping the last actions (Report, Leave) off-screen.
+							let max_height = (ui.ctx().content_rect().height() - 24.0).max(160.0);
+							egui::ScrollArea::vertical()
+								.max_height(max_height)
+								.auto_shrink([false, true])
+								.show(ui, |ui| {
+									ui.set_width(232.0);
+									crate::extensions_ui::context_menu_items(
+										ui,
+										extensions::MenuTarget::Server {
+											guild_id: id.to_string(),
+										},
+									);
+									// The invite dialog belongs to the active server, so choosing it
+									// from the rail also opens that server, like settings do.
+									let invite = self.server_menu.invite_item(ui, state, id);
+									if invite {
+										self.guild = Some(id);
+									}
+									self.server_menu.read_item(ui, state, id);
+									ui.separator();
+									self.server_menu.page_items(ui, state, id);
+									let settings = self.server_menu.settings_item(ui, state, id);
+									let notifications =
+										self.server_menu.notifications_item(ui, state, id);
+									self.server_menu.privacy_item(ui);
+									self.server_menu.info_item(ui, state, id);
+									self.server_menu.copy_info_menu(ui, state, id);
+									self.server_menu.own_profile_item(ui, state, id);
+									self.server_menu.hide_muted_item(ui, state, id);
+									self.server_menu.channel_list_items(ui, state, id);
+									// Browse Channels draws for the active guild, so choosing it from
+									// the rail opens that server first, like clicking its rail tile.
+									if self.server_menu.browse_requested == Some(id) {
+										self.guild = Some(id);
+										if let Some(command) = state.select_guild(id) {
+											commands.push(command);
+										}
+									}
+									ui.separator();
+									if self.server_menu.create_items(ui, state, id) {
+										ui.separator();
+									}
+									self.server_menu.events_item(ui, state, id);
+									self.server_menu.threads_item(ui, state, id);
+									ui.separator();
+									self.server_menu.security_item(ui, state, id);
+									self.server_menu.report_raid_item(ui, id);
+									self.server_menu.report_item(ui, id);
+									let leave = self.server_menu.leave_item(ui, state, id);
+									let page = self
+										.server_menu
+										.page_requested
+										.is_some_and(|(guild, _)| guild == id);
+									let thread =
+										self.server_menu.threads_requested.is_some_and(|thread| {
+											state.channel(thread).and_then(|channel| channel.guild)
+												== Some(id)
+										});
+									if settings || notifications || leave || page || thread {
+										self.guild = Some(id);
+									}
+									ui.separator();
+								});
 						}
 						if let Item::Folder(id) = item {
 							ui.set_width(232.0);

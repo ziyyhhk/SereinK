@@ -812,6 +812,7 @@ impl ServerMenu {
 						.auto_shrink([false, true])
 						.show(ui, |ui| {
 							ui.set_width(232.0);
+							ui.spacing_mut().item_spacing.y = 2.0;
 							let available = !state.server_action_pending()
 								&& !state.server_invite_pending()
 								&& (state.demo || state.gateway_connected);
@@ -2159,11 +2160,12 @@ fn menu_row(
 ) -> egui::Response {
 	let label = crate::i18n::translate_if_key(label);
 	ui.scope(|ui| {
-		ui.spacing_mut().button_padding = egui::vec2(36.0, 8.0);
+		ui.spacing_mut().button_padding = egui::vec2(32.0, 4.0);
+		ui.spacing_mut().item_spacing.y = 1.0;
 		let response = ui.add_sized(
-			[ui.available_width(), 36.0],
+			[ui.available_width(), 30.0],
 			egui::Button::new(())
-				.left_text(design::medium(ui, label, 14.0).color(color))
+				.left_text(design::medium(ui, label, 13.0).color(color))
 				.frame_when_inactive(false)
 				.corner_radius(4),
 		);
@@ -2171,8 +2173,8 @@ fn menu_row(
 			ui.painter(),
 			icon,
 			egui::Rect::from_center_size(
-				egui::pos2(response.rect.left() + 18.0, response.rect.center().y),
-				egui::Vec2::splat(20.0),
+				egui::pos2(response.rect.left() + 16.0, response.rect.center().y),
+				egui::Vec2::splat(18.0),
 			),
 			if ui.is_enabled() {
 				color

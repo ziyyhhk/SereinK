@@ -688,6 +688,7 @@ impl MessagingUi {
 								.auto_shrink([false, true])
 								.show(ui, |ui| {
 									ui.set_width(232.0);
+									ui.spacing_mut().item_spacing.y = 2.0;
 									crate::extensions_ui::context_menu_items(
 										ui,
 										extensions::MenuTarget::Server {

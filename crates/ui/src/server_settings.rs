@@ -1853,7 +1853,7 @@ impl Editor {
 				dialog::notice(
 					ui,
 					dialog::Level::Error,
-					format!(
+					&format!(
 						"Check this rule before saving: a name up to 100 characters, keyword entries up to {} characters ({} max), regex patterns up to {} characters ({} max), a custom message up to {} characters, a mention limit of 1–{}, a timeout of at least 1 minute, at least one action, and no more than {} rules in this server.",
 						model::auto_moderation::MAX_KEYWORD_CHARS,
 						model::auto_moderation::MAX_KEYWORD_FILTER,

@@ -4492,7 +4492,7 @@ impl MessagingUi {
 				}
 				if let Some(guild_id) = guild_id {
 					let panel_id =
-						egui::Id::new("soundboard-panel-open").with(channel_id.0);
+						egui::IdSalt::new(("soundboard-panel-open", channel_id.0));
 					let mut open = ui.ctx().data_mut(|data| {
 						*data.get_temp_mut_or_default::<bool>(panel_id)
 					});

@@ -186,6 +186,8 @@ pub fn decode_settings(
 			.filter(|color| !color.is_empty()),
 		onboarding: None,
 		safety_alerts_channel_id: metadata.safety_alerts_channel_id,
+		boost_slots: vec![],
+		boost_subscriptions: vec![],
 		invites_disabled_until: metadata
 			.incidents_data
 			.as_ref()

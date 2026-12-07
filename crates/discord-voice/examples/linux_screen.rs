@@ -53,6 +53,12 @@ mod teardown;
 #[cfg(target_os = "linux")]
 #[path = "../src/timer.rs"]
 mod timer;
+// The shared timer raises the audio thread's priority; this offline example has no
+// audio worker, so the shim keeps the harness free of the full audio stack.
+#[cfg(target_os = "linux")]
+mod audio {
+	pub(crate) fn boost_thread_priority() {}
+}
 
 /// `--nvenc-exit`: quits while a synthetic NVENC share is still encoding, the way closing
 /// Serein drops a live screen worker. `--no-wait` exits during the teardown instead of waiting

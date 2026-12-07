@@ -86,8 +86,11 @@ struct GameVoiceOverlay {
 	next_poll: Option<std::time::Instant>,
 	game: Option<String>,
 	signature: Vec<(u64, bool, bool, bool)>,
+	#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 	restore_position: Option<(i32, i32)>,
+	#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 	restore_size: Option<winit::dpi::PhysicalSize<u32>>,
+	#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 	restore_decorations: Option<bool>,
 	window: platform::foreground::OverlayWindow,
 }

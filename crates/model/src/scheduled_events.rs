@@ -339,6 +339,5 @@ fn valid_timestamp(value: &str) -> bool {
 		&& minute.is_some_and(|value| value <= 59)
 		&& second.is_some_and(|value| value <= 59)
 		&& (core.len() == 19
-			|| (core.get(19) == Some(&b'.')
-				&& core.get(20..).is_some_and(|fraction| all_digits(fraction))))
+			|| (core.get(19) == Some(&b'.') && core.get(20..).is_some_and(all_digits)))
 }

@@ -626,6 +626,15 @@ impl ServerMenu {
 				)
 				.show(|ui| {
 					ui.set_width(232.0);
+					// The full menu is taller than short windows; scroll instead of
+					// clipping the last actions.
+					let max_height =
+						(ui.ctx().screen_rect().height() - ui.cursor().top() - 24.0).max(160.0);
+					egui::ScrollArea::vertical()
+						.max_height(max_height)
+						.auto_shrink([false, true])
+						.show(ui, |ui| {
+					ui.set_width(232.0);
 					let available = !state.server_action_pending()
 						&& !state.server_invite_pending()
 						&& (state.demo || state.gateway_connected);
@@ -718,6 +727,7 @@ impl ServerMenu {
 							},
 						));
 					}
+						});
 				});
 			if let Some(channel) = invite {
 				let label = crate::i18n::translate("server-menu-header-create-invite");
@@ -1287,7 +1297,7 @@ mod tests {
 		let output = ctx.run_ui(
 			egui::RawInput {
 				// Tall enough for the full server menu; the narrow width is what this covers.
-				screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(width, 900.0))),
+				screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(width, 1400.0))),
 				events,
 				..Default::default()
 			},

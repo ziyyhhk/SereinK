@@ -28,7 +28,7 @@ impl DiscordApi {
 				MAX_SETTINGS_WIRE,
 			)
 			.await?;
-		let mut settings = *wire::decode_settings(guild, &metadata, &profile)
+		let mut settings = wire::decode_settings(guild, &metadata, &profile)
 			.map_err(|_| Failure::ProtocolAt("Server settings response was unsupported"))?;
 		if settings.community() {
 			settings.onboarding = match self
@@ -150,7 +150,6 @@ impl DiscordApi {
 					failure
 				}
 			})?;
-			written = true;
 		}
 		let saved = self.load_server_settings(guild).await.map_err(|failure| {
 			if failure.ends_session() {

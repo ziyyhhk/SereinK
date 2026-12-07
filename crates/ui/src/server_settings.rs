@@ -1244,7 +1244,7 @@ impl Editor {
 			edit.icon = self.icon.clone();
 			if !edit.valid() {
 				self.form_error = Some(
-					"Use a server name of 2–100 characters, a description of up to 300 characters, and valid traits without control characters.",
+					"Use a server name of 2–100 characters, a description of up to 300 characters, valid traits without control characters, and onboarding prompts that each have a title and at least one option.",
 				);
 				return;
 			}

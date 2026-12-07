@@ -18,7 +18,7 @@ pub const MAX_SOUND_DATA_URI: usize = 23 + 4 * MAX_SOUND_FILE_BYTES.div_ceil(3);
 pub const MAX_SOUND_BYTES: usize = 4096;
 pub const MAX_NEW_SOUND_BYTES: usize = MAX_SOUND_DATA_URI + 4096;
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Default, PartialEq)]
 pub struct Sound {
 	pub id: Id,
 	pub guild: Id,

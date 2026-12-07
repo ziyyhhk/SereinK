@@ -136,6 +136,15 @@ impl Trait {
 	}
 }
 
+/// One premium subscription slot that can be applied to a server as a boost.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BoostSlot {
+	pub id: Id,
+	pub subscription_id: Option<Id>,
+	pub canceled: bool,
+	pub cooldown_ends_at: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
 	pub guild: Id,
@@ -172,6 +181,10 @@ pub struct Settings {
 	pub onboarding: Option<Onboarding>,
 	/// Channel receiving safety alerts (Community servers); editable by managers.
 	pub safety_alerts_channel_id: Option<Id>,
+	/// The account's premium subscription slots (apply/unboost), as last reported.
+	pub boost_slots: Vec<BoostSlot>,
+	/// Boost subscriptions currently applied to this guild: (subscription, user).
+	pub boost_subscriptions: Vec<(Id, Id)>,
 	/// Timed incident pauses from `incidents_data` on the guild object (ISO-8601).
 	pub invites_disabled_until: Option<String>,
 	pub dms_disabled_until: Option<String>,
@@ -212,6 +225,8 @@ impl Default for Settings {
 			tag_badge_color_secondary: None,
 			onboarding: None,
 			safety_alerts_channel_id: None,
+			boost_slots: vec![],
+			boost_subscriptions: vec![],
 			invites_disabled_until: None,
 			dms_disabled_until: None,
 			raid_detected_at: None,
@@ -249,6 +264,13 @@ impl Settings {
 				.dm_spam_detected_at
 				.as_ref()
 				.map_or(0, String::capacity)
+			+ self.boost_slots.capacity() * size_of::<BoostSlot>()
+			+ self
+				.boost_slots
+				.iter()
+				.map(|slot| slot.cooldown_ends_at.as_ref().map_or(0, String::capacity))
+				.sum::<usize>()
+			+ self.boost_subscriptions.capacity() * size_of::<(Id, Id)>()
 	}
 	pub fn community(&self) -> bool {
 		self.features.iter().any(|feature| feature == COMMUNITY)
@@ -293,6 +315,19 @@ impl Settings {
 				.as_ref()
 				.is_none_or(|color| valid_hex_color(color))
 			&& self.safety_alerts_channel_id.is_none_or(|id| id.0 != 0)
+			&& self.boost_slots.len() <= 64
+			&& self.boost_slots.iter().all(|slot| {
+				slot.id.0 != 0
+					&& slot.subscription_id.is_none_or(|id| id.0 != 0)
+					&& slot
+						.cooldown_ends_at
+						.as_ref()
+						.is_none_or(|stamp| valid_stamp(stamp))
+			}) && self.boost_subscriptions.len() <= 1024
+			&& self
+				.boost_subscriptions
+				.iter()
+				.all(|(subscription, user)| subscription.0 != 0 && user.0 != 0)
 			&& self
 				.invites_disabled_until
 				.as_ref()
@@ -359,6 +394,10 @@ pub struct Edit {
 	pub tag_badge: Option<u8>,
 	pub tag_badge_color_primary: Option<Option<String>>,
 	pub tag_badge_color_secondary: Option<Option<String>>,
+	/// Subscription slots to apply to this server as boosts.
+	pub apply_boost_slots: Vec<Id>,
+	/// Boost subscriptions to remove from this server.
+	pub remove_boosts: Vec<Id>,
 }
 impl Edit {
 	pub fn between(before: &Settings, after: &Settings) -> Self {
@@ -492,6 +531,10 @@ impl Edit {
 				.tag_badge_color_secondary
 				.as_ref()
 				.is_none_or(|color| color.as_ref().is_none_or(|value| valid_hex_color(value)))
+			&& self.apply_boost_slots.len() <= 64
+			&& self.apply_boost_slots.iter().all(|id| id.0 != 0)
+			&& self.remove_boosts.len() <= 64
+			&& self.remove_boosts.iter().all(|id| id.0 != 0)
 			&& !matches!(self.system_channel_id, Patch::Value(Id(0)))
 			&& !matches!(self.afk_channel_id, Patch::Value(Id(0)))
 			&& match &self.icon {

@@ -1136,7 +1136,7 @@ impl Editor {
 				match self.page {
 					Page::Safety => safety(ui, state, draft),
 					Page::Tag => tag_page(ui, draft),
-					Page::Boost => boost_page(ui, draft),
+					Page::Boost => boost_page(ui, state, draft, commands),
 					Page::Access => access_page(ui, state, draft),
 					Page::Community => community_page(ui, state, draft),
 					Page::Onboarding => onboarding_page(ui, state, draft),
@@ -2868,14 +2868,120 @@ const BOOST_PERKS: [(&str, &str); 4] = [
 	),
 ];
 
-fn boost_page(ui: &mut egui::Ui, draft: &mut Settings) {
+fn boost_page(
+	ui: &mut egui::Ui,
+	state: &mut State,
+	draft: &mut Settings,
+	commands: &mut Vec<Command>,
+) {
 	page_heading(ui, Page::Boost);
 	ui.set_max_width(ui.available_width().min(850.0));
 	design::notice(
 		ui,
 		design::Level::Info,
-		"Boost counts and tier come from Discord. Buying, gifting or removing boosts happens in the official client.",
+		"Boost counts and tier come from Discord. Applying or removing one of your existing boost slots works here; buying new boosts happens in the official client.",
 	);
+	let own = state.user.as_ref().map(|user| user.id);
+	let pending = state.server_settings.pending;
+	let mut apply_slot: Option<Id> = None;
+	let mut remove_boost: Option<Id> = None;
+	ui.add_space(16.0);
+	design::section(
+		ui,
+		"Your boosts",
+		Some(
+			"Slots you already own. Applying is immediate; removing starts a 7-day slot cooldown.",
+		),
+	);
+	design::card(ui, |ui| {
+		let mine: Vec<Id> = draft
+			.boost_subscriptions
+			.iter()
+			.filter(|(_, user)| Some(*user) == own)
+			.map(|(subscription, _)| *subscription)
+			.collect();
+		if draft.boost_slots.is_empty() && mine.is_empty() {
+			ui.weak("No boost slots were reported for this account.");
+		}
+		for (index, slot) in draft.boost_slots.iter().enumerate() {
+			if index > 0 || !mine.is_empty() {
+				design::card_divider(ui);
+			}
+			let applied_here = slot.subscription_id.is_some_and(|id| mine.contains(&id));
+			let state_label = if slot.canceled {
+				"Canceled"
+			} else if let Some(until) = &slot.cooldown_ends_at {
+				until.as_str()
+			} else if applied_here {
+				"Applied to this server"
+			} else if slot.subscription_id.is_some() {
+				"Applied elsewhere"
+			} else {
+				"Available"
+			};
+			ui.horizontal(|ui| {
+				ui.vertical(|ui| {
+					ui.label(design::semibold(
+						ui,
+						format!("Boost slot {}", slot.id),
+						14.0,
+					));
+					ui.weak(state_label);
+				});
+				ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+					ui.add_enabled_ui(!pending, |ui| {
+						if applied_here {
+							if design::button(ui, "Remove boost", design::ButtonKind::Danger)
+								.clicked() && let Some(subscription) = slot.subscription_id
+							{
+								remove_boost = Some(subscription);
+							}
+						} else if !slot.canceled
+							&& slot.cooldown_ends_at.is_none()
+							&& slot.subscription_id.is_none()
+							&& design::button(ui, "Boost this server", design::ButtonKind::Primary)
+								.clicked()
+						{
+							apply_slot = Some(slot.id);
+						}
+					});
+				});
+			});
+		}
+		for (index, subscription) in mine.iter().enumerate() {
+			if index > 0 || !draft.boost_slots.is_empty() {
+				design::card_divider(ui);
+			}
+			ui.horizontal(|ui| {
+				ui.label(design::semibold(
+					ui,
+					format!("Your boost {subscription}"),
+					14.0,
+				));
+				ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+					ui.add_enabled_ui(!pending, |ui| {
+						if design::button(ui, "Remove", design::ButtonKind::Danger).clicked() {
+							remove_boost = Some(*subscription);
+						}
+					});
+				});
+			});
+		}
+	});
+	if let Some(slot) = apply_slot
+		&& let Some(command) = state.save_server_settings(Edit {
+			apply_boost_slots: vec![slot],
+			..Default::default()
+		}) {
+		commands.push(command);
+	}
+	if let Some(subscription) = remove_boost
+		&& let Some(command) = state.save_server_settings(Edit {
+			remove_boosts: vec![subscription],
+			..Default::default()
+		}) {
+		commands.push(command);
+	}
 	ui.add_space(16.0);
 	design::section(ui, "Boost status", None);
 	design::card(ui, |ui| {

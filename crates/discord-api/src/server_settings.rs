@@ -52,6 +52,34 @@ impl DiscordApi {
 				Err(failure) => return Err(failure),
 			};
 		}
+		settings.boost_slots = match self
+			.request_limited(
+				Method::GET,
+				"/users/@me/guilds/premium/subscription-slots",
+				None,
+				MAX_SETTINGS_WIRE,
+			)
+			.await
+		{
+			Ok(bytes) => wire::decode_boost_slots(&bytes)
+				.map_err(|_| Failure::ProtocolAt("Boost slot response was unsupported"))?,
+			Err(Failure::Forbidden | Failure::Protocol) => vec![],
+			Err(failure) => return Err(failure),
+		};
+		settings.boost_subscriptions = match self
+			.request_limited(
+				Method::GET,
+				&format!("/guilds/{guild}/premium/subscriptions"),
+				None,
+				MAX_SETTINGS_WIRE,
+			)
+			.await
+		{
+			Ok(bytes) => wire::decode_boost_subscriptions(&bytes, guild)
+				.map_err(|_| Failure::ProtocolAt("Boost subscription response was unsupported"))?,
+			Err(Failure::Forbidden | Failure::Protocol) => vec![],
+			Err(failure) => return Err(failure),
+		};
 		Ok(Box::new(settings))
 	}
 	pub(super) async fn server_settings(
@@ -194,6 +222,50 @@ impl DiscordApi {
 			})?;
 			written = true;
 		}
+		if !edit.apply_boost_slots.is_empty() {
+			self.request_limited(
+				Method::PUT,
+				&format!("/guilds/{guild}/premium/subscriptions"),
+				Some(serde_json::json!({
+					"user_premium_guild_subscription_slot_ids": edit.apply_boost_slots,
+				})),
+				MAX_SETTINGS_WIRE,
+			)
+			.await
+			.map_err(|failure| {
+				if failure.ends_session() {
+					failure
+				} else if written {
+					Failure::ProtocolAt(
+						"Some settings may have saved; review the refreshed server before retrying",
+					)
+				} else {
+					failure
+				}
+			})?;
+			written = true;
+		}
+		for subscription in &edit.remove_boosts {
+			self.request_limited(
+				Method::DELETE,
+				&format!("/guilds/{guild}/premium/subscriptions/{subscription}"),
+				None,
+				MAX_SETTINGS_WIRE,
+			)
+			.await
+			.map_err(|failure| {
+				if failure.ends_session() {
+					failure
+				} else if written {
+					Failure::ProtocolAt(
+						"Some settings may have saved; review the refreshed server before retrying",
+					)
+				} else {
+					failure
+				}
+			})?;
+			written = true;
+		}
 		let saved = self.load_server_settings(guild).await.map_err(|failure| {
 			if failure.ends_session() {
 				failure
@@ -219,5 +291,10 @@ fn matches_edit(edit: &Edit, saved: &Settings) -> bool {
 	};
 	// Feature order is not meaningful; Edit::apply normalizes just the activity pair.
 	expected.features.clone_from(&saved.features);
+	// Slot application is confirmed by the reload itself, not by local prediction.
+	expected.boost_slots.clone_from(&saved.boost_slots);
+	expected
+		.boost_subscriptions
+		.clone_from(&saved.boost_subscriptions);
 	icon_matches && expected == *saved
 }

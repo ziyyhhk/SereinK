@@ -4,8 +4,8 @@ use crate::DecodeError;
 use model::{
 	Id, Patch,
 	server_settings::{
-		ACTIVITY_DISABLED, ACTIVITY_ENABLED, DISCOVERABLE, Edit, INVITES_DISABLED, Onboarding,
-		OnboardingOption, OnboardingPrompt, RAID_ALERTS_DISABLED, Settings, Trait,
+		ACTIVITY_DISABLED, ACTIVITY_ENABLED, BoostSlot, DISCOVERABLE, Edit, INVITES_DISABLED,
+		Onboarding, OnboardingOption, OnboardingPrompt, RAID_ALERTS_DISABLED, Settings, Trait,
 	},
 };
 use serde::Deserialize;
@@ -380,6 +380,71 @@ fn insert_id(body: &mut Map<String, Value>, key: &str, patch: &Patch<Id>) {
 		Patch::Absent => {}
 	}
 }
+/// The account's premium subscription slots (unofficial client route, as the
+/// official client uses): which slots exist and whether each can be applied.
+pub fn decode_boost_slots(bytes: &[u8]) -> Result<Vec<BoostSlot>, DecodeError> {
+	if bytes.len() > MAX_SETTINGS_WIRE {
+		return Err(DecodeError);
+	}
+	#[derive(Deserialize)]
+	struct SlotWire {
+		id: Id,
+		#[serde(default)]
+		subscription_id: Option<Id>,
+		#[serde(default)]
+		canceled: bool,
+		#[serde(default)]
+		cooldown_ends_at: Option<String>,
+	}
+	let wire: Vec<SlotWire> = crate::decode(bytes)?;
+	if wire.len() > 64 {
+		return Err(DecodeError);
+	}
+	let slots: Vec<BoostSlot> = wire
+		.into_iter()
+		.map(|slot| BoostSlot {
+			id: slot.id,
+			subscription_id: slot.subscription_id,
+			canceled: slot.canceled,
+			cooldown_ends_at: slot.cooldown_ends_at.filter(|stamp| !stamp.is_empty()),
+		})
+		.collect();
+	if slots.iter().any(|slot| slot.id.0 == 0)
+		|| slots.windows(2).any(|pair| pair[0].id == pair[1].id)
+	{
+		return Err(DecodeError);
+	}
+	Ok(slots)
+}
+
+/// Boost subscriptions applied to one guild: active (subscription, user) pairs.
+pub fn decode_boost_subscriptions(bytes: &[u8], guild: Id) -> Result<Vec<(Id, Id)>, DecodeError> {
+	if bytes.len() > MAX_SETTINGS_WIRE {
+		return Err(DecodeError);
+	}
+	#[derive(Deserialize)]
+	struct SubscriptionWire {
+		id: Id,
+		guild_id: Id,
+		user_id: Id,
+		#[serde(default)]
+		ended: bool,
+	}
+	let wire: Vec<SubscriptionWire> = crate::decode(bytes)?;
+	if wire.len() > 1024
+		|| wire
+			.iter()
+			.any(|sub| sub.guild_id != guild || sub.id.0 == 0)
+	{
+		return Err(DecodeError);
+	}
+	Ok(wire
+		.into_iter()
+		.filter(|sub| !sub.ended)
+		.map(|sub| (sub.id, sub.user_id))
+		.collect())
+}
+
 pub fn confirm_guild(bytes: &[u8], guild: Id) -> Result<(), DecodeError> {
 	#[derive(Deserialize)]
 	struct Identity {

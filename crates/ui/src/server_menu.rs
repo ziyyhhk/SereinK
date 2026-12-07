@@ -523,7 +523,7 @@ impl ServerMenu {
 		}
 	}
 	/// Own nickname, avatar, banner and bio for this server (Modify Current Member).
-	pub fn own_profile_item(&mut self, ui: &mut egui::Ui, state: &State, guild: Id) -> bool {
+	pub fn own_profile_item(&mut self, ui: &mut egui::Ui, state: &mut State, guild: Id) -> bool {
 		if state.guild(guild).is_none() || state.user.is_none() {
 			return false;
 		}
@@ -541,7 +541,7 @@ impl ServerMenu {
 		}
 		false
 	}
-	fn open_own_profile(&mut self, state: &State, guild: Id) {
+	fn open_own_profile(&mut self, state: &mut State, guild: Id) {
 		let own = state.user.as_ref().map(|user| user.id);
 		let nick = own
 			.and_then(|own| {
@@ -1347,17 +1347,17 @@ impl ServerMenu {
 			} else {
 				Some(Some(self.profile_bio.clone()))
 			};
+			let unchanged = nick.is_none()
+				&& self.profile_avatar.is_none()
+				&& self.profile_banner.is_none()
+				&& bio.is_none();
 			let action = model::server_admin::Action::EditOwnGuildMember {
 				nick,
 				avatar: self.profile_avatar.clone(),
 				banner: self.profile_banner.clone(),
 				bio,
 			};
-			if nick.is_none()
-				&& self.profile_avatar.is_none()
-				&& self.profile_banner.is_none()
-				&& bio.is_none()
-			{
+			if unchanged {
 				self.profile_error = Some("Nothing changed yet.");
 			} else if let Some(command) = state.request_server_admin(guild, action) {
 				commands.push(command);

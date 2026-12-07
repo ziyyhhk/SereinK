@@ -2348,8 +2348,33 @@ mod tests {
 						);
 					}
 				}
-				let (_, text) = frame(&ctx, width, &mut menu, &mut state, vec![], &mut commands);
+				let (_, mut text) =
+					frame(&ctx, width, &mut menu, &mut state, vec![], &mut commands);
 				assert!(commands.is_empty());
+				// The menu scrolls on short viewports; wheel down like a user until the
+				// requested row is painted.
+				for _ in 0..12 {
+					if text.iter().any(|(t, _)| t == action) {
+						break;
+					}
+					let hover = Pos2::new(width * 0.5, 200.0);
+					frame(
+						&ctx,
+						width,
+						&mut menu,
+						&mut state,
+						vec![
+							Event::PointerMoved(hover),
+							Event::MouseWheel {
+								unit: egui::MouseWheelUnit::Line,
+								delta: egui::vec2(0.0, -10.0),
+								modifiers: egui::Modifiers::NONE,
+							},
+						],
+						&mut commands,
+					);
+					(_, text) = frame(&ctx, width, &mut menu, &mut state, vec![], &mut commands);
+				}
 				let position = text
 					.iter()
 					.find(|(t, _)| t == action)

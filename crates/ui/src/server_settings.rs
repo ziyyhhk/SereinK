@@ -1386,7 +1386,7 @@ impl Editor {
 				traits.pop();
 			}
 			for entry in &mut traits {
-				if entry.emoji.as_deref() == Some("") {
+				if entry.emoji.as_deref().is_some_and(str::is_empty) {
 					entry.emoji = None;
 				}
 			}

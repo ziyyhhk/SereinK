@@ -63,18 +63,14 @@ pub use search::*;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::{fmt, str::FromStr};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Id(pub u64);
 impl fmt::Display for Id {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		self.0.fmt(f)
 	}
 }
-impl Default for Id {
-	fn default() -> Self {
-		Self(0)
-	}
-}
+
 impl FromStr for Id {
 	type Err = &'static str;
 	fn from_str(s: &str) -> Result<Self, Self::Err> {

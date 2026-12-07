@@ -446,14 +446,13 @@ impl ServerMenu {
 		guild: Id,
 		icon: icons::Icon,
 		label: &'static str,
-		title: &'static str,
 		body: &'static str,
 		link: Option<&'static str>,
 	) {
 		if menu_row(ui, icon, label, design::palette(ui).text).clicked() {
 			self.dialog = Some(Dialog::Limitation {
 				guild,
-				title,
+				title: label,
 				body,
 				link,
 			});
@@ -640,7 +639,6 @@ impl ServerMenu {
 						guild,
 						icons::Icon::Pencil,
 						"Edit Per-server Profile",
-						"Edit Per-server Profile",
 						"SereinK does not implement per-server nicknames or avatars. Change your server nickname and avatar in the official Discord client.",
 						None,
 					);
@@ -655,7 +653,6 @@ impl ServerMenu {
 						state,
 						guild,
 						icons::Icon::Calendar,
-						"Create Event",
 						"Create Event",
 						"SereinK does not implement scheduled server events. Create and manage events in the official Discord client.",
 						Some("https://support.discord.com/hc/en-us/articles/4409494123927"),
@@ -688,7 +685,6 @@ impl ServerMenu {
 						state,
 						guild,
 						icons::Icon::Sliders,
-						"Security Actions",
 						"Security Actions",
 						"Discord does not expose raid protection actions such as pausing invites or locking the server to user accounts through a documented API. Use the official Discord client.",
 						None,

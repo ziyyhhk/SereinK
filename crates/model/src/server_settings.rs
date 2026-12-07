@@ -16,6 +16,9 @@ pub const MAX_CONTENT_FILTER: u8 = 2;
 pub const MAX_ONBOARDING_PROMPTS: usize = 10;
 pub const MAX_ONBOARDING_OPTIONS: usize = 20;
 pub const MAX_ONBOARDING_DEFAULT_CHANNELS: usize = 7;
+/// Channels one onboarding option may grant; larger than the default set because several
+/// channels can be grouped behind one answer.
+pub const MAX_ONBOARDING_OPTION_CHANNELS: usize = 50;
 pub const MAX_ONBOARDING_BYTES: usize = 64 * 1024;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -102,7 +105,7 @@ impl Onboarding {
 								.emoji
 								.as_ref()
 								.is_none_or(|emoji| !emoji.is_empty() && text(emoji, 64, false))
-							&& option.channel_ids.len() <= MAX_ONBOARDING_DEFAULT_CHANNELS
+							&& option.channel_ids.len() <= MAX_ONBOARDING_OPTION_CHANNELS
 							&& option.channel_ids.iter().all(|id| id.0 != 0)
 							&& option.role_ids.len() <= 50
 							&& option.role_ids.iter().all(|id| id.0 != 0)
@@ -308,9 +311,11 @@ impl Edit {
 			premium_progress_bar_enabled: (before.premium_progress_bar_enabled
 				!= after.premium_progress_bar_enabled)
 				.then_some(after.premium_progress_bar_enabled),
-			onboarding: (before.onboarding != after.onboarding)
-				.then(|| after.onboarding.clone())
-				.flatten(),
+			onboarding: if before.onboarding != after.onboarding {
+				after.onboarding.clone()
+			} else {
+				None
+			},
 		}
 	}
 	pub fn is_empty(&self) -> bool {

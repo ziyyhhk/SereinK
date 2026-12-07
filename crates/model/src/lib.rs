@@ -70,6 +70,11 @@ impl fmt::Display for Id {
 		self.0.fmt(f)
 	}
 }
+impl Default for Id {
+	fn default() -> Self {
+		Self(0)
+	}
+}
 impl FromStr for Id {
 	type Err = &'static str;
 	fn from_str(s: &str) -> Result<Self, Self::Err> {

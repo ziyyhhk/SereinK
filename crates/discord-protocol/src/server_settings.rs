@@ -416,4 +416,36 @@ mod tests {
 		draft.verification_level = 5;
 		assert!(!Edit::between(&plain, &draft).valid());
 	}
+
+	#[test]
+	fn onboarding_round_trips_ids_and_rejects_invalid_configuration() {
+		let source = br#"{"enabled":true,"mode":0,"default_channel_ids":["20"],"prompts":[{"id":"30","title":"Pick one","single_select":true,"required":true,"in_onboarding":true,"type":0,"options":[{"id":"31","title":"Games","description":"","emoji":{"name":"games"},"channel_ids":["20"],"role_ids":["40"]}]}]}"#;
+		let config = onboarding(source).unwrap();
+		assert_eq!(config.default_channel_ids, vec![Id(20)]);
+		assert_eq!(config.prompts[0].options[0].id, Id(31));
+		assert_eq!(config.prompts[0].options[0].emoji.as_deref(), Some("games"));
+		let body = onboarding_body(&config).unwrap();
+		assert_eq!(body["prompts"][0]["id"], json!("30"));
+		assert_eq!(body["prompts"][0]["options"][0]["id"], json!("31"));
+		assert_eq!(
+			body["prompts"][0]["options"][0]["channel_ids"],
+			json!(["20"])
+		);
+
+		// A prompt with no options and more than seven default channels are both invalid.
+		assert!(
+			onboarding(
+				br#"{"enabled":false,"mode":0,"default_channel_ids":[],"prompts":[{"id":"30","title":"Pick one","type":0,"options":[]}]}"#
+			)
+			.is_err()
+		);
+		assert!(
+			onboarding(
+				br#"{"enabled":false,"mode":0,"default_channel_ids":["1","2","3","4","5","6","7","8"],"prompts":[]}"#
+			)
+			.is_err()
+		);
+		let oversized = " ".repeat(MAX_SETTINGS_WIRE + 1);
+		assert!(onboarding(oversized.as_bytes()).is_err());
+	}
 }

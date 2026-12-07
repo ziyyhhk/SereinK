@@ -1165,8 +1165,7 @@ impl Editor {
 						let detail = app
 							.application
 							.as_ref()
-							.map(|application| application.description.as_str())
-							.unwrap_or_default();
+							.map_or("", |application| application.description.as_str());
 						if !detail.is_empty() {
 							ui.add(
 								egui::Label::new(
@@ -2834,7 +2833,7 @@ fn onboarding_page(ui: &mut egui::Ui, state: &State, draft: &mut Settings) {
 							if ui.checkbox(&mut selected, name.as_str()).changed() {
 								if selected {
 									if option.channel_ids.len()
-										< model::server_settings::MAX_ONBOARDING_DEFAULT_CHANNELS
+										< model::server_settings::MAX_ONBOARDING_OPTION_CHANNELS
 									{
 										option.channel_ids.push(id);
 									}
@@ -2953,15 +2952,10 @@ fn onboarding_channel_choices(
 }
 
 fn onboarding_role_choices(state: &State, guild: Id, selected: &[Id]) -> Option<Vec<(Id, String)>> {
-	let mut choices: Vec<(Id, String)> = state
-		.guild_roles(guild)
-		.map(|roles| {
-			roles
-				.iter()
-				.map(|role| (role.id, role.name.clone()))
-				.collect()
-		})
-		.unwrap_or_default();
+	let mut choices: Vec<(Id, String)> = Vec::new();
+	if let Some(roles) = state.guild_roles(guild) {
+		choices.extend(roles.iter().map(|role| (role.id, role.name.clone())));
+	}
 	for id in selected {
 		if !choices.iter().any(|(known, _)| known == id)
 			&& let Some(role) = state

@@ -50,6 +50,10 @@ jobs:
         with:
           key: sereink-package
 
+      # cargo xtask package writes the NSIS setup to dist-installer when makensis is present.
+      - name: Install NSIS
+        run: choco install nsis --no-progress -y
+
       - name: Check production build without development fixtures
         run: cargo check --locked -p serein --bin serein --no-default-features
 
@@ -63,6 +67,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: SereinK-package-windows-x64
-          path: dist/
+          path: |
+            dist/
+            dist-installer/*.exe
           if-no-files-found: error
           retention-days: 14

@@ -4,8 +4,8 @@ use crate::DecodeError;
 use model::{
 	Id, Patch,
 	server_settings::{
-		ACTIVITY_DISABLED, ACTIVITY_ENABLED, Edit, Onboarding, OnboardingOption, OnboardingPrompt,
-		Settings, Trait,
+		ACTIVITY_DISABLED, ACTIVITY_ENABLED, DISCOVERABLE, Edit, INVITES_DISABLED, Onboarding,
+		OnboardingOption, OnboardingPrompt, RAID_ALERTS_DISABLED, Settings, Trait,
 	},
 };
 use serde::Deserialize;
@@ -42,6 +42,21 @@ struct Guild {
 	preferred_locale: String,
 	#[serde(default)]
 	nsfw_level: u8,
+	#[serde(default)]
+	safety_alerts_channel_id: Option<Id>,
+	#[serde(default)]
+	incidents_data: Option<IncidentsWire>,
+}
+#[derive(Deserialize)]
+struct IncidentsWire {
+	#[serde(default)]
+	invites_disabled_until: Option<String>,
+	#[serde(default)]
+	dms_disabled_until: Option<String>,
+	#[serde(default)]
+	dm_spam_detected_at: Option<String>,
+	#[serde(default)]
+	raid_detected_at: Option<String>,
 }
 fn default_locale() -> String {
 	"en-US".into()
@@ -59,6 +74,12 @@ struct Profile {
 	member_count: Option<u64>,
 	#[serde(default)]
 	tag: Option<String>,
+	#[serde(default)]
+	badge: Option<u8>,
+	#[serde(default)]
+	badge_color_primary: Option<String>,
+	#[serde(default)]
+	badge_color_secondary: Option<String>,
 }
 #[derive(Deserialize)]
 struct ProfileTrait {
@@ -156,7 +177,35 @@ pub fn decode_settings(
 		},
 		nsfw_level: metadata.nsfw_level,
 		tag: profile.tag.filter(|tag| !tag.is_empty()),
+		tag_badge: profile.badge,
+		tag_badge_color_primary: profile
+			.badge_color_primary
+			.filter(|color| !color.is_empty()),
+		tag_badge_color_secondary: profile
+			.badge_color_secondary
+			.filter(|color| !color.is_empty()),
 		onboarding: None,
+		safety_alerts_channel_id: metadata.safety_alerts_channel_id,
+		invites_disabled_until: metadata
+			.incidents_data
+			.as_ref()
+			.and_then(|data| data.invites_disabled_until.clone())
+			.filter(|stamp| !stamp.is_empty()),
+		dms_disabled_until: metadata
+			.incidents_data
+			.as_ref()
+			.and_then(|data| data.dms_disabled_until.clone())
+			.filter(|stamp| !stamp.is_empty()),
+		raid_detected_at: metadata
+			.incidents_data
+			.as_ref()
+			.and_then(|data| data.raid_detected_at.clone())
+			.filter(|stamp| !stamp.is_empty()),
+		dm_spam_detected_at: metadata
+			.incidents_data
+			.as_ref()
+			.and_then(|data| data.dm_spam_detected_at.clone())
+			.filter(|stamp| !stamp.is_empty()),
 	};
 	if !settings.valid() {
 		return Err(DecodeError);
@@ -195,6 +244,39 @@ pub fn encode_edit(edit: &Edit, latest: &Settings) -> Result<(Value, Value), Dec
 	if let Some(traits) = &edit.traits {
 		profile.insert("traits".into(), Value::Array(traits.iter().enumerate().map(|(position, value)| json!({"label":value.label,"emoji_name":value.emoji,"emoji_id":null,"emoji_animated":false,"position":position})).collect()));
 	}
+	if let Some(tag) = &edit.tag {
+		match tag {
+			Some(tag) => {
+				profile.insert("tag".into(), json!(tag));
+			}
+			None => {
+				profile.insert("tag".into(), Value::Null);
+			}
+		}
+	}
+	if let Some(badge) = edit.tag_badge {
+		profile.insert("badge".into(), json!(badge));
+	}
+	if let Some(color) = &edit.tag_badge_color_primary {
+		match color {
+			Some(color) => {
+				profile.insert("badge_color_primary".into(), json!(color));
+			}
+			None => {
+				profile.insert("badge_color_primary".into(), Value::Null);
+			}
+		}
+	}
+	if let Some(color) = &edit.tag_badge_color_secondary {
+		match color {
+			Some(color) => {
+				profile.insert("badge_color_secondary".into(), json!(color));
+			}
+			None => {
+				profile.insert("badge_color_secondary".into(), Value::Null);
+			}
+		}
+	}
 	insert_id(&mut guild, "system_channel_id", &edit.system_channel_id);
 	insert_id(&mut guild, "afk_channel_id", &edit.afk_channel_id);
 	if let Some(value) = edit.system_channel_flags {
@@ -228,21 +310,64 @@ pub fn encode_edit(edit: &Edit, latest: &Settings) -> Result<(Value, Value), Dec
 	if let Some(value) = edit.premium_progress_bar_enabled {
 		guild.insert("premium_progress_bar_enabled".into(), json!(value));
 	}
-	if let Some(value) = edit.activity_feed {
-		let mut features: Vec<&str> = latest
-			.features
-			.iter()
-			.map(String::as_str)
-			.filter(|value| *value != ACTIVITY_ENABLED && *value != ACTIVITY_DISABLED)
-			.collect();
-		features.push(if value {
-			ACTIVITY_ENABLED
-		} else {
-			ACTIVITY_DISABLED
-		});
+	insert_id(
+		&mut guild,
+		"safety_alerts_channel_id",
+		&edit.safety_alerts_channel_id,
+	);
+	// `features` replaces the whole set server-side, so every toggle is applied to the
+	// latest list and the result sent back in one body.
+	let toggles: [(Option<bool>, &str); 3] = [
+		(edit.invites_paused, INVITES_DISABLED),
+		(edit.raid_alerts_disabled, RAID_ALERTS_DISABLED),
+		(edit.discoverable, DISCOVERABLE),
+	];
+	if edit.activity_feed.is_some() || toggles.iter().any(|(value, _)| value.is_some()) {
+		let mut features: Vec<String> = latest.features.clone();
+		if let Some(value) = edit.activity_feed {
+			features.retain(|known| known != ACTIVITY_ENABLED && known != ACTIVITY_DISABLED);
+			features.push(
+				if value {
+					ACTIVITY_ENABLED
+				} else {
+					ACTIVITY_DISABLED
+				}
+				.to_owned(),
+			);
+		}
+		for (value, feature) in toggles {
+			let Some(enabled) = value else {
+				continue;
+			};
+			features.retain(|known| known != feature);
+			if enabled {
+				features.push(feature.to_owned());
+			}
+		}
 		guild.insert("features".into(), json!(features));
 	}
 	Ok((Value::Object(profile), Value::Object(guild)))
+}
+
+/// PUT body for the timed incident pauses; `None` when neither pause is being changed.
+pub fn incident_actions_body(edit: &Edit) -> Option<Value> {
+	if edit.invites_disabled_until.is_none() && edit.dms_disabled_until.is_none() {
+		return None;
+	}
+	let mut body = Map::new();
+	if let Some(until) = &edit.invites_disabled_until {
+		body.insert(
+			"invites_disabled_until".into(),
+			until.as_ref().map_or(Value::Null, |stamp| json!(stamp)),
+		);
+	}
+	if let Some(until) = &edit.dms_disabled_until {
+		body.insert(
+			"dms_disabled_until".into(),
+			until.as_ref().map_or(Value::Null, |stamp| json!(stamp)),
+		);
+	}
+	Some(Value::Object(body))
 }
 fn insert_id(body: &mut Map<String, Value>, key: &str, patch: &Patch<Id>) {
 	match patch {

@@ -23,6 +23,36 @@ pub fn icon_data_uri(png: &[u8]) -> Option<String> {
 	})
 }
 
+/// Wide banner PNGs for per-server member profiles: up to 2048x1024 and 768 KiB.
+pub const MAX_BANNER_PNG_BYTES: usize = 768 * 1024;
+
+fn valid_banner_png(png: &[u8]) -> bool {
+	png.len() >= 33
+		&& png.len() <= MAX_BANNER_PNG_BYTES
+		&& png.starts_with(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR")
+		&& (1..=2048).contains(&u32::from_be_bytes(png[16..20].try_into().unwrap()))
+		&& (1..=1024).contains(&u32::from_be_bytes(png[20..24].try_into().unwrap()))
+}
+
+pub fn banner_data_uri(png: &[u8]) -> Option<String> {
+	valid_banner_png(png).then(|| {
+		let mut uri = format!("data:image/png;base64,{}", STANDARD.encode(png));
+		uri.shrink_to_fit();
+		uri
+	})
+}
+
+pub fn valid_banner_data_uri(uri: &str) -> bool {
+	uri.len() <= 22 + 4 * MAX_BANNER_PNG_BYTES.div_ceil(3)
+		&& uri
+			.strip_prefix("data:image/png;base64,")
+			.is_some_and(|data| {
+				STANDARD
+					.decode(data)
+					.is_ok_and(|png| valid_banner_png(&png))
+			})
+}
+
 pub fn valid_icon_data_uri(uri: &str) -> bool {
 	uri.len() <= MAX_ICON_DATA_URI
 		&& uri

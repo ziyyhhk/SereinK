@@ -42,6 +42,8 @@ pub struct Stickers {
 pub struct Member {
 	pub user: User,
 	pub nick: Option<String>,
+	pub avatar: Option<String>,
+	pub banner: Option<String>,
 	pub roles: Vec<Id>,
 	pub joined_at: Option<i128>,
 	pub join_source: Option<u8>,
@@ -202,6 +204,28 @@ pub enum Action {
 	DeleteSticker {
 		id: Id,
 	},
+	LoadScheduledEvents,
+	CreateScheduledEvent {
+		event: crate::scheduled_events::NewEvent,
+	},
+	EditScheduledEvent {
+		event: Id,
+		edit: crate::scheduled_events::Edit,
+	},
+	DeleteScheduledEvent {
+		event: Id,
+	},
+	LoadSounds,
+	CreateSound {
+		sound: crate::soundboard::NewSound,
+	},
+	EditSound {
+		sound: Id,
+		edit: crate::soundboard::Edit,
+	},
+	DeleteSound {
+		sound: Id,
+	},
 	LoadMembers(Query),
 	/// Loads one ban page; `after` is the last loaded user ID.
 	LoadBans {
@@ -218,6 +242,14 @@ pub enum Action {
 	SetNickname {
 		user: Id,
 		nick: String,
+	},
+	/// Edits the current user's guild member profile; outer `None` leaves a field
+	/// untouched and inner `None` clears it.
+	EditOwnGuildMember {
+		nick: Option<Option<String>>,
+		avatar: Option<Option<String>>,
+		banner: Option<Option<String>>,
+		bio: Option<Option<String>>,
 	},
 	Kick {
 		user: Id,
@@ -256,6 +288,8 @@ impl Action {
 			Self::AuditLog(_)
 				| Self::LoadEmojis
 				| Self::LoadStickers
+				| Self::LoadScheduledEvents
+				| Self::LoadSounds
 				| Self::LoadMembers(_)
 				| Self::LoadBans { .. }
 				| Self::Prune { execute: false, .. }
@@ -344,6 +378,13 @@ impl Action {
 					&& valid_sticker_fields(name, description, tags)
 			}
 			Self::DeleteSticker { id } => id.0 != 0,
+			Self::LoadScheduledEvents | Self::LoadSounds => true,
+			Self::CreateScheduledEvent { event } => event.valid(),
+			Self::EditScheduledEvent { event, edit } => event.0 != 0 && edit.valid(),
+			Self::DeleteScheduledEvent { event } => event.0 != 0,
+			Self::CreateSound { sound } => sound.valid(),
+			Self::EditSound { sound, edit } => sound.0 != 0 && edit.valid(),
+			Self::DeleteSound { sound } => sound.0 != 0,
 			Self::LoadMembers(query) => query.valid(),
 			Self::LoadBans { after } => after.is_none_or(|id| id.0 != 0),
 			Self::Unban { user } => user.0 != 0,
@@ -353,6 +394,29 @@ impl Action {
 					&& nick.capacity() <= 128
 					&& nick.chars().count() <= 32
 					&& !nick.chars().any(char::is_control)
+			}
+			Self::EditOwnGuildMember {
+				nick,
+				avatar,
+				banner,
+				bio,
+			} => {
+				nick.as_ref().is_none_or(|nick| {
+					nick.as_ref().is_none_or(|nick| {
+						nick.capacity() <= 128
+							&& nick.chars().count() <= 32
+							&& !nick.chars().any(char::is_control)
+					})
+				}) && avatar
+					.as_ref()
+					.is_none_or(|avatar| avatar.as_deref().is_none_or(crate::valid_avatar_uri))
+					&& banner
+						.as_ref()
+						.is_none_or(|banner| banner.as_deref().is_none_or(valid_banner_uri))
+					&& bio.as_ref().is_none_or(|bio| {
+						bio.as_ref()
+							.is_none_or(|bio| bio.capacity() <= 760 && bio.chars().count() <= 190)
+					})
 			}
 			Self::Kick { user } => user.0 != 0,
 			Self::Ban {
@@ -377,6 +441,8 @@ pub enum Result {
 	Roles(crate::server_roles::Result),
 	Emojis(Emojis),
 	Stickers(Stickers),
+	ScheduledEvents(Vec<crate::scheduled_events::Event>),
+	Sounds(Vec<crate::soundboard::Sound>),
 	Members(Members),
 	Member(Member),
 	Bans(Bans),
@@ -386,6 +452,17 @@ pub enum Result {
 	Kicked(Id),
 	Pruned(Option<u64>),
 	ChannelList(bool),
+}
+fn valid_banner_uri(uri: &str) -> bool {
+	uri.len() <= 1_500_000
+		&& uri
+			.strip_prefix("data:image/png;base64,")
+			.is_some_and(|data| {
+				!data.is_empty()
+					&& data
+						.bytes()
+						.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='))
+			})
 }
 pub fn valid_emoji_name(name: &str) -> bool {
 	(2..=32).contains(&name.len())
@@ -406,6 +483,8 @@ impl Member {
 		size_of::<Self>()
 			+ self.user.heap_bytes()
 			+ self.nick.as_ref().map_or(0, String::capacity)
+			+ self.avatar.as_ref().map_or(0, String::capacity)
+			+ self.banner.as_ref().map_or(0, String::capacity)
 			+ self.roles.capacity() * size_of::<Id>()
 			+ self.invite_code.as_ref().map_or(0, String::capacity)
 	}
@@ -415,6 +494,8 @@ impl Member {
 			&& self.roles.len() <= permissions::MAX_MEMBER_ROLES
 			&& self.roles.iter().all(|id| id.0 != 0)
 			&& self.nick.as_ref().is_none_or(|nick| nick.len() <= 128)
+			&& self.avatar.as_deref().is_none_or(crate::valid_avatar_hash)
+			&& self.banner.as_deref().is_none_or(crate::valid_avatar_hash)
 			&& self
 				.invite_code
 				.as_ref()
@@ -455,6 +536,14 @@ impl Result {
 									+ row.uploader.as_ref().map_or(0, User::heap_bytes)
 							})
 							.sum::<usize>()
+				}
+				Self::ScheduledEvents(items) => {
+					items.capacity() * size_of::<crate::scheduled_events::Event>()
+						+ items.iter().map(|row| row.heap_bytes()).sum::<usize>()
+				}
+				Self::Sounds(items) => {
+					items.capacity() * size_of::<crate::soundboard::Sound>()
+						+ items.iter().map(|row| row.heap_bytes()).sum::<usize>()
 				}
 				Self::Members(page) => page.bytes(),
 				Self::Member(member) => member.bytes(),
@@ -509,6 +598,11 @@ impl Result {
 									.is_none_or(|user| user.id.0 != 0 && user.heap_bytes() <= 1024)
 						})
 				}
+				Self::ScheduledEvents(items) => {
+					items.len() <= crate::scheduled_events::MAX_EVENTS
+						&& items.iter().all(|row| row.valid())
+				}
+				Self::Sounds(items) => items.len() <= 512 && items.iter().all(|row| row.valid()),
 				Self::Members(page) => page.valid(),
 				Self::Member(member) => member.valid(),
 				Self::Bans(page) => page.valid(),
@@ -542,5 +636,67 @@ impl Members {
 				.all(|role| role.role.id.0 != 0 && role.role.name.len() <= 400)
 			&& self.features.len() <= 256
 			&& self.features.iter().all(|value| value.len() <= 128)
+	}
+}
+
+#[cfg(test)]
+mod edit_own_member_tests {
+	use super::*;
+
+	fn edit() -> Action {
+		Action::EditOwnGuildMember {
+			nick: Some(Some("🦀".repeat(32))),
+			avatar: Some(Some("data:image/png;base64,iVBORw0KGgo=".into())),
+			banner: Some(Some("data:image/png;base64,iVBORw0KGgo=".into())),
+			bio: Some(Some("🦀".repeat(190))),
+		}
+	}
+
+	#[test]
+	fn edit_own_guild_member_bounds_nick_bio_and_image_uris() {
+		assert!(edit().valid());
+		assert!(
+			Action::EditOwnGuildMember {
+				nick: Some(None),
+				avatar: Some(None),
+				banner: Some(None),
+				bio: Some(None),
+			}
+			.valid()
+		);
+		assert!(
+			Action::EditOwnGuildMember {
+				nick: None,
+				avatar: None,
+				banner: None,
+				bio: None,
+			}
+			.valid()
+		);
+
+		// The cases below mutate one field at a time from a valid baseline.
+		let mut action = edit();
+		if let Action::EditOwnGuildMember { nick, .. } = &mut action {
+			*nick = Some(Some("bad\u{0}nick".into()));
+		}
+		assert!(!action.valid());
+
+		let mut action = edit();
+		if let Action::EditOwnGuildMember { bio, .. } = &mut action {
+			*bio = Some(Some("x".repeat(191)));
+		}
+		assert!(!action.valid());
+
+		let mut action = edit();
+		if let Action::EditOwnGuildMember { avatar, .. } = &mut action {
+			*avatar = Some(Some("data:image/jpeg;base64,/9j/".into()));
+		}
+		assert!(!action.valid());
+
+		let mut action = edit();
+		if let Action::EditOwnGuildMember { banner, .. } = &mut action {
+			*banner = Some(Some("data:image/jpeg;base64,/9j/".into()));
+		}
+		assert!(!action.valid());
 	}
 }

@@ -6,6 +6,18 @@ pub const MAX_ICON_DATA_URI: usize = 22 + 4 * (256_usize * 1024).div_ceil(3);
 pub const SYSTEM_MESSAGE_MASK: u64 = 0b1111;
 pub const ACTIVITY_ENABLED: &str = "ACTIVITY_FEED_ENABLED_BY_USER";
 pub const ACTIVITY_DISABLED: &str = "ACTIVITY_FEED_DISABLED_BY_USER";
+/// Guild feature set while invites are paused indefinitely (Safety Setup toggle).
+pub const INVITES_DISABLED: &str = "INVITES_DISABLED";
+/// Guild feature set while join-raid alerts are off.
+pub const RAID_ALERTS_DISABLED: &str = "RAID_ALERTS_DISABLED";
+/// Guild feature set while the server is listed in Discord's public directory.
+pub const DISCOVERABLE: &str = "DISCOVERABLE";
+/// Guild feature unlocking server tags (assigned through the profile endpoint).
+pub const GUILD_TAGS: &str = "GUILD_TAGS";
+/// Highest badge index the profile endpoint accepts for a server tag.
+pub const MAX_TAG_BADGE: u8 = 30;
+/// Longest safety/incident ISO-8601 timestamp this client stores.
+pub const MAX_INCIDENT_STAMP: usize = 64;
 /// Community servers must keep a verification level of at least low and scan every member.
 pub const COMMUNITY: &str = "COMMUNITY";
 /// Highest documented guild verification level ("very high": verified phone).
@@ -154,7 +166,17 @@ pub struct Settings {
 	/// Server tag assigned by Discord; absent when this server has none or the profile
 	/// endpoint does not expose it.
 	pub tag: Option<String>,
+	pub tag_badge: Option<u8>,
+	pub tag_badge_color_primary: Option<String>,
+	pub tag_badge_color_secondary: Option<String>,
 	pub onboarding: Option<Onboarding>,
+	/// Channel receiving safety alerts (Community servers); editable by managers.
+	pub safety_alerts_channel_id: Option<Id>,
+	/// Timed incident pauses from `incidents_data` on the guild object (ISO-8601).
+	pub invites_disabled_until: Option<String>,
+	pub dms_disabled_until: Option<String>,
+	pub raid_detected_at: Option<String>,
+	pub dm_spam_detected_at: Option<String>,
 }
 impl Default for Settings {
 	fn default() -> Self {
@@ -185,7 +207,15 @@ impl Default for Settings {
 			preferred_locale: "en-US".into(),
 			nsfw_level: 0,
 			tag: None,
+			tag_badge: None,
+			tag_badge_color_primary: None,
+			tag_badge_color_secondary: None,
 			onboarding: None,
+			safety_alerts_channel_id: None,
+			invites_disabled_until: None,
+			dms_disabled_until: None,
+			raid_detected_at: None,
+			dm_spam_detected_at: None,
 		}
 	}
 }
@@ -200,7 +230,25 @@ impl Settings {
 			+ self.vanity_url_code.as_ref().map_or(0, String::capacity)
 			+ self.preferred_locale.capacity()
 			+ self.tag.as_ref().map_or(0, String::capacity)
+			+ self
+				.tag_badge_color_primary
+				.as_ref()
+				.map_or(0, String::capacity)
+			+ self
+				.tag_badge_color_secondary
+				.as_ref()
+				.map_or(0, String::capacity)
 			+ self.onboarding.as_ref().map_or(0, Onboarding::bytes)
+			+ self
+				.invites_disabled_until
+				.as_ref()
+				.map_or(0, String::capacity)
+			+ self.dms_disabled_until.as_ref().map_or(0, String::capacity)
+			+ self.raid_detected_at.as_ref().map_or(0, String::capacity)
+			+ self
+				.dm_spam_detected_at
+				.as_ref()
+				.map_or(0, String::capacity)
 	}
 	pub fn community(&self) -> bool {
 		self.features.iter().any(|feature| feature == COMMUNITY)
@@ -235,6 +283,32 @@ impl Settings {
 				.tag
 				.as_ref()
 				.is_none_or(|tag| !tag.is_empty() && text(tag, 32, false))
+			&& self.tag_badge.is_none_or(|badge| badge <= MAX_TAG_BADGE)
+			&& self
+				.tag_badge_color_primary
+				.as_ref()
+				.is_none_or(|color| valid_hex_color(color))
+			&& self
+				.tag_badge_color_secondary
+				.as_ref()
+				.is_none_or(|color| valid_hex_color(color))
+			&& self.safety_alerts_channel_id.is_none_or(|id| id.0 != 0)
+			&& self
+				.invites_disabled_until
+				.as_ref()
+				.is_none_or(|stamp| valid_stamp(stamp))
+			&& self
+				.dms_disabled_until
+				.as_ref()
+				.is_none_or(|stamp| valid_stamp(stamp))
+			&& self
+				.raid_detected_at
+				.as_ref()
+				.is_none_or(|stamp| valid_stamp(stamp))
+			&& self
+				.dm_spam_detected_at
+				.as_ref()
+				.is_none_or(|stamp| valid_stamp(stamp))
 			&& self.onboarding.as_ref().is_none_or(Onboarding::valid)
 			&& self.system_channel_id.is_none_or(|id| id.0 != 0)
 			&& self.afk_channel_id.is_none_or(|id| id.0 != 0)
@@ -269,6 +343,22 @@ pub struct Edit {
 	pub preferred_locale: Option<String>,
 	pub premium_progress_bar_enabled: Option<bool>,
 	pub onboarding: Option<Onboarding>,
+	pub safety_alerts_channel_id: Patch<Id>,
+	/// Desired `INVITES_DISABLED` feature state (indefinite invite pause).
+	pub invites_paused: Option<bool>,
+	/// Desired `RAID_ALERTS_DISABLED` feature state.
+	pub raid_alerts_disabled: Option<bool>,
+	/// Desired `DISCOVERABLE` feature state (public directory listing).
+	pub discoverable: Option<bool>,
+	/// Timed incident pauses: outer `None` untouched, inner `None` cancels.
+	pub invites_disabled_until: Option<Option<String>>,
+	pub dms_disabled_until: Option<Option<String>>,
+	/// Claimed vanity code (non-empty); sent to the dedicated vanity route.
+	pub vanity_url_code: Option<String>,
+	pub tag: Option<Option<String>>,
+	pub tag_badge: Option<u8>,
+	pub tag_badge_color_primary: Option<Option<String>>,
+	pub tag_badge_color_secondary: Option<Option<String>>,
 }
 impl Edit {
 	pub fn between(before: &Settings, after: &Settings) -> Self {
@@ -316,6 +406,34 @@ impl Edit {
 			} else {
 				None
 			},
+			safety_alerts_channel_id: changed_id(
+				before.safety_alerts_channel_id,
+				after.safety_alerts_channel_id,
+			),
+			invites_paused: feature_toggle(before, after, INVITES_DISABLED),
+			raid_alerts_disabled: feature_toggle(before, after, RAID_ALERTS_DISABLED),
+			discoverable: feature_toggle(before, after, DISCOVERABLE),
+			invites_disabled_until: changed_stamp(
+				&before.invites_disabled_until,
+				&after.invites_disabled_until,
+			),
+			dms_disabled_until: changed_stamp(
+				&before.dms_disabled_until,
+				&after.dms_disabled_until,
+			),
+			vanity_url_code: (before.vanity_url_code != after.vanity_url_code)
+				.then(|| after.vanity_url_code.clone())
+				.flatten(),
+			tag: (before.tag != after.tag).then(|| after.tag.clone()),
+			tag_badge: (before.tag_badge != after.tag_badge)
+				.then_some(after.tag_badge)
+				.flatten(),
+			tag_badge_color_primary: (before.tag_badge_color_primary
+				!= after.tag_badge_color_primary)
+				.then(|| after.tag_badge_color_primary.clone()),
+			tag_badge_color_secondary: (before.tag_badge_color_secondary
+				!= after.tag_badge_color_secondary)
+				.then(|| after.tag_badge_color_secondary.clone()),
 		}
 	}
 	pub fn is_empty(&self) -> bool {
@@ -349,6 +467,31 @@ impl Edit {
 				.as_ref()
 				.is_none_or(|value| valid_locale(value))
 			&& self.onboarding.as_ref().is_none_or(Onboarding::valid)
+			&& !matches!(self.safety_alerts_channel_id, Patch::Value(Id(0)))
+			&& self
+				.invites_disabled_until
+				.as_ref()
+				.is_none_or(|stamp| stamp.as_ref().is_none_or(|value| valid_stamp(value)))
+			&& self
+				.dms_disabled_until
+				.as_ref()
+				.is_none_or(|stamp| stamp.as_ref().is_none_or(|value| valid_stamp(value)))
+			&& self.vanity_url_code.as_ref().is_none_or(|code| {
+				!code.is_empty()
+					&& code.len() <= 32
+					&& code.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+			}) && self.tag.as_ref().is_none_or(|tag| {
+			tag.as_ref()
+				.is_none_or(|value| !value.is_empty() && text(value, 4, false))
+		}) && self.tag_badge.is_none_or(|badge| badge <= MAX_TAG_BADGE)
+			&& self
+				.tag_badge_color_primary
+				.as_ref()
+				.is_none_or(|color| color.as_ref().is_none_or(|value| valid_hex_color(value)))
+			&& self
+				.tag_badge_color_secondary
+				.as_ref()
+				.is_none_or(|color| color.as_ref().is_none_or(|value| valid_hex_color(value)))
 			&& !matches!(self.system_channel_id, Patch::Value(Id(0)))
 			&& !matches!(self.afk_channel_id, Patch::Value(Id(0)))
 			&& match &self.icon {
@@ -429,6 +572,40 @@ impl Edit {
 		if let Some(value) = &self.onboarding {
 			settings.onboarding = Some(value.clone());
 		}
+		apply_id(
+			&self.safety_alerts_channel_id,
+			&mut settings.safety_alerts_channel_id,
+		);
+		if let Some(value) = self.invites_paused {
+			set_feature(&mut settings.features, INVITES_DISABLED, value);
+		}
+		if let Some(value) = self.raid_alerts_disabled {
+			set_feature(&mut settings.features, RAID_ALERTS_DISABLED, value);
+		}
+		if let Some(value) = self.discoverable {
+			set_feature(&mut settings.features, DISCOVERABLE, value);
+		}
+		if let Some(value) = &self.invites_disabled_until {
+			settings.invites_disabled_until.clone_from(value);
+		}
+		if let Some(value) = &self.dms_disabled_until {
+			settings.dms_disabled_until.clone_from(value);
+		}
+		if let Some(value) = &self.vanity_url_code {
+			settings.vanity_url_code = Some(value.clone());
+		}
+		if let Some(value) = &self.tag {
+			settings.tag.clone_from(value);
+		}
+		if let Some(value) = self.tag_badge {
+			settings.tag_badge = Some(value);
+		}
+		if let Some(value) = &self.tag_badge_color_primary {
+			settings.tag_badge_color_primary.clone_from(value);
+		}
+		if let Some(value) = &self.tag_badge_color_secondary {
+			settings.tag_badge_color_secondary.clone_from(value);
+		}
 	}
 	/// Community servers reject a verification level of none and partial content scanning.
 	pub fn keeps_community_requirements(&self, latest: &Settings) -> bool {
@@ -438,6 +615,34 @@ impl Edit {
 					.explicit_content_filter
 					.is_none_or(|value| value == MAX_CONTENT_FILTER)
 	}
+}
+/// Desired feature state when `after` differs from `before` on this one feature.
+fn feature_toggle(before: &Settings, after: &Settings, feature: &str) -> Option<bool> {
+	let had = before.features.iter().any(|known| known == feature);
+	let has = after.features.iter().any(|known| known == feature);
+	(had != has).then_some(has)
+}
+fn changed_stamp(before: &Option<String>, after: &Option<String>) -> Option<Option<String>> {
+	if before == after {
+		None
+	} else {
+		Some(after.clone())
+	}
+}
+fn set_feature(features: &mut Vec<String>, feature: &str, enabled: bool) {
+	features.retain(|known| known != feature);
+	if enabled {
+		features.push(feature.to_owned());
+	}
+}
+fn valid_stamp(value: &str) -> bool {
+	!value.is_empty() && value.len() <= MAX_INCIDENT_STAMP && text(value, MAX_INCIDENT_STAMP, false)
+}
+fn valid_hex_color(value: &str) -> bool {
+	let digits = value.strip_prefix('#').unwrap_or(value);
+	(digits.len() == 6 || digits.len() == 3)
+		&& digits.bytes().all(|b| b.is_ascii_hexdigit())
+		&& text(value, 7, false)
 }
 fn changed_id(before: Option<Id>, after: Option<Id>) -> Patch<Id> {
 	if before == after {

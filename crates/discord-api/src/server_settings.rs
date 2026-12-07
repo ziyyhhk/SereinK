@@ -150,6 +150,49 @@ impl DiscordApi {
 					failure
 				}
 			})?;
+			written = true;
+		}
+		if let Some(body) = wire::incident_actions_body(edit) {
+			self.request_limited(
+				Method::PUT,
+				&format!("/guilds/{guild}/incident-actions"),
+				Some(body),
+				MAX_SETTINGS_WIRE,
+			)
+			.await
+			.map_err(|failure| {
+				if failure.ends_session() {
+					failure
+				} else if written {
+					Failure::ProtocolAt(
+						"Some settings may have saved; review the refreshed server before retrying",
+					)
+				} else {
+					failure
+				}
+			})?;
+			written = true;
+		}
+		if let Some(code) = &edit.vanity_url_code {
+			self.request_limited(
+				Method::PATCH,
+				&format!("/guilds/{guild}/vanity-url"),
+				Some(serde_json::json!({ "code": code })),
+				MAX_SETTINGS_WIRE,
+			)
+			.await
+			.map_err(|failure| {
+				if failure.ends_session() {
+					failure
+				} else if written {
+					Failure::ProtocolAt(
+						"Some settings may have saved; review the refreshed server before retrying",
+					)
+				} else {
+					failure
+				}
+			})?;
+			written = true;
 		}
 		let saved = self.load_server_settings(guild).await.map_err(|failure| {
 			if failure.ends_session() {

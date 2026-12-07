@@ -34,6 +34,31 @@ impl GroupIcon {
 		title: &'static str,
 		output_edge: u32,
 	) -> Result<(), &'static str> {
+		self.start_inner(scope, runtime, context, parent, title, output_edge, false)
+	}
+
+	/// Wide banner selection (per-server member profile): no square crop, larger bound.
+	pub fn start_banner(
+		&mut self,
+		scope: Scope,
+		runtime: &tokio::runtime::Handle,
+		context: &egui::Context,
+		parent: Arc<winit::window::Window>,
+		title: &'static str,
+	) -> Result<(), &'static str> {
+		self.start_inner(scope, runtime, context, parent, title, 960, true)
+	}
+
+	fn start_inner(
+		&mut self,
+		scope: Scope,
+		runtime: &tokio::runtime::Handle,
+		context: &egui::Context,
+		parent: Arc<winit::window::Window>,
+		title: &'static str,
+		output_edge: u32,
+		banner: bool,
+	) -> Result<(), &'static str> {
 		if self.choosing.is_some() {
 			return Err("Close the previous image picker first");
 		}
@@ -49,6 +74,8 @@ impl GroupIcon {
 					tokio::task::spawn_blocking(move || {
 						if decode_flag.load(Ordering::Acquire) {
 							Ok(None)
+						} else if banner {
+							read_banner(&path, output_edge).map(Some)
 						} else {
 							read(&path, output_edge).map(Some)
 						}
@@ -130,6 +157,31 @@ fn read(path: &Path, output_edge: u32) -> Result<(String, egui::ColorImage), &'s
 
 fn decode(bytes: &[u8], output_edge: u32) -> Result<(String, egui::ColorImage), &'static str> {
 	decode_image(bytes, output_edge, true)
+}
+
+fn read_banner(path: &Path, output_edge: u32) -> Result<(String, egui::ColorImage), &'static str> {
+	let metadata =
+		std::fs::symlink_metadata(path).map_err(|_| "Could not open the chosen image")?;
+	if !metadata.is_file() || metadata.file_type().is_symlink() {
+		return Err("Choose a regular image file");
+	}
+	if metadata.len() == 0 || metadata.len() > MAX_INPUT as u64 {
+		return Err("Choose an image up to 8 MB");
+	}
+	let file = std::fs::File::open(path).map_err(|_| "Could not open the chosen image")?;
+	let mut bytes = Vec::with_capacity(metadata.len() as usize);
+	file.take(MAX_INPUT as u64 + 1)
+		.read_to_end(&mut bytes)
+		.map_err(|_| "Could not read the chosen image")?;
+	let (png, preview) = decode_png(
+		&bytes,
+		output_edge,
+		false,
+		discord_protocol::group_actions::MAX_BANNER_PNG_BYTES,
+	)?;
+	let uri = discord_protocol::group_actions::banner_data_uri(&png)
+		.ok_or("Prepared banner is too large; choose a simpler image")?;
+	Ok((uri, preview))
 }
 
 pub(crate) fn decode_image(

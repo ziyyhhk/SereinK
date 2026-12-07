@@ -161,6 +161,10 @@ pub fn sticker(bytes: &[u8], guild: Id) -> Result<m::Sticker, DecodeError> {
 struct MemberWire {
 	user: UserDto,
 	nick: Option<String>,
+	#[serde(default)]
+	avatar: Option<String>,
+	#[serde(default)]
+	banner: Option<String>,
 	#[serde(deserialize_with = "crate::permissions::member_roles")]
 	roles: Vec<Id>,
 	joined_at: Option<Timestamp>,
@@ -173,6 +177,8 @@ impl MemberWire {
 		let member = Member {
 			user: self.user.into_model(),
 			nick: self.nick,
+			avatar: self.avatar,
+			banner: self.banner,
 			roles: self.roles,
 			joined_at: self.joined_at.map(|value| value.0 / 1_000_000),
 			join_source: None,
@@ -401,6 +407,22 @@ pub fn valid_emoji_data_uri(value: &str) -> bool {
 		.decode(data)
 		.is_ok_and(|bytes| valid_image(&bytes, animated))
 }
+pub fn valid_banner_data_uri(value: &str) -> bool {
+	let Some(data) = value.strip_prefix("data:image/png;base64,") else {
+		return false;
+	};
+	if data.is_empty() || value.len() > 1_500_000 {
+		return false;
+	}
+	let Ok(bytes) = STANDARD.decode(data) else {
+		return false;
+	};
+	bytes.len() <= 1024 * 1024
+		&& bytes.len() >= 33
+		&& bytes.starts_with(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR")
+		&& (1..=2048).contains(&u32::from_be_bytes(bytes[16..20].try_into().unwrap()))
+		&& (1..=1024).contains(&u32::from_be_bytes(bytes[20..24].try_into().unwrap()))
+}
 pub fn valid_sticker_file(filename: &str, content_type: &str, bytes: &[u8]) -> bool {
 	if bytes.is_empty()
 		|| bytes.len() > m::MAX_STICKER_FILE_BYTES
@@ -595,5 +617,40 @@ mod sticker_tests {
 			"application/json",
 			br#"{"w":320,"h":320,"fr":60,"ip":0,"op":301}"#
 		));
+	}
+}
+
+#[cfg(test)]
+mod banner_tests {
+	use super::*;
+
+	fn png_uri(width: u32, height: u32) -> String {
+		let mut bytes = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+		bytes.extend_from_slice(&width.to_be_bytes());
+		bytes.extend_from_slice(&height.to_be_bytes());
+		bytes.extend_from_slice(&[8, 6, 0, 0, 0]);
+		bytes.extend_from_slice(&[0; 4]);
+		bytes.extend_from_slice(b"\0\0\0\0IEND\0\0\0\0");
+		format!("data:image/png;base64,{}", STANDARD.encode(bytes))
+	}
+
+	#[test]
+	fn banner_data_uri_requires_png_signature_dimension_and_size_bounds() {
+		assert!(valid_banner_data_uri(&png_uri(2048, 1024)));
+		assert!(valid_banner_data_uri(&png_uri(1, 1)));
+		assert!(!valid_banner_data_uri(&png_uri(2049, 1024)));
+		assert!(!valid_banner_data_uri(&png_uri(2048, 1025)));
+		assert!(!valid_banner_data_uri(&png_uri(0, 1024)));
+		assert!(!valid_banner_data_uri("data:image/jpeg;base64,/9j/"));
+		assert!(!valid_banner_data_uri("data:image/png;base64,not*base64"));
+		assert!(!valid_banner_data_uri("data:image/png;base64,"));
+		let mut oversized = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+		oversized.extend_from_slice(&1u32.to_be_bytes());
+		oversized.extend_from_slice(&1u32.to_be_bytes());
+		oversized.resize(1024 * 1024 + 1, 0);
+		assert!(!valid_banner_data_uri(&format!(
+			"data:image/png;base64,{}",
+			STANDARD.encode(oversized)
+		)));
 	}
 }

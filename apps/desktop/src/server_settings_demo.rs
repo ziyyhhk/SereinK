@@ -238,6 +238,41 @@ pub fn execute_admin(
 			}
 			Outcome::Stickers(page)
 		}
+		Action::LoadScheduledEvents
+		| Action::EditScheduledEvent { .. }
+		| Action::DeleteScheduledEvent { .. } => Outcome::ScheduledEvents(Vec::new()),
+		Action::CreateScheduledEvent { event } => {
+			Outcome::ScheduledEvents(vec![model::scheduled_events::Event {
+				id: Id(9000 + request),
+				guild,
+				channel_id: event.channel_id,
+				creator_id: Some(owner.id),
+				name: event.name,
+				description: event.description,
+				start_time: event.start_time,
+				end_time: event.end_time,
+				privacy_level: model::scheduled_events::GUILD_ONLY,
+				status: model::scheduled_events::SCHEDULED,
+				entity_type: event.entity_type,
+				entity_id: None,
+				location: event.location,
+				image: event.image,
+				user_count: None,
+			}])
+		}
+		Action::LoadSounds | Action::EditSound { .. } | Action::DeleteSound { .. } => {
+			Outcome::Sounds(Vec::new())
+		}
+		Action::CreateSound { sound } => Outcome::Sounds(vec![model::soundboard::Sound {
+			id: Id(9000 + request),
+			guild,
+			name: sound.name,
+			emoji_id: sound.emoji_id,
+			emoji_name: sound.emoji_name,
+			volume: sound.volume.unwrap_or(1.0),
+			available: true,
+			user: Some(owner.clone()),
+		}]),
 		Action::LoadMembers(query) => {
 			let mut page = {
 				let roles: Vec<_> = state
@@ -277,6 +312,8 @@ pub fn execute_admin(
 					Member {
 						user,
 						nick: None,
+						avatar: None,
+						banner: None,
 						roles: roles
 							.iter()
 							.filter(|role| role.role.id != guild)
@@ -332,6 +369,68 @@ pub fn execute_admin(
 			}
 			Outcome::Members(page)
 		}
+		Action::EditOwnGuildMember {
+			nick,
+			avatar,
+			banner,
+			..
+		} => {
+			let mut member = state
+				.server_admin
+				.members
+				.as_ref()
+				.and_then(|page| page.items.iter().find(|row| row.user.id == owner.id))
+				.cloned()
+				.or_else(|| {
+					state
+						.members
+						.as_ref()?
+						.slots
+						.iter()
+						.flatten()
+						.find_map(|slot| match slot {
+							model::MemberSlot::Person(row) if row.user.id == owner.id => {
+								Some(Member {
+									user: row.user.clone(),
+									nick: row.nick.clone(),
+									avatar: None,
+									banner: None,
+									roles: row.roles.clone(),
+									joined_at: None,
+									join_source: None,
+									invite_code: None,
+									flags: None,
+									unusual_dm_until: None,
+									timeout_until: None,
+								})
+							}
+							_ => None,
+						})
+				})
+				.unwrap_or_else(|| Member {
+					user: owner.clone(),
+					nick: None,
+					avatar: None,
+					banner: None,
+					roles: Vec::new(),
+					joined_at: None,
+					join_source: None,
+					invite_code: None,
+					flags: None,
+					unusual_dm_until: None,
+					timeout_until: None,
+				});
+			if let Some(value) = nick {
+				member.nick = value;
+			}
+			if let Some(value) = avatar {
+				member.avatar = value.map(|_| "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into());
+			}
+			if let Some(value) = banner {
+				member.banner = value.map(|_| "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".into());
+			}
+			Outcome::Member(member)
+		}
 		Action::SetRole { user, .. }
 		| Action::SetNickname { user, .. }
 		| Action::Timeout { user, .. } => {
@@ -353,6 +452,8 @@ pub fn execute_admin(
 							model::MemberSlot::Person(row) if row.user.id == user => Some(Member {
 								user: row.user.clone(),
 								nick: row.nick.clone(),
+								avatar: None,
+								banner: None,
 								roles: row.roles.clone(),
 								joined_at: None,
 								join_source: None,

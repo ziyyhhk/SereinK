@@ -339,6 +339,7 @@ pub struct MessagingUi {
 	server_icon_sequence: u64,
 	server_emoji_sequence: u64,
 	server_sticker_sequence: u64,
+	server_sound_sequence: u64,
 	server_role_icon_sequence: u64,
 	switcher: switcher::Switcher,
 	focus_switched_composer: bool,
@@ -900,6 +901,18 @@ impl MessagingUi {
 		if let Err(error) = self.settings.editor.accept_avatar(ctx, request, result) {
 			self.toasts.push(design::Level::Error, error);
 		}
+	}
+	/// Pending per-server profile image selection: (generation, guild, sequence, banner).
+	pub fn take_guild_profile_image_request(&mut self) -> Option<(u64, Id, u64, bool)> {
+		self.server_menu.take_profile_image_request()
+	}
+	pub fn accept_guild_profile_image(
+		&mut self,
+		ctx: &egui::Context,
+		request: (u64, Id, u64, bool),
+		result: Result<Option<(String, egui::ColorImage)>, &'static str>,
+	) {
+		self.server_menu.accept_profile_image(ctx, request, result);
 	}
 	pub fn take_group_icon_request(&mut self) -> Option<(u64, Id, u64)> {
 		self.group_menu.icon_request.take()

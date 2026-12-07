@@ -28,6 +28,7 @@ pub mod proxy;
 #[cfg(test)]
 mod proxy_tests;
 pub mod rpc;
+mod scheduled_events;
 mod server_actions;
 mod server_admin;
 mod server_audit_log;
@@ -35,6 +36,7 @@ mod server_integrations;
 mod server_invites;
 mod server_roles;
 mod server_settings;
+mod soundboard;
 pub mod spotify;
 pub mod upload;
 mod user_actions;

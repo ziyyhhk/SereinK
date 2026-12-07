@@ -202,6 +202,15 @@ pub(super) struct Editor {
 	integrations: crate::server_integrations::IntegrationsUi,
 	audit_log: crate::server_audit_log::AuditLogUi,
 	bans: crate::server_admin::BansUi,
+	// Soundboard create/edit state.
+	sound_name: String,
+	sound_data: Option<String>,
+	sound_request: u64,
+	sound_requested: bool,
+	sound_submitted: bool,
+	sound_error: Option<&'static str>,
+	sound_delete_confirm: Option<Id>,
+	sound_editing: Option<(Id, String, f32, String)>,
 }
 
 impl MessagingUi {
@@ -331,6 +340,40 @@ impl MessagingUi {
 			&& self.server_settings.stickers.request == scope.2
 		{
 			self.server_settings.stickers.accept(ctx, result);
+		}
+	}
+	pub fn take_sound_request(&mut self) -> Option<(u64, Id, u64)> {
+		let (generation, guild) = self.server_settings.scope?;
+		if !self.server_settings.sound_requested {
+			return None;
+		}
+		self.server_settings.sound_requested = false;
+		self.server_sound_sequence = self.server_sound_sequence.wrapping_add(1);
+		self.server_settings.sound_request = self.server_sound_sequence;
+		Some((generation, guild, self.server_sound_sequence))
+	}
+	pub fn accept_sound(
+		&mut self,
+		ctx: &egui::Context,
+		scope: (u64, Id, u64),
+		result: Result<Option<(String, String)>, &'static str>,
+	) {
+		let _ = ctx;
+		if self.server_settings.scope != Some((scope.0, scope.1))
+			|| self.server_settings.sound_request != scope.2
+		{
+			return;
+		}
+		match result {
+			Ok(Some((name, uri))) => {
+				if self.server_settings.sound_name.is_empty() {
+					self.server_settings.sound_name = name;
+				}
+				self.server_settings.sound_data = Some(uri);
+				self.server_settings.sound_error = None;
+			}
+			Ok(None) => {}
+			Err(error) => self.server_settings.sound_error = Some(error),
 		}
 	}
 	pub fn queue_server_emoji_drop(&mut self, paths: Vec<std::path::PathBuf>) {
@@ -1042,7 +1085,7 @@ impl Editor {
 				return;
 			}
 			Page::Soundboard => {
-				self.soundboard(ui);
+				self.soundboard(ui, state, guild, commands);
 				return;
 			}
 			Page::Profile
@@ -1091,7 +1134,7 @@ impl Editor {
 				self.profile(ui, state, avatars);
 			} else if let Some(draft) = &mut self.draft {
 				match self.page {
-					Page::Safety => safety(ui, draft),
+					Page::Safety => safety(ui, state, draft),
 					Page::Tag => tag_page(ui, draft),
 					Page::Boost => boost_page(ui, draft),
 					Page::Access => access_page(ui, state, draft),
@@ -1200,21 +1243,229 @@ impl Editor {
 		});
 	}
 
-	/// Server soundboard administration. Discord exposes no user-account API for the server
-	/// soundboard, so this page states the limitation rather than inventing sounds.
-	fn soundboard(&mut self, ui: &mut egui::Ui) {
+	/// Server soundboard administration over Discord's documented soundboard API:
+	/// list, upload (MP3/Ogg data URI), rename/volume, and delete the server's sounds.
+	fn soundboard(
+		&mut self,
+		ui: &mut egui::Ui,
+		state: &mut State,
+		guild: Id,
+		commands: &mut Vec<Command>,
+	) {
+		use model::server_admin::Action;
 		page_heading(ui, Page::Soundboard);
-		ui.add_space(8.0);
+		ui.set_max_width(ui.available_width().min(850.0));
+		if state.server_admin.guild != Some(guild)
+			&& !state.server_admin.pending
+			&& let Some(command) = state.request_server_admin(guild, Action::LoadSounds)
+		{
+			commands.push(command);
+		}
+		if self.sound_submitted && !state.server_admin.pending {
+			self.sound_submitted = false;
+			if state.server_admin.error.is_none() {
+				self.sound_data = None;
+				self.sound_name.clear();
+			}
+		}
+		let pending = state.server_admin.pending;
+		let mut action: Option<Action> = None;
+		if let Some(error) = state.server_admin.error {
+			dialog::notice(ui, dialog::Level::Error, error);
+			ui.add_space(8.0);
+		}
+		if let Some(error) = self.sound_error {
+			dialog::notice(ui, dialog::Level::Error, error);
+			ui.add_space(8.0);
+		}
 		design::notice(
 			ui,
-			design::Level::Warning,
-			"Discord does not expose server soundboard management to user accounts. Sounds can be managed in the official Discord client; SereinK does not show invented sounds.",
+			design::Level::Info,
+			"Discord's soundboard API. Uploads are MP3 or Ogg files up to 512 KB and about 5 seconds; members play sounds from voice channels.",
 		);
-		ui.add_space(12.0);
-		if design::button(ui, "Open Soundboard help", design::ButtonKind::Outline).clicked() {
-			ui.ctx().open_url(egui::OpenUrl::new_tab(
-				"https://support.discord.com/hc/en-us/articles/12612888127767",
-			));
+		ui.add_space(16.0);
+		design::section(ui, "Sounds in this server", None);
+		let sounds: Vec<model::soundboard::Sound> = state
+			.server_admin
+			.sounds
+			.clone()
+			.filter(|_| state.server_admin.guild == Some(guild))
+			.unwrap_or_default();
+		design::card(ui, |ui| {
+			if sounds.is_empty() {
+				ui.weak(if pending {
+					"Loading sounds…"
+				} else {
+					"No sounds yet. Add one below."
+				});
+				return;
+			}
+			for (index, sound) in sounds.iter().enumerate() {
+				if index > 0 {
+					design::card_divider(ui);
+				}
+				ui.horizontal(|ui| {
+					ui.vertical(|ui| {
+						ui.label(design::semibold(ui, &sound.name, 14.0));
+						ui.weak(format!(
+							"Volume {:.0}%{}",
+							sound.volume * 100.0,
+							if sound.available {
+								""
+							} else {
+								" · unavailable"
+							}
+						));
+					});
+					ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+						ui.add_enabled_ui(!pending, |ui| {
+							if self.sound_delete_confirm == Some(sound.id) {
+								if design::button(ui, "Confirm delete", design::ButtonKind::Danger)
+									.clicked()
+								{
+									action = Some(Action::DeleteSound { sound: sound.id });
+									self.sound_delete_confirm = None;
+								}
+								if design::button(ui, "Keep", design::ButtonKind::Neutral).clicked()
+								{
+									self.sound_delete_confirm = None;
+								}
+							} else {
+								if design::button(ui, "Delete", design::ButtonKind::Danger)
+									.clicked()
+								{
+									self.sound_delete_confirm = Some(sound.id);
+								}
+								let editing = self
+									.sound_editing
+									.as_ref()
+									.is_some_and(|(id, ..)| *id == sound.id);
+								if design::button(
+									ui,
+									if editing { "Close editor" } else { "Edit" },
+									design::ButtonKind::Outline,
+								)
+								.clicked()
+								{
+									self.sound_editing = if editing {
+										None
+									} else {
+										Some((
+											sound.id,
+											sound.name.clone(),
+											sound.volume,
+											sound.emoji_name.clone().unwrap_or_default(),
+										))
+									};
+								}
+							}
+						});
+					});
+				});
+				let editing_id = self.sound_editing.as_ref().map(|(id, ..)| *id);
+				if editing_id == Some(sound.id) {
+					let Some((_, name, volume, emoji)) = &mut self.sound_editing else {
+						unreachable!()
+					};
+					ui.add_space(6.0);
+					ui.horizontal(|ui| {
+						design::input(
+							ui,
+							egui::TextEdit::singleline(name)
+								.char_limit(32)
+								.hint_text("Sound name"),
+						);
+						ui.add(
+							egui::DragValue::new(volume)
+								.range(0.0..=1.0)
+								.speed(0.01)
+								.suffix(" volume"),
+						);
+					});
+					let save_edit = ui.horizontal(|ui| {
+						design::input(
+							ui,
+							egui::TextEdit::singleline(emoji)
+								.char_limit(64)
+								.hint_text("Emoji (optional, blank clears)"),
+						);
+						ui.add_enabled_ui(!pending, |ui| {
+							design::button(ui, "Save sound", design::ButtonKind::Primary).clicked()
+						})
+						.inner
+					});
+					if save_edit {
+						let emoji_patch = if emoji.is_empty() {
+							model::Patch::Null
+						} else {
+							model::Patch::Value(emoji.clone())
+						};
+						action = Some(Action::EditSound {
+							sound: sound.id,
+							edit: model::soundboard::Edit {
+								name: Some(name.clone()),
+								volume: Some(*volume),
+								emoji_name: emoji_patch,
+								..Default::default()
+							},
+						});
+					}
+				}
+			}
+		});
+		ui.add_space(24.0);
+		design::section(
+			ui,
+			"Add a sound",
+			Some("An MP3 or Ogg file up to 512 KB. The file name becomes the sound name."),
+		);
+		design::card(ui, |ui| {
+			ui.horizontal_wrapped(|ui| {
+				ui.add_enabled_ui(!pending, |ui| {
+					if design::button(ui, "Choose sound file", design::ButtonKind::Primary)
+						.clicked()
+					{
+						self.sound_requested = true;
+					}
+				});
+				ui.weak(if self.sound_data.is_some() {
+					"A sound file is ready to upload."
+				} else {
+					"No file chosen."
+				});
+			});
+			ui.add_space(6.0);
+			design::input(
+				ui,
+				egui::TextEdit::singleline(&mut self.sound_name)
+					.char_limit(32)
+					.hint_text("Sound name"),
+			);
+			ui.add_enabled_ui(
+				!pending && self.sound_data.is_some() && !self.sound_name.trim().is_empty(),
+				|ui| {
+					if design::button(ui, "Upload sound", design::ButtonKind::Primary).clicked()
+						&& let Some(data) = &self.sound_data
+					{
+						action = Some(Action::CreateSound {
+							sound: model::soundboard::NewSound {
+								name: self.sound_name.clone(),
+								sound: data.clone(),
+								volume: None,
+								emoji_id: None,
+								emoji_name: None,
+							},
+						});
+					}
+				},
+			);
+		});
+		if let Some(action) = action
+			&& let Some(command) = state.request_server_admin(guild, action)
+		{
+			commands.push(command);
+			self.sound_submitted = true;
+			self.sound_editing = None;
 		}
 	}
 
@@ -2245,7 +2496,7 @@ const CONTENT_FILTERS: [&str; 3] = [
 	"server-settings-safety-filter-all",
 ];
 
-fn safety(ui: &mut egui::Ui, draft: &mut Settings) {
+fn safety(ui: &mut egui::Ui, state: &State, draft: &mut Settings) {
 	ui.set_max_width(ui.available_width().min(850.0));
 	page_heading(ui, Page::Safety);
 	let community = draft.community();
@@ -2296,6 +2547,64 @@ fn safety(ui: &mut egui::Ui, draft: &mut Settings) {
 			}
 		}
 	});
+	ui.add_space(24.0);
+	design::section(
+		ui,
+		"Safety alerts",
+		Some("Where Discord sends safety and raid alerts for this Community server."),
+	);
+	design::card(ui, |ui| {
+		design::row(ui, "Safety alerts channel", None, |ui| {
+			channel_picker(
+				ui,
+				state,
+				draft.guild,
+				&mut draft.safety_alerts_channel_id,
+				false,
+			);
+		});
+		design::card_divider(ui);
+		read_row(
+			ui,
+			"Invites paused",
+			if has_feature(draft, model::server_settings::INVITES_DISABLED) {
+				"Yes, indefinitely"
+			} else if draft.invites_disabled_until.is_some() {
+				"Yes, timed"
+			} else {
+				"No"
+			},
+		);
+		design::card_divider(ui);
+		read_row(
+			ui,
+			"Timed invite pause ends",
+			draft.invites_disabled_until.as_deref().unwrap_or("Not set"),
+		);
+		design::card_divider(ui);
+		read_row(
+			ui,
+			"Timed DM pause ends",
+			draft.dms_disabled_until.as_deref().unwrap_or("Not set"),
+		);
+	});
+	ui.add_space(12.0);
+	design::notice(
+		ui,
+		design::Level::Info,
+		"Pause or resume invites and timed raid pauses from Security Actions in the server menu.",
+	);
+}
+
+/// The channel picker, shared with the server menu's Security Actions dialog.
+pub(super) fn channel_picker_pub(
+	ui: &mut egui::Ui,
+	state: &State,
+	guild: Id,
+	selected: &mut Option<Id>,
+	voice: bool,
+) {
+	channel_picker(ui, state, guild, selected, voice);
 }
 
 fn channel_picker(
@@ -2399,6 +2708,13 @@ fn has_feature(draft: &Settings, name: &str) -> bool {
 	draft.features.iter().any(|feature| feature == name)
 }
 
+fn set_draft_feature(draft: &mut Settings, name: &str, enabled: bool) {
+	draft.features.retain(|known| known != name);
+	if enabled {
+		draft.features.push(name.to_owned());
+	}
+}
+
 fn verification_name(level: u8) -> &'static str {
 	match level {
 		1 => "Low",
@@ -2409,15 +2725,30 @@ fn verification_name(level: u8) -> &'static str {
 	}
 }
 
+fn tag_badge_name(badge: u8) -> String {
+	match badge {
+		0 => "Sword".into(),
+		1 => "Water drop".into(),
+		2 => "Skull".into(),
+		27 => "Crown".into(),
+		28 => "Trophy".into(),
+		29 => "Money bag".into(),
+		30 => "Dollar sign".into(),
+		other => format!("Badge {other}"),
+	}
+}
+
 fn tag_page(ui: &mut egui::Ui, draft: &mut Settings) {
 	page_heading(ui, Page::Tag);
 	ui.set_max_width(ui.available_width().min(850.0));
-	design::notice(
-		ui,
-		design::Level::Info,
-		"Server tags are assigned by Discord. SereinK shows the tag this server already has; a user account cannot create or change one.",
-	);
-	ui.add_space(16.0);
+	if !has_feature(draft, model::server_settings::GUILD_TAGS) {
+		design::notice(
+			ui,
+			design::Level::Info,
+			"This server does not have the Server Tags perk. It costs 3 unallocated boosts and is enabled in the official client's Boosting tab.",
+		);
+		ui.add_space(16.0);
+	}
 	design::section(
 		ui,
 		"Current tag",
@@ -2432,9 +2763,87 @@ fn tag_page(ui: &mut egui::Ui, draft: &mut Settings) {
 				}
 			});
 		} else {
-			ui.weak("Discord did not return a tag for this server. Most servers do not have one.");
+			ui.weak("This server has no tag yet.");
 		}
 	});
+	if has_feature(draft, model::server_settings::GUILD_TAGS) {
+		ui.add_space(16.0);
+		design::section(
+			ui,
+			"Edit tag",
+			Some(
+				"Up to 4 characters. Members opt in to wearing the tag from their server profile.",
+			),
+		);
+		design::card(ui, |ui| {
+			design::row(ui, "Tag", None, |ui| {
+				let mut tag = draft.tag.clone().unwrap_or_default();
+				if design::input(
+					ui,
+					egui::TextEdit::singleline(&mut tag)
+						.char_limit(4)
+						.hint_text("e.g. SRN"),
+				)
+				.changed()
+				{
+					draft.tag = (!tag.is_empty()).then_some(tag);
+				}
+			});
+			design::card_divider(ui);
+			design::row(ui, "Badge", None, |ui| {
+				let _ = crate::design::Select::from_id_salt("tag-badge")
+					.selected_text(tag_badge_name(draft.tag_badge.unwrap_or(0)))
+					.width(PICKER_WIDTH.min(ui.available_width()))
+					.show_ui(ui, |ui| {
+						for badge in 0..=model::server_settings::MAX_TAG_BADGE {
+							ui.selectable_value(
+								&mut draft.tag_badge,
+								Some(badge),
+								tag_badge_name(badge),
+							);
+						}
+					});
+			});
+			design::card_divider(ui);
+			design::row(
+				ui,
+				"Badge color 1",
+				Some("Hex color, e.g. #ff8800."),
+				|ui| {
+					let mut color = draft.tag_badge_color_primary.clone().unwrap_or_default();
+					if design::input(
+						ui,
+						egui::TextEdit::singleline(&mut color)
+							.char_limit(7)
+							.hint_text("#rrggbb"),
+					)
+					.changed()
+					{
+						draft.tag_badge_color_primary = (!color.is_empty()).then_some(color);
+					}
+				},
+			);
+			design::card_divider(ui);
+			design::row(
+				ui,
+				"Badge color 2",
+				Some("Hex color, e.g. #ff8800."),
+				|ui| {
+					let mut color = draft.tag_badge_color_secondary.clone().unwrap_or_default();
+					if design::input(
+						ui,
+						egui::TextEdit::singleline(&mut color)
+							.char_limit(7)
+							.hint_text("#rrggbb"),
+					)
+					.changed()
+					{
+						draft.tag_badge_color_secondary = (!color.is_empty()).then_some(color);
+					}
+				},
+			);
+		});
+	}
 	ui.add_space(16.0);
 	if design::button(ui, "Open tag help", design::ButtonKind::Outline).clicked() {
 		ui.ctx().open_url(egui::OpenUrl::new_tab(
@@ -3114,11 +3523,37 @@ fn web_page(ui: &mut egui::Ui, state: &State, draft: &mut Settings) {
 		);
 	});
 	ui.add_space(16.0);
-	design::notice(
+	let can_claim = draft.premium_tier >= 3 || has_feature(draft, "VANITY_URL");
+	design::section(
 		ui,
-		design::Level::Info,
-		"Managing a public server page requires Discord's Discovery settings, which are not exposed to user accounts. SereinK shows the real status and link instead.",
+		"Vanity URL",
+		Some("The custom discord.gg link for this server. Claiming needs Boost Level 3."),
 	);
+	design::card(ui, |ui| {
+		if can_claim {
+			design::row(ui, "Custom link", None, |ui| {
+				let mut code = draft.vanity_url_code.clone().unwrap_or_default();
+				if design::input(
+					ui,
+					egui::TextEdit::singleline(&mut code)
+						.char_limit(32)
+						.hint_text("my-server"),
+				)
+				.changed()
+				{
+					draft.vanity_url_code = (!code.is_empty()).then_some(code);
+				}
+			});
+			ui.weak("Saved with the rest of this page. The code is claimed exactly as typed (letters, numbers, dashes).");
+		} else {
+			ui.weak("A vanity URL needs Boost Level 3 (14 boosts). This server is at tier.");
+			ui.label(design::medium(
+				ui,
+				format!("Tier {}", draft.premium_tier),
+				14.0,
+			));
+		}
+	});
 	ui.add_space(12.0);
 	ui.horizontal_wrapped(|ui| {
 		if let Some(code) = &draft.vanity_url_code
@@ -3150,6 +3585,27 @@ fn discovery_page(ui: &mut egui::Ui, draft: &mut Settings) {
 			"This server is not listed in Discord's public server directory."
 		},
 	);
+	ui.add_space(16.0);
+	design::section(
+		ui,
+		"Listing",
+		Some(
+			"Discord lists eligible Community servers in its public directory. Listing requires Administrator and Discord's eligibility review.",
+		),
+	);
+	design::card(ui, |ui| {
+		let mut listed = discoverable;
+		if design::switch(
+			ui,
+			"List server in the public directory",
+			Some("Shown in discord.com/servers once Discord approves the listing."),
+			&mut listed,
+		)
+		.changed()
+		{
+			set_draft_feature(draft, model::server_settings::DISCOVERABLE, listed);
+		}
+	});
 	ui.add_space(16.0);
 	design::section(ui, "Status", None);
 	design::card(ui, |ui| {
@@ -3190,7 +3646,7 @@ fn discovery_page(ui: &mut egui::Ui, draft: &mut Settings) {
 	design::notice(
 		ui,
 		design::Level::Info,
-		"Applying for and managing Discovery is restricted to Discord's official client and review process; it is not exposed to user accounts here.",
+		"Toggling the listing uses Discord's documented guild feature. Discord still reviews eligibility (1,000+ members, Community, safety requirements) before showing the server.",
 	);
 	ui.add_space(12.0);
 	if design::button(ui, "Open Discovery help", design::ButtonKind::Outline).clicked() {

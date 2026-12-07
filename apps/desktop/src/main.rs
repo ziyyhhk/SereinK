@@ -59,6 +59,7 @@ mod server_settings_demo;
 mod sign_in;
 #[cfg(feature = "demo")]
 mod slash_demo;
+mod sound_upload;
 mod spotify;
 mod startup;
 mod sticker_upload;
@@ -1126,11 +1127,14 @@ struct Desktop {
 	group_icon: group_icon::GroupIcon,
 	create_server_icon: group_icon::GroupIcon,
 	profile_avatar: group_icon::GroupIcon,
+	guild_profile_avatar: group_icon::GroupIcon,
+	guild_profile_banner: group_icon::GroupIcon,
 	server_icon: group_icon::GroupIcon,
 	role_icon: group_icon::GroupIcon,
 	role_icon_scope: Option<(u64, model::Id, model::Id, u64)>,
 	emoji_upload: emoji_upload::EmojiUpload,
 	sticker_upload: sticker_upload::StickerUpload,
+	sound_upload: sound_upload::SoundUpload,
 	clipboard: Option<clipboard::Paste>,
 	download_close_pending: bool,
 	window: Arc<winit::window::Window>,
@@ -2717,11 +2721,14 @@ impl Desktop {
 			group_icon: group_icon::GroupIcon::default(),
 			create_server_icon: group_icon::GroupIcon::default(),
 			profile_avatar: group_icon::GroupIcon::default(),
+			guild_profile_avatar: group_icon::GroupIcon::default(),
+			guild_profile_banner: group_icon::GroupIcon::default(),
 			server_icon: group_icon::GroupIcon::default(),
 			role_icon: group_icon::GroupIcon::default(),
 			role_icon_scope: None,
 			emoji_upload: emoji_upload::EmojiUpload::default(),
 			sticker_upload: sticker_upload::StickerUpload::default(),
+			sound_upload: sound_upload::SoundUpload::default(),
 			clipboard: None,
 			download_close_pending: false,
 			window_blur: transparency_available
@@ -7101,6 +7108,28 @@ impl eframe::App for Desktop {
 			}) {
 			self.messaging.accept_profile_picture(&ctx, scope, result);
 		}
+		if let Some((scope, result)) = self
+			.guild_profile_avatar
+			.poll_scoped(self.state.generation, |guild| {
+				self.state.guild(guild).is_some() && self.state.user.is_some()
+			}) {
+			self.messaging.accept_guild_profile_image(
+				&ctx,
+				(scope.0, scope.1, scope.2, false),
+				result,
+			);
+		}
+		if let Some((scope, result)) = self
+			.guild_profile_banner
+			.poll_scoped(self.state.generation, |guild| {
+				self.state.guild(guild).is_some() && self.state.user.is_some()
+			}) {
+			self.messaging.accept_guild_profile_image(
+				&ctx,
+				(scope.0, scope.1, scope.2, true),
+				result,
+			);
+		}
 		if let Some((scope, result)) = self.server_icon.poll_server(&self.state) {
 			self.messaging.accept_server_icon(&ctx, scope, result);
 		}
@@ -7125,6 +7154,11 @@ impl eframe::App for Desktop {
 				&& self.state.can_create_guild_sticker(guild)
 		}) {
 			self.messaging.accept_server_sticker(&ctx, scope, result);
+		}
+		if let Some((scope, result)) = self.sound_upload.poll(self.state.generation, |guild| {
+			self.state.server_admin.guild == Some(guild)
+		}) {
+			self.messaging.accept_sound(&ctx, scope, result);
 		}
 		self.messaging.voice_available = true;
 		if close_requested
@@ -7553,6 +7587,37 @@ impl eframe::App for Desktop {
 						.accept_profile_picture(&ctx, scope, Err(error));
 				}
 			}
+			if let Some(request) = self.messaging.take_guild_profile_image_request() {
+				let (generation, guild, sequence, banner) = request;
+				let scope = (generation, guild, sequence);
+				let available = generation == self.state.generation
+					&& self.state.guild(guild).is_some()
+					&& self.state.user.is_some();
+				let result = if !available {
+					Err("This server is no longer available")
+				} else if banner {
+					self.guild_profile_banner.start_banner(
+						scope,
+						self.runtime.handle(),
+						&ctx,
+						self.window.clone(),
+						"Choose server profile banner",
+					)
+				} else {
+					self.guild_profile_avatar.start(
+						scope,
+						self.runtime.handle(),
+						&ctx,
+						self.window.clone(),
+						"Choose server avatar",
+						256,
+					)
+				};
+				if let Err(error) = result {
+					self.messaging
+						.accept_guild_profile_image(&ctx, request, Err(error));
+				}
+			}
 			if let Some(scope) = self.messaging.take_group_icon_request() {
 				let result = if scope.0 != self.state.generation || !self.state.is_group_dm(scope.1)
 				{
@@ -7668,6 +7733,20 @@ impl eframe::App for Desktop {
 				if let Err(error) = result {
 					self.messaging
 						.accept_server_sticker(&ctx, scope, Err(error));
+				}
+			}
+			if let Some((generation, guild, request)) = self.messaging.take_sound_request() {
+				let scope = (generation, guild, request);
+				let result = if generation != self.state.generation
+					|| !self.state.can_create_sound(guild)
+				{
+					Err("You can no longer add sounds to this server")
+				} else {
+					self.sound_upload
+						.start(scope, self.runtime.handle(), &ctx, self.window.clone())
+				};
+				if let Err(error) = result {
+					self.messaging.accept_sound(&ctx, scope, Err(error));
 				}
 			}
 			for key in self.messaging.take_avatar_requests() {

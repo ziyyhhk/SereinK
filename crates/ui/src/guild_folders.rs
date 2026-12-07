@@ -700,17 +700,7 @@ impl MessagingUi {
 							self.server_menu.privacy_item(ui);
 							self.server_menu.info_item(ui, state, id);
 							self.server_menu.copy_info_menu(ui, state, id);
-							self.server_menu.limitation_item(
-								ui,
-								state,
-								id,
-								crate::server_menu::Limitation {
-									icon: crate::icons::Icon::Pencil,
-									label: "Edit Per-server Profile",
-									body: "SereinK does not implement per-server nicknames or avatars. Change your server nickname and avatar in the official Discord client.",
-									link: None,
-								},
-							);
+							self.server_menu.own_profile_item(ui, state, id);
 							self.server_menu.hide_muted_item(ui, state, id);
 							self.server_menu.channel_list_items(ui, state, id);
 							// Browse Channels draws for the active guild, so choosing it from
@@ -725,32 +715,10 @@ impl MessagingUi {
 							if self.server_menu.create_items(ui, state, id) {
 								ui.separator();
 							}
-							self.server_menu.limitation_item(
-								ui,
-								state,
-								id,
-								crate::server_menu::Limitation {
-									icon: crate::icons::Icon::Calendar,
-									label: "Create Event",
-									body: "SereinK does not implement scheduled server events. Create and manage events in the official Discord client.",
-									link: Some(
-										"https://support.discord.com/hc/en-us/articles/4409494123927",
-									),
-								},
-							);
+							self.server_menu.events_item(ui, state, id);
 							self.server_menu.threads_item(ui, state, id);
 							ui.separator();
-							self.server_menu.limitation_item(
-								ui,
-								state,
-								id,
-								crate::server_menu::Limitation {
-									icon: crate::icons::Icon::Sliders,
-									label: "Security Actions",
-									body: "Discord does not expose raid protection actions such as pausing invites or locking the server to user accounts through a documented API. Use the official Discord client.",
-									link: None,
-								},
-							);
+							self.server_menu.security_item(ui, state, id);
 							self.server_menu.report_raid_item(ui, id);
 							self.server_menu.report_item(ui, id);
 							let leave = self.server_menu.leave_item(ui, state, id);

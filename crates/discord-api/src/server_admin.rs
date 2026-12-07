@@ -258,6 +258,65 @@ impl DiscordApi {
 				}
 				self.admin_stickers(guild).await.map_err(reconcile_failure)
 			}
+			Action::LoadScheduledEvents => self
+				.list_events(guild, false)
+				.await
+				.map(Outcome::ScheduledEvents),
+			Action::CreateScheduledEvent { event } => {
+				self.create_event(guild, event)
+					.await
+					.map_err(write_failure)?;
+				self.list_events(guild, false)
+					.await
+					.map(Outcome::ScheduledEvents)
+					.map_err(reconcile_failure)
+			}
+			Action::EditScheduledEvent { event, edit } => {
+				self.modify_event(guild, *event, edit)
+					.await
+					.map_err(write_failure)?;
+				self.list_events(guild, false)
+					.await
+					.map(Outcome::ScheduledEvents)
+					.map_err(reconcile_failure)
+			}
+			Action::DeleteScheduledEvent { event } => {
+				self.delete_event(guild, *event)
+					.await
+					.map_err(write_failure)?;
+				self.list_events(guild, false)
+					.await
+					.map(Outcome::ScheduledEvents)
+					.map_err(reconcile_failure)
+			}
+			Action::LoadSounds => self.list_sounds(guild).await.map(Outcome::Sounds),
+			Action::CreateSound { sound } => {
+				self.create_sound(guild, sound)
+					.await
+					.map_err(write_failure)?;
+				self.list_sounds(guild)
+					.await
+					.map(Outcome::Sounds)
+					.map_err(reconcile_failure)
+			}
+			Action::EditSound { sound, edit } => {
+				self.modify_sound(guild, *sound, edit)
+					.await
+					.map_err(write_failure)?;
+				self.list_sounds(guild)
+					.await
+					.map(Outcome::Sounds)
+					.map_err(reconcile_failure)
+			}
+			Action::DeleteSound { sound } => {
+				self.delete_sound(guild, *sound)
+					.await
+					.map_err(write_failure)?;
+				self.list_sounds(guild)
+					.await
+					.map(Outcome::Sounds)
+					.map_err(reconcile_failure)
+			}
 			Action::LoadBans { after } => self.admin_bans(guild, *after).await,
 			Action::Unban { user } => {
 				let bytes = self
@@ -339,6 +398,74 @@ impl DiscordApi {
 					.map_err(write_failure)?;
 				let member = wire::member(&bytes, *user).map_err(|_| Failure::Ambiguous)?;
 				if member.nick.as_deref().unwrap_or("") != nick {
+					return Err(Failure::Ambiguous);
+				}
+				Ok(Outcome::Member(member))
+			}
+			Action::EditOwnGuildMember {
+				nick,
+				avatar,
+				banner,
+				bio,
+			} => {
+				if let Some(Some(banner_uri)) = banner
+					&& !wire::valid_banner_data_uri(banner_uri)
+				{
+					return Err(Failure::Protocol);
+				}
+				fn insert(
+					object: &mut serde_json::Map<String, serde_json::Value>,
+					key: &str,
+					value: &Option<Option<String>>,
+				) {
+					if let Some(value) = value {
+						object.insert(
+							key.to_string(),
+							match value {
+								Some(value) => serde_json::Value::String(value.clone()),
+								None => serde_json::Value::Null,
+							},
+						);
+					}
+				}
+				let mut object = serde_json::Map::new();
+				insert(&mut object, "nick", nick);
+				insert(&mut object, "avatar", avatar);
+				insert(&mut object, "banner", banner);
+				insert(&mut object, "bio", bio);
+				let bytes = self
+					.request_limited(
+						Method::PATCH,
+						&format!("/guilds/{guild}/members/@me"),
+						Some(serde_json::Value::Object(object)),
+						64 * 1024,
+					)
+					.await
+					.map_err(write_failure)?;
+				let user: Id = serde_json::from_slice::<serde_json::Value>(&bytes)
+					.ok()
+					.and_then(|value| {
+						value["user"]["id"]
+							.as_str()
+							.and_then(|id| id.parse::<u64>().ok())
+							.map(Id)
+					})
+					.filter(|id| id.0 != 0)
+					.ok_or(Failure::Ambiguous)?;
+				let member = wire::member(&bytes, user).map_err(|_| Failure::Ambiguous)?;
+				if let Some(requested) = nick
+					&& member.nick.as_deref().unwrap_or("") != requested.as_deref().unwrap_or("")
+				{
+					return Err(Failure::Ambiguous);
+				}
+				if let Some(requested) = avatar
+					&& member.avatar.is_some() != requested.is_some()
+				{
+					return Err(Failure::Ambiguous);
+				}
+				if let Some(requested) = banner
+					&& member.banner.is_some() != requested.is_some()
+				{
 					return Err(Failure::Ambiguous);
 				}
 				Ok(Outcome::Member(member))

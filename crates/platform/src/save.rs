@@ -17,6 +17,22 @@ pub fn extension_source(
 	}
 }
 
+/// Soundboard audio picker (MP3/Ogg only, Discord's documented upload formats).
+pub fn sound_source(
+	parent: Arc<winit::window::Window>,
+) -> impl std::future::Future<Output = Option<PathBuf>> + Send + 'static {
+	let dialog = rfd::AsyncFileDialog::new()
+		.set_parent(parent.as_ref())
+		.set_title("Choose a sound (MP3 or Ogg, up to 512 KB)")
+		.add_filter("Sounds", &["mp3", "ogg"])
+		.pick_file();
+	async move {
+		let file = dialog.await?;
+		drop(parent);
+		Some(file.path().to_owned())
+	}
+}
+
 pub fn icon_source(
 	parent: Arc<winit::window::Window>,
 	title: &'static str,

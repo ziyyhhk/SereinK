@@ -28,6 +28,8 @@ pub struct View {
 	pub guild: Option<Id>,
 	pub emojis: Option<Emojis>,
 	pub stickers: Option<Stickers>,
+	pub scheduled_events: Option<Vec<crate::scheduled_events::Event>>,
+	pub sounds: Option<Vec<crate::soundboard::Sound>>,
 	pub members: Option<Members>,
 	pub bans: Option<model::server_admin::Bans>,
 	pub ban_limit_reached: bool,
@@ -238,6 +240,57 @@ impl State {
 					.zip(self.user.as_ref())
 					.is_some_and(|(uploader, user)| uploader.id == user.id))
 	}
+	pub fn can_open_scheduled_events(&self, guild: Id) -> bool {
+		self.guild(guild).is_some()
+	}
+	pub fn can_create_scheduled_event(&self, guild: Id) -> bool {
+		self.guild_permission(guild, p::CREATE_EVENTS)
+	}
+	pub fn can_edit_scheduled_event(&self, guild: Id, event: Id) -> bool {
+		if self.server_admin.guild != Some(guild) {
+			return false;
+		}
+		let Some(row) = self
+			.server_admin
+			.scheduled_events
+			.as_ref()
+			.and_then(|items| items.iter().find(|row| row.id == event))
+		else {
+			return false;
+		};
+		self.guild_permission(guild, p::MANAGE_EVENTS)
+			|| (self.can_create_scheduled_event(guild)
+				&& row
+					.creator_id
+					.zip(self.user.as_ref())
+					.is_some_and(|(creator, user)| creator == user.id))
+	}
+	pub fn can_open_soundboard_settings(&self, guild: Id) -> bool {
+		self.can_open_emoji_settings(guild)
+	}
+	pub fn can_create_sound(&self, guild: Id) -> bool {
+		self.guild_permission(guild, p::CREATE_GUILD_EXPRESSIONS)
+	}
+	pub fn can_edit_sound(&self, guild: Id, sound: Id) -> bool {
+		if self.server_admin.guild != Some(guild) {
+			return false;
+		}
+		let Some(row) = self
+			.server_admin
+			.sounds
+			.as_ref()
+			.and_then(|items| items.iter().find(|row| row.id == sound))
+		else {
+			return false;
+		};
+		self.guild_permission(guild, p::MANAGE_GUILD_EXPRESSIONS)
+			|| (self.can_create_sound(guild)
+				&& row
+					.user
+					.as_ref()
+					.zip(self.user.as_ref())
+					.is_some_and(|(uploader, user)| uploader.id == user.id))
+	}
 	pub fn can_open_member_settings(&self, guild: Id) -> bool {
 		self.can_manage_guild(guild)
 	}
@@ -438,6 +491,21 @@ impl State {
 				&& self.above_admin_member(guild, user)
 		}
 	}
+	/// Editing your own guild member profile: a nickname change needs Change Nickname,
+	/// any other field only needs an authenticated guild membership.
+	pub fn can_edit_own_guild_member(&self, guild: Id, nick_present: bool) -> bool {
+		let Some(own) = self.user.as_ref() else {
+			return false;
+		};
+		if own.id.0 == 0 {
+			return false;
+		}
+		if nick_present {
+			self.can_edit_guild_nickname(guild, own.id)
+		} else {
+			self.guild(guild).is_some()
+		}
+	}
 	pub fn can_edit_member_role(&self, guild: Id, user: Id, role: Id) -> bool {
 		if self.admin_member(guild, user).is_none() {
 			// Context menus act on live member rows without the settings member page.
@@ -517,11 +585,24 @@ impl State {
 			Action::EditSticker { id, .. } | Action::DeleteSticker { id } => {
 				self.can_edit_guild_sticker(guild, *id)
 			}
+			Action::LoadScheduledEvents => self.can_open_scheduled_events(guild),
+			Action::CreateScheduledEvent { .. } => self.can_create_scheduled_event(guild),
+			Action::EditScheduledEvent { event, .. } | Action::DeleteScheduledEvent { event } => {
+				self.can_edit_scheduled_event(guild, *event)
+			}
+			Action::LoadSounds => self.can_open_soundboard_settings(guild),
+			Action::CreateSound { .. } => self.can_create_sound(guild),
+			Action::EditSound { sound, .. } | Action::DeleteSound { sound } => {
+				self.can_edit_sound(guild, *sound)
+			}
 			Action::LoadMembers(_) => self.can_open_member_settings(guild),
 			Action::LoadBans { after } => self.ban_list_action_allowed(guild, *after),
 			Action::Unban { user } => self.can_unban_guild_member(guild, *user),
 			Action::SetRole { user, role, .. } => self.can_edit_member_role(guild, *user, *role),
 			Action::SetNickname { user, .. } => self.can_edit_guild_nickname(guild, *user),
+			Action::EditOwnGuildMember { nick, .. } => {
+				self.can_edit_own_guild_member(guild, nick.is_some())
+			}
 			Action::Kick { user } => self.can_kick_guild_member(guild, *user),
 			Action::Ban { user, .. } => self.can_moderate_member(guild, *user, p::BAN_MEMBERS),
 			Action::Timeout { user, .. } => self.can_timeout_guild_member(guild, *user),
@@ -541,6 +622,25 @@ impl State {
 			Action::Integrations(action) => action.normalize(),
 			Action::LoadMembers(query) => query.search.shrink_to_fit(),
 			Action::SetNickname { nick, .. } => nick.shrink_to_fit(),
+			Action::EditOwnGuildMember {
+				nick,
+				avatar,
+				banner,
+				bio,
+			} => {
+				if let Some(Some(value)) = nick {
+					value.shrink_to_fit();
+				}
+				if let Some(Some(value)) = avatar {
+					value.shrink_to_fit();
+				}
+				if let Some(Some(value)) = banner {
+					value.shrink_to_fit();
+				}
+				if let Some(Some(value)) = bio {
+					value.shrink_to_fit();
+				}
+			}
 			Action::CreateEmoji { name, image } => {
 				name.shrink_to_fit();
 				image.shrink_to_fit();
@@ -570,6 +670,57 @@ impl State {
 				name.shrink_to_fit();
 				description.shrink_to_fit();
 				tags.shrink_to_fit();
+			}
+			Action::CreateScheduledEvent { event } => {
+				event.name.shrink_to_fit();
+				if let Some(description) = &mut event.description {
+					description.shrink_to_fit();
+				}
+				event.start_time.shrink_to_fit();
+				if let Some(end_time) = &mut event.end_time {
+					end_time.shrink_to_fit();
+				}
+				if let Some(location) = &mut event.location {
+					location.shrink_to_fit();
+				}
+				if let Some(image) = &mut event.image {
+					image.shrink_to_fit();
+				}
+			}
+			Action::EditScheduledEvent { edit, .. } => {
+				if let Some(name) = &mut edit.name {
+					name.shrink_to_fit();
+				}
+				if let model::Patch::Value(description) = &mut edit.description {
+					description.shrink_to_fit();
+				}
+				if let Some(start_time) = &mut edit.start_time {
+					start_time.shrink_to_fit();
+				}
+				if let model::Patch::Value(end_time) = &mut edit.end_time {
+					end_time.shrink_to_fit();
+				}
+				if let model::Patch::Value(location) = &mut edit.location {
+					location.shrink_to_fit();
+				}
+				if let model::Patch::Value(image) = &mut edit.image {
+					image.shrink_to_fit();
+				}
+			}
+			Action::CreateSound { sound } => {
+				sound.name.shrink_to_fit();
+				sound.sound.shrink_to_fit();
+				if let Some(emoji_name) = &mut sound.emoji_name {
+					emoji_name.shrink_to_fit();
+				}
+			}
+			Action::EditSound { edit, .. } => {
+				if let Some(name) = &mut edit.name {
+					name.shrink_to_fit();
+				}
+				if let model::Patch::Value(emoji_name) = &mut edit.emoji_name {
+					emoji_name.shrink_to_fit();
+				}
 			}
 			_ => {}
 		}
@@ -615,9 +766,26 @@ impl State {
 		let mut retained = action.clone();
 		if let Action::CreateEmoji { image, .. } = &mut retained {
 			*image = String::new();
+		} else if let Action::EditOwnGuildMember { avatar, banner, .. } = &mut retained {
+			if let Some(Some(uri)) = avatar {
+				*uri = String::new();
+			}
+			if let Some(Some(uri)) = banner {
+				*uri = String::new();
+			}
 		} else if let Action::CreateSticker { file, .. } = &mut retained {
 			file.clear();
 			file.shrink_to_fit();
+		} else if let Action::CreateScheduledEvent { event } = &mut retained {
+			if let Some(image) = &mut event.image {
+				*image = String::new();
+			}
+		} else if let Action::EditScheduledEvent { edit, .. } = &mut retained {
+			if let model::Patch::Value(image) = &mut edit.image {
+				*image = String::new();
+			}
+		} else if let Action::CreateSound { sound } = &mut retained {
+			sound.sound = String::new();
 		} else if let Action::Roles(
 			model::server_roles::Action::Create(edit)
 			| model::server_roles::Action::Edit { edit, .. },
@@ -758,8 +926,43 @@ impl State {
 					}
 					_ => false,
 				}
+			} else if matches!(
+				action,
+				Action::LoadScheduledEvents
+					| Action::CreateScheduledEvent { .. }
+					| Action::EditScheduledEvent { .. }
+					| Action::DeleteScheduledEvent { .. }
+			) {
+				!match action {
+					Action::LoadScheduledEvents => self.can_open_scheduled_events(event.guild),
+					Action::CreateScheduledEvent { .. } => {
+						self.can_create_scheduled_event(event.guild)
+					}
+					Action::EditScheduledEvent { event: target, .. }
+					| Action::DeleteScheduledEvent { event: target } => {
+						self.can_edit_scheduled_event(event.guild, *target)
+					}
+					_ => false,
+				}
+			} else if matches!(
+				action,
+				Action::LoadSounds
+					| Action::CreateSound { .. }
+					| Action::EditSound { .. }
+					| Action::DeleteSound { .. }
+			) {
+				!match action {
+					Action::LoadSounds => self.can_open_soundboard_settings(event.guild),
+					Action::CreateSound { .. } => self.can_create_sound(event.guild),
+					Action::EditSound { sound, .. } | Action::DeleteSound { sound } => {
+						self.can_edit_sound(event.guild, *sound)
+					}
+					_ => false,
+				}
 			} else if matches!(action, Action::LoadBans { .. } | Action::Unban { .. }) {
 				!self.can_open_ban_settings(event.guild)
+			} else if let Action::EditOwnGuildMember { nick, .. } = action {
+				!self.can_edit_own_guild_member(event.guild, nick.is_some())
 			} else if let Some(permission) = moderation_permission(action) {
 				!self.guild_permission(event.guild, permission)
 			} else {
@@ -913,8 +1116,34 @@ impl State {
 				),
 				Outcome::Member(member),
 			) => *user == member.user.id,
+			(Some(Action::EditOwnGuildMember { .. }), Outcome::Member(member)) => self
+				.user
+				.as_ref()
+				.is_some_and(|own| own.id == member.user.id),
 			(Some(Action::Kick { user } | Action::Ban { user, .. }), Outcome::Kicked(id)) => {
 				user == id
+			}
+			(Some(action), Outcome::ScheduledEvents(items))
+				if matches!(
+					action,
+					Action::LoadScheduledEvents
+						| Action::CreateScheduledEvent { .. }
+						| Action::EditScheduledEvent { .. }
+						| Action::DeleteScheduledEvent { .. }
+				) =>
+			{
+				items.iter().all(|row| row.guild == event.guild)
+			}
+			(Some(action), Outcome::Sounds(items))
+				if matches!(
+					action,
+					Action::LoadSounds
+						| Action::CreateSound { .. }
+						| Action::EditSound { .. }
+						| Action::DeleteSound { .. }
+				) =>
+			{
+				items.iter().all(|row| row.guild == event.guild)
 			}
 			(Some(action), Outcome::Stickers(page)) if action.sticker() => {
 				page.items
@@ -994,6 +1223,12 @@ impl State {
 					},
 				});
 				self.server_admin.stickers = Some(page);
+			}
+			Outcome::ScheduledEvents(items) => {
+				self.server_admin.scheduled_events = Some(items);
+			}
+			Outcome::Sounds(items) => {
+				self.server_admin.sounds = Some(items);
 			}
 			Outcome::Members(page) => {
 				if let Some(enabled) = page.show_in_channel_list {
@@ -1137,6 +1372,8 @@ impl State {
 			Some(
 				Action::LoadEmojis
 					| Action::LoadStickers
+					| Action::LoadScheduledEvents
+					| Action::LoadSounds
 					| Action::Invites(model::server_invites::Action::Load)
 					| Action::Integrations(model::server_integrations::Action::Load { .. })
 					| Action::LoadMembers(_)

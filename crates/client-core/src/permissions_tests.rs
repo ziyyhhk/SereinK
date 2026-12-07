@@ -865,6 +865,8 @@ fn role_rest_catalog_and_self_membership_revoke_selected_history_immediately() {
 			flags: None,
 			unusual_dm_until: None,
 			timeout_until: None,
+			avatar: None,
+			banner: None,
 		};
 		state.server_admin.members = Some(admin::Members {
 			items: vec![member.clone()],

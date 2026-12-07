@@ -549,7 +549,7 @@ impl ServerMenu {
 					.server_admin
 					.members
 					.as_ref()
-					.filter(|page| page.guild == guild)
+					.filter(|_| state.server_admin.guild == Some(guild))
 					.and_then(|page| page.items.iter().find(|item| item.user.id == own))
 					.and_then(|item| item.nick.clone())
 			})
@@ -1230,10 +1230,11 @@ impl ServerMenu {
 			d.content(|ui| {
 				ui.horizontal(|ui| {
 					if let Some(texture) = &self.profile_avatar_preview {
-						egui::Image::from_texture(texture)
-							.max_size(egui::vec2(64.0, 64.0))
-							.corner_radius(32)
-							.ui(ui);
+						ui.add(
+							egui::Image::from_texture(texture)
+								.max_size(egui::vec2(64.0, 64.0))
+								.corner_radius(32),
+						);
 					} else if self.profile_avatar == Some(None) {
 						ui.weak("Avatar removed");
 					} else if let Some(profile) = state
@@ -1291,10 +1292,11 @@ impl ServerMenu {
 				});
 				if let Some(texture) = &self.profile_banner_preview {
 					ui.add_space(8.0);
-					egui::Image::from_texture(texture)
-						.max_size(egui::vec2(448.0, 120.0))
-						.corner_radius(8)
-						.ui(ui);
+					ui.add(
+						egui::Image::from_texture(texture)
+							.max_size(egui::vec2(448.0, 120.0))
+							.corner_radius(8),
+					);
 				}
 				ui.add_space(12.0);
 				dialog::label(ui, "Nickname");
@@ -1437,7 +1439,7 @@ impl ServerMenu {
 					},
 				);
 				if let Some(at) = &settings.raid_detected_at {
-					dialog::hint(ui, format!("Discord detected a raid at {at}."));
+					dialog::hint(ui, &format!("Discord detected a raid at {at}."));
 				}
 				ui.add_enabled_ui(!pending, |ui| {
 					ui.horizontal_wrapped(|ui| {
@@ -1564,10 +1566,10 @@ impl ServerMenu {
 				);
 				if let Some(until) = &settings.invites_disabled_until {
 					ui.add_space(8.0);
-					dialog::hint(ui, format!("Timed invite pause ends at {until}."));
+					dialog::hint(ui, &format!("Timed invite pause ends at {until}."));
 				}
 				if let Some(until) = &settings.dms_disabled_until {
-					dialog::hint(ui, format!("Timed DM pause ends at {until}."));
+					dialog::hint(ui, &format!("Timed DM pause ends at {until}."));
 				}
 			});
 			d.footer(|ui| {
@@ -2084,7 +2086,7 @@ fn event_channel_select(ui: &mut egui::Ui, state: &State, guild: Id, selected: &
 	let current = selected.and_then(|id| {
 		choices
 			.iter()
-			.find(|(known, _)| known == id)
+			.find(|(known, _)| *known == id)
 			.map(|(_, name)| name.clone())
 	});
 	let _ = design::Select::from_id_salt("event-channel")

@@ -571,6 +571,8 @@ mod tests {
 				flags: None,
 				unusual_dm_until: None,
 				timeout_until: None,
+				avatar: None,
+				banner: None,
 			};
 			let catalog = state.server_admin.roles.as_mut().unwrap();
 			catalog

@@ -1382,18 +1382,21 @@ impl Editor {
 								.suffix(" volume"),
 						);
 					});
-					let save_edit = ui.horizontal(|ui| {
-						design::input(
-							ui,
-							egui::TextEdit::singleline(emoji)
-								.char_limit(64)
-								.hint_text("Emoji (optional, blank clears)"),
-						);
-						ui.add_enabled_ui(!pending, |ui| {
-							design::button(ui, "Save sound", design::ButtonKind::Primary).clicked()
+					let save_edit = ui
+						.horizontal(|ui| {
+							design::input(
+								ui,
+								egui::TextEdit::singleline(emoji)
+									.char_limit(64)
+									.hint_text("Emoji (optional, blank clears)"),
+							);
+							ui.add_enabled_ui(!pending, |ui| {
+								design::button(ui, "Save sound", design::ButtonKind::Primary)
+									.clicked()
+							})
+							.inner
 						})
-						.inner
-					});
+						.inner;
 					if save_edit {
 						let emoji_patch = if emoji.is_empty() {
 							model::Patch::Null

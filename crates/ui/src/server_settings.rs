@@ -1981,7 +1981,7 @@ impl Editor {
 			if self.automod_alert {
 				ui.horizontal(|ui| {
 					ui.label("Alert channel:");
-					channel_picker(ui, state, guild, &mut self.automod_alert_channel, false);
+					channel_picker(ui, &*state, guild, &mut self.automod_alert_channel, false);
 				});
 			}
 			ui.add_space(4.0);

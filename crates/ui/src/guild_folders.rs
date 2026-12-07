@@ -682,7 +682,7 @@ impl MessagingUi {
 							ui.set_width(232.0);
 							// The full menu is taller than short windows; scroll instead of
 							// clipping the last actions (Report, Leave) off-screen.
-							let max_height = (ui.ctx().content_rect().height() - 24.0).max(160.0);
+							let max_height = (ui.ctx().content_rect().height() * 0.9).max(160.0);
 							egui::ScrollArea::vertical()
 								.max_height(max_height)
 								.auto_shrink([false, true])

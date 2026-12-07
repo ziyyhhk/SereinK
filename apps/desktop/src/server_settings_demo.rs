@@ -429,7 +429,7 @@ pub fn execute_admin(
 			if let Some(value) = banner {
 				member.banner = value.map(|_| "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".into());
 			}
-			Outcome::Member(member)
+			Outcome::Member(Box::new(member))
 		}
 		Action::SetRole { user, .. }
 		| Action::SetNickname { user, .. }
@@ -482,7 +482,7 @@ pub fn execute_admin(
 				}
 				_ => {}
 			}
-			Outcome::Member(member)
+			Outcome::Member(Box::new(member))
 		}
 		Action::Voice { user, .. } => Outcome::VoiceUpdated(user),
 		Action::Kick { user } | Action::Ban { user, .. } => Outcome::Kicked(user),

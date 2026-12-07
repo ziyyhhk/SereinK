@@ -897,7 +897,7 @@ fn role_rest_catalog_and_self_membership_revoke_selected_history_immediately() {
 		};
 		let result = if self_assignment {
 			member.roles = vec![Id(13)];
-			admin::Result::Member(member)
+			admin::Result::Member(Box::new(member))
 		} else {
 			let items = metadata
 				.roles

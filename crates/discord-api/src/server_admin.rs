@@ -384,7 +384,7 @@ impl DiscordApi {
 				if member.roles.contains(role) != *assigned {
 					return Err(Failure::Ambiguous);
 				}
-				Ok(Outcome::Member(member))
+				Ok(Outcome::Member(Box::new(member)))
 			}
 			Action::SetNickname { user, nick } => {
 				let bytes = self
@@ -400,7 +400,7 @@ impl DiscordApi {
 				if member.nick.as_deref().unwrap_or("") != nick {
 					return Err(Failure::Ambiguous);
 				}
-				Ok(Outcome::Member(member))
+				Ok(Outcome::Member(Box::new(member)))
 			}
 			Action::EditOwnGuildMember {
 				nick,
@@ -468,7 +468,7 @@ impl DiscordApi {
 				{
 					return Err(Failure::Ambiguous);
 				}
-				Ok(Outcome::Member(member))
+				Ok(Outcome::Member(Box::new(member)))
 			}
 			Action::Kick { user } => {
 				let bytes = self
@@ -535,7 +535,7 @@ impl DiscordApi {
 				if member.timeout_until.is_some() != seconds.is_some() {
 					return Err(Failure::Ambiguous);
 				}
-				Ok(Outcome::Member(member))
+				Ok(Outcome::Member(Box::new(member)))
 			}
 			Action::Prune { days, execute } => {
 				let (method, path, body) = if *execute {

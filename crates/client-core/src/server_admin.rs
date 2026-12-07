@@ -1249,7 +1249,8 @@ impl State {
 					page.items.shrink_to_fit();
 				}
 			}
-			Outcome::Member(mut member) => {
+			Outcome::Member(boxed) => {
+				let mut member = *boxed;
 				if matches!(action, Some(Action::SetRole { .. }))
 					&& self
 						.user

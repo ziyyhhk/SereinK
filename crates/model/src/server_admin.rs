@@ -444,7 +444,7 @@ pub enum Result {
 	ScheduledEvents(Vec<crate::scheduled_events::Event>),
 	Sounds(Vec<crate::soundboard::Sound>),
 	Members(Members),
-	Member(Member),
+	Member(Box<Member>),
 	Bans(Bans),
 	/// The ban was lifted for this user.
 	Unbanned(Id),

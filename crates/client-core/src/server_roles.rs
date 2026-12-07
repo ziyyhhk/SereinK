@@ -612,7 +612,7 @@ mod tests {
 				event: Event::ServerAdmin(crate::server_admin::Event {
 					guild,
 					request: request + 1,
-					result: Ok(server_admin::Result::Member(member.clone())),
+					result: Ok(server_admin::Result::Member(Box::new(member.clone()))),
 				}),
 			});
 			assert_eq!(state.server_admin.members.as_ref().unwrap().items.len(), 1);
@@ -634,7 +634,7 @@ mod tests {
 				event: Event::ServerAdmin(crate::server_admin::Event {
 					guild,
 					request,
-					result: Ok(server_admin::Result::Member(member)),
+					result: Ok(server_admin::Result::Member(Box::new(member))),
 				}),
 			});
 			assert!(

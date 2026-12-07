@@ -287,6 +287,16 @@ pub enum Command {
 		user: Id,
 		request: u64,
 	},
+	SoundboardPlay {
+		guild: Id,
+		channel: Id,
+		sound: Box<model::soundboard::Sound>,
+		request: u64,
+	},
+	SoundboardSounds {
+		guild: Id,
+		request: u64,
+	},
 	/// None loads the account's global profile; Some writes only explicitly changed fields.
 	EditProfile {
 		user: Id,
@@ -507,6 +517,20 @@ pub enum Event {
 		guild: Id,
 		stickers: Vec<model::Sticker>,
 	},
+	ScheduledEventUpsert(model::scheduled_events::Event),
+	ScheduledEventDeleted {
+		guild: Id,
+		event: Id,
+	},
+	SoundUpsert(model::soundboard::Sound),
+	SoundDeleted {
+		guild: Id,
+		sound: Id,
+	},
+	SoundsReplaced {
+		guild: Id,
+		sounds: Vec<model::soundboard::Sound>,
+	},
 	Interaction(interactions::Event),
 	ApplicationCommands {
 		channel: Id,
@@ -635,6 +659,17 @@ pub enum Event {
 		user: Id,
 		request: u64,
 		result: Result<String, auth::Failure>,
+	},
+	SoundboardPlay {
+		channel: Id,
+		sound: Id,
+		request: u64,
+		result: Result<(), auth::Failure>,
+	},
+	SoundboardSounds {
+		guild: Id,
+		request: u64,
+		result: Result<Vec<model::soundboard::Sound>, auth::Failure>,
 	},
 	BadgeSettings {
 		request: u64,
@@ -2791,6 +2826,20 @@ impl State {
 			self.apply_stream_preview(guild, channel, user, request, Err(auth::Failure::Capacity));
 			return;
 		}
+		if let Command::SoundboardPlay {
+			channel,
+			sound,
+			request,
+			..
+		} = command
+		{
+			self.apply_soundboard_play(channel, sound.id, request, Err(auth::Failure::Capacity));
+			return;
+		}
+		if let Command::SoundboardSounds { guild, request } = command {
+			self.apply_soundboard_sounds(guild, request, Err(auth::Failure::Protocol));
+			return;
+		}
 
 		if let Command::Voice(control) = command {
 			match control {
@@ -3200,6 +3249,9 @@ impl State {
 			}
 			Event::Typing(_) => unreachable!("typing is handled before timeline invalidation"),
 			Event::Permissions(mut event) => {
+				if let permissions::Event::UnavailableGuild(guild) = &event {
+					self.server_admin.clear_scheduled_events_and_sounds(*guild);
+				}
 				let known = |id: Id| self.guild(id).is_some();
 				match &mut event {
 					permissions::Event::Snapshot(snapshot)
@@ -3470,11 +3522,48 @@ impl State {
 				self.apply_stream_preview(guild, channel, user, request, result);
 				Ok(())
 			}
+			Event::SoundboardPlay {
+				channel,
+				sound,
+				request,
+				result,
+			} => {
+				self.apply_soundboard_play(channel, sound, request, result);
+				Ok(())
+			}
+			Event::SoundboardSounds {
+				guild,
+				request,
+				result,
+			} => {
+				self.apply_soundboard_sounds(guild, request, result);
+				Ok(())
+			}
 			Event::BadgeSettings { request, result } => {
 				self.apply_badge_settings(request, result);
 				Ok(())
 			}
 
+			Event::ScheduledEventUpsert(event) => {
+				self.server_admin.upsert_scheduled_event(event);
+				Ok(())
+			}
+			Event::ScheduledEventDeleted { guild, event } => {
+				self.server_admin.remove_scheduled_event(guild, event);
+				Ok(())
+			}
+			Event::SoundUpsert(sound) => {
+				self.server_admin.upsert_sound(sound);
+				Ok(())
+			}
+			Event::SoundDeleted { guild, sound } => {
+				self.server_admin.remove_sound(guild, sound);
+				Ok(())
+			}
+			Event::SoundsReplaced { guild, sounds } => {
+				self.server_admin.replace_sounds(guild, sounds);
+				Ok(())
+			}
 			Event::GuildEmojis { guild, emojis } => {
 				if let Some(index) = self.guilds.iter().position(|g| g.id == guild) {
 					let previous = self.guilds[index]
@@ -4949,6 +5038,12 @@ impl Event {
 				Self::Permissions(event) => event.bytes(),
 				Self::GuildEmojis { emojis, .. } => custom_emoji_bytes(emojis),
 				Self::GuildStickers { stickers, .. } => sticker_bytes(stickers),
+				Self::ScheduledEventUpsert(event) => event.heap_bytes(),
+				Self::SoundUpsert(sound) => sound.heap_bytes(),
+				Self::SoundsReplaced { sounds, .. } => {
+					sounds.len() * size_of::<model::soundboard::Sound>()
+						+ sounds.iter().map(|sound| sound.heap_bytes()).sum::<usize>()
+				}
 				Self::StickerPacks(result) => result.as_ref().map_or(0, stickers::pack_bytes),
 				Self::Sticker { result, .. } => result.as_ref().map_or(0, Sticker::heap_bytes),
 				Self::GuildChanged(patch) => [&patch.name, &patch.icon, &patch.banner]

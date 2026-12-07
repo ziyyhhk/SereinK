@@ -317,6 +317,35 @@ impl DiscordApi {
 					.map(Outcome::Sounds)
 					.map_err(reconcile_failure)
 			}
+			Action::LoadAutoModerationRules => self
+				.list_rules(guild)
+				.await
+				.map(Outcome::AutoModerationRules),
+			Action::CreateAutoModerationRule { rule } => {
+				self.create_rule(guild, rule).await.map_err(write_failure)?;
+				self.list_rules(guild)
+					.await
+					.map(Outcome::AutoModerationRules)
+					.map_err(reconcile_failure)
+			}
+			Action::EditAutoModerationRule { rule, edit } => {
+				self.modify_rule(guild, *rule, edit)
+					.await
+					.map_err(write_failure)?;
+				self.list_rules(guild)
+					.await
+					.map(Outcome::AutoModerationRules)
+					.map_err(reconcile_failure)
+			}
+			Action::DeleteAutoModerationRule { rule } => {
+				self.delete_rule(guild, *rule)
+					.await
+					.map_err(write_failure)?;
+				self.list_rules(guild)
+					.await
+					.map(Outcome::AutoModerationRules)
+					.map_err(reconcile_failure)
+			}
 			Action::LoadBans { after } => self.admin_bans(guild, *after).await,
 			Action::Unban { user } => {
 				let bytes = self

@@ -788,6 +788,16 @@ The picker reads at most 8 MiB and does not retain the selected path. Create and
 Expressions permissions gate writes, including creator-only edits where applicable.
 Offline decoder, reducer and UI checks do not establish live normal-account interoperability.
 
+### Member profiles, server tags, events, soundboard, discovery and safety — December 2026
+
+The signed-in account's own per-server profile is editable (nickname, avatar, banner and bio) and sends `PATCH /guilds/{id}/members/@me`. This is an official-client/user-token route (**unofficial**; Discord's public documentation covers bot member editing, not this `@me` shape) and live behaviour is **unverified** without a real session. The same surface wears or removes this server's identity tag through `PUT /users/@me/clan` (**unofficial**), confirmed by a fresh profile read. Server Settings › Server Tag edits the guild's own tag and badge (tag text, badge choice and badge colours) through `PATCH /guilds/{id}/profile`, gated on the `GUILD_TAGS` feature: without that perk the page shows only the current tag and notes the perk is enabled from the official client's Boosting tab. Display of an already-worn tag is described under “Server identity tags” below.
+
+Scheduled events have documented CRUD (`GET/POST /guilds/{id}/scheduled-events`, `PATCH/DELETE /guilds/{id}/scheduled-events/{event}`) from the server menu; the route shapes are **documented**, but normal-account acceptance of user-token requests remains **unofficial/live-unverified**. Live Gateway updates are applied as they arrive: `GUILD_SCHEDULED_EVENT_CREATE`/`UPDATE` upsert and `GUILD_SCHEDULED_EVENT_DELETE` removes. Soundboard sounds have CRUD over the documented guild routes (`GET/POST /guilds/{id}/soundboard-sounds`, `PATCH/DELETE /guilds/{id}/soundboard-sounds/{sound}`) on Server Settings › Soundboard, and sending uses the documented `POST /channels/{id}/send-soundboard-sound` REST route from the in-call soundboard panel. **Playback of received soundboard sounds is not implemented** — other members' plays are neither fetched nor played. Live Gateway updates (`GUILD_SOUNDBOARD_SOUND_CREATE`/`UPDATE`/`DELETE` and `GUILD_SOUNDBOARD_SOUNDS_UPDATE`) keep the local sound catalog current.
+
+Safety Setup also carries `safety_alerts_channel_id` through the documented guild route. Timed incident pauses use the documented `PUT /guilds/{id}/incident-actions` (`invites_disabled_until`, `dms_disabled_until`) from Security Actions in the server menu, while indefinite pauses ride the documented mutable guild features (`INVITES_DISABLED`, `RAID_ALERTS_DISABLED`) in the same guild save. The Discovery page toggles the `DISCOVERABLE` guild feature, and the Web page claims or changes the vanity code through the documented `PATCH /guilds/{id}/vanity-url`, gated in the UI on Boost Level 3 / `VANITY_URL`. Boost Perks reads the account's slots (`GET /users/@me/guilds/premium/subscription-slots`, **unofficial** official-client route), applies an already-owned slot (`PUT /guilds/{id}/premium/subscriptions`) and removes one (`DELETE /guilds/{id}/premium/subscriptions/{subscription}`); buying or gifting boosts remains official-client billing, with no purchase flow here.
+
+AutoMod is in progress: `crates/model/src/auto_moderation.rs` and the matching protocol/API slice over the documented `/guilds/{id}/auto-moderation/rules` routes exist in the tree, but there is no `Page::AutoMod` UI page in `crates/ui/src/server_settings.rs`, so editing rules from the interface is still landing. Normal-account acceptance of the user-token routes above remains **unofficial and live-unverified**; synthetic/offline tests are not service-compatibility evidence.
+
 ## Group conversation actions — September 11, 2026
 
 Group DM rows and the conversation header expose Edit Group, Mute/Unmute
@@ -865,8 +875,8 @@ The native editor updates global display name, bio, pronouns and accent color th
 the unofficial normal-user `PATCH /users/@me` route, then verifies a fresh global
 profile read. Only deliberate changed fields are sent; failures remain visible and
 uncertain saves require reload. Mock HTTP and reducer/UI tests pass; no live profile
-was read or changed. Avatar/banner uploads, username, guild profiles and security
-settings remain outside this editor. Sources, limits and reproduction are in
+was read or changed. Avatar/banner uploads, username and security
+settings remain outside this editor; per-server member profiles and wearing a server tag are edited on their own surfaces (see “Server settings” and “Server identity tags” below). Sources, limits and reproduction are in
 in-app profile settings.
 
 ## Outgoing camera capture — September 12, 2026
@@ -1351,7 +1361,7 @@ Loaded threads (September 10): READY guild thread arrays follow the original [di
 
 Serein is unofficial and not endorsed by Discord. No normal-user live session has been tested. Technical compatibility does not imply approval. Discord forbids normal-account automation outside its OAuth2/bot API and warns of account termination ([policy](https://support.discord.com/hc/en-us/articles/115002192352-Automated-User-Accounts-Self-Bots)); its [terms](https://discord.com/terms) also apply.
 
-Server identity tags (September 19): Discord's documented [User object](https://docs.discord.com/developers/resources/user#user-object) may include `primary_guild` with an enabled identity, guild ID, tag and badge hash. Serein retains a valid identity from ordinary user payloads for profile cards, server-channel and thread member rows, one-to-one DM rows and, since November 2026, message author headers (cozy and compact; Settings › Chat can leave them out of messages). Cached history is stored without the identity, so restored rows show tags only after the message author is seen in a fresh payload. Profile cards can therefore show it before the unofficial extended-profile request completes or when that request fails; a completed extended profile remains authoritative, including removal of a stale tag. The older duplicated `clan` shape is accepted only as a bounded fallback. Normal-account delivery remains live-unverified.
+Server identity tags (September 19): Discord's documented [User object](https://docs.discord.com/developers/resources/user#user-object) may include `primary_guild` with an enabled identity, guild ID, tag and badge hash. Serein retains a valid identity from ordinary user payloads for profile cards, server-channel and thread member rows, one-to-one DM rows and, since November 2026, message author headers (cozy and compact; Settings › Chat can leave them out of messages). Cached history is stored without the identity, so restored rows show tags only after the message author is seen in a fresh payload. Profile cards can therefore show it before the unofficial extended-profile request completes or when that request fails; a completed extended profile remains authoritative, including removal of a stale tag. The older duplicated `clan` shape is accepted only as a bounded fallback. Normal-account delivery remains live-unverified. Wearing or removing that tag is implemented through `PUT /users/@me/clan` (**unofficial**, confirmed by a fresh profile read), and editing the guild's own tag/badge is covered under “Server settings” (`GUILD_TAGS`-gated).
 
 | Capability | Credential / evidence | Classification | Serein status / fallback |
 |---|---|---|---|
@@ -1401,7 +1411,7 @@ The handoff is original code in `crates/platform/src/login-handoff.js` and the L
 
 Navigation is limited to Discord’s HTTPS origin; new windows and downloads are blocked. Third-party challenge subframes are left to the platform engine; popup-dependent methods may fail. The login page keeps the platform engine; no official desktop-client user agent or properties are supplied. Serein's own connections present the browser identity described in [authentication](authentication.md) (unofficial, live-unverified). Resume URLs are restricted to recognized Discord gateway hosts.
 
-September 10 People/avatar continuation: the member subscription uses the opcode 14 shape found in the current original discord.py-self implementation. [Original lazy-guild research](https://arandomnewaccount.gitlab.io/discord-unofficial-docs/lazy_guilds.html) describes list positions including groups and ambiguous empty SYNC responses; it is unofficial evidence, not a service guarantee. A newer opcode 37 has also been [reported by Userdoccers](https://github.com/discord-userdoccers/discord-userdoccers/issues/191); Serein does not claim opcode 14 works for every account. Channel-specific list identities require the available everyone-role permissions and channel overwrites. The small noncryptographic Murmur3 identity calculation is implemented locally and checked against known vectors; no third-party client code blocks were copied. This identity selects a list; it grants no permissions. No complete member directory is fetched or persisted. Profile cards expose only available name, ID and avatar, not invented bios, roles or relationships. Server-specific custom avatars and full profile endpoints remain unsupported.
+September 10 People/avatar continuation: the member subscription uses the opcode 14 shape found in the current original discord.py-self implementation. [Original lazy-guild research](https://arandomnewaccount.gitlab.io/discord-unofficial-docs/lazy_guilds.html) describes list positions including groups and ambiguous empty SYNC responses; it is unofficial evidence, not a service guarantee. A newer opcode 37 has also been [reported by Userdoccers](https://github.com/discord-userdoccers/discord-userdoccers/issues/191); Serein does not claim opcode 14 works for every account. Channel-specific list identities require the available everyone-role permissions and channel overwrites. The small noncryptographic Murmur3 identity calculation is implemented locally and checked against known vectors; no third-party client code blocks were copied. This identity selects a list; it grants no permissions. No complete member directory is fetched or persisted. Profile cards expose only available name, ID and avatar, not invented bios, roles or relationships. The signed-in account's own server-specific avatar, nickname, banner and bio are now editable (see “Server settings”); other members' full server profiles beyond loaded metadata are not fetched here.
 
 ## DM voice evidence — September 10
 
@@ -2103,8 +2113,8 @@ invite URL, choose **Check Invite**, review the server, then choose **Join Serve
 The explicit lookup reuses the 32-entry/4-KiB-per-preview/five-minute cache and
 single in-flight lookup guard; automatic message cards still require readable history.
 Input is limited to 512 characters/2048 bytes, with invite codes limited to 100 ASCII
-characters. Dialog state clears across account generations. Discovery opens Discord's
-public server directory in the browser; native Discovery is not implemented.
+characters. Dialog state clears across account generations. Directory browsing opens Discord's
+public server directory in the browser; there is no native directory browser. Listing this server is separate: Server Settings › Discovery toggles the `DISCOVERABLE` feature (see “Server settings”).
 
 
 ### Account activity sharing and server observations (September 11, 2026)
@@ -2426,7 +2436,7 @@ and only changed permission bits are merged into a fresh role before a write.
 The role and image shapes follow Discord's [role documentation](https://docs.discord.com/developers/topics/permissions#role-object)
 and [image formatting reference](https://docs.discord.com/developers/reference#image-formatting).
 Role icons require ROLE_ICONS; enhanced colors require ENHANCED_ROLE_COLORS.
-There is no boost purchase flow or invented role-link support. Static icon uploads
+There is no boost purchase flow (applying/removing an already-owned slot is implemented under Server Settings › Boost Perks; purchase/gift stays official-client billing) or invented role-link support. Static icon uploads
 reuse the bounded native image worker. Member counts remain unknown when the count
 route is unavailable. Member search retains the existing unofficial normal-user
 members-search path and additionally requires Manage Server. No directory scraping

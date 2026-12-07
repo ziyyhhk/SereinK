@@ -30,6 +30,7 @@ pub struct View {
 	pub stickers: Option<Stickers>,
 	pub scheduled_events: Option<Vec<crate::scheduled_events::Event>>,
 	pub sounds: Option<Vec<crate::soundboard::Sound>>,
+	pub auto_moderation_rules: Option<Vec<crate::auto_moderation::Rule>>,
 	pub members: Option<Members>,
 	pub bans: Option<model::server_admin::Bans>,
 	pub ban_limit_reached: bool,
@@ -87,6 +88,135 @@ impl View {
 			self.ban_limit_reached = false;
 			self.permission_revision = self.permission_revision.wrapping_add(1);
 		}
+	}
+	pub(crate) fn upsert_scheduled_event(&mut self, event: model::scheduled_events::Event) {
+		if self.guild != Some(event.guild) || !event.valid() {
+			return;
+		}
+		let items = self.scheduled_events.get_or_insert_with(Vec::new);
+		match items.iter().position(|row| row.id == event.id) {
+			Some(index) => {
+				let prospective = live_scheduled_events_bytes(items)
+					.saturating_sub(
+						size_of::<model::scheduled_events::Event>() + items[index].heap_bytes(),
+					)
+					.saturating_add(
+						size_of::<model::scheduled_events::Event>() + event.heap_bytes(),
+					);
+				if prospective > model::server_admin::MAX_BYTES {
+					return;
+				}
+				items[index] = event;
+			}
+			None => {
+				if items.len() >= model::scheduled_events::MAX_EVENTS
+					|| live_scheduled_events_bytes(items).saturating_add(
+						size_of::<model::scheduled_events::Event>() + event.heap_bytes(),
+					) > model::server_admin::MAX_BYTES
+				{
+					return;
+				}
+				items.push(event);
+			}
+		}
+		self.revision = self.revision.wrapping_add(1);
+	}
+	pub(crate) fn remove_scheduled_event(&mut self, guild: Id, event: Id) {
+		if self.guild != Some(guild) {
+			return;
+		}
+		let changed = match self.scheduled_events.as_mut() {
+			Some(items) => {
+				let before = items.len();
+				items.retain(|row| row.id != event);
+				let changed = items.len() != before;
+				if changed {
+					items.shrink_to_fit();
+				}
+				changed
+			}
+			None => false,
+		};
+		if changed {
+			self.revision = self.revision.wrapping_add(1);
+		}
+	}
+	pub(crate) fn upsert_sound(&mut self, sound: model::soundboard::Sound) {
+		if self.guild != Some(sound.guild) || !sound.valid() {
+			return;
+		}
+		let items = self.sounds.get_or_insert_with(Vec::new);
+		match items.iter().position(|row| row.id == sound.id) {
+			Some(index) => {
+				let prospective = live_sounds_bytes(items)
+					.saturating_sub(
+						size_of::<model::soundboard::Sound>() + items[index].heap_bytes(),
+					)
+					.saturating_add(size_of::<model::soundboard::Sound>() + sound.heap_bytes());
+				if prospective > model::server_admin::MAX_BYTES {
+					return;
+				}
+				items[index] = sound;
+			}
+			None => {
+				if items.len() >= MAX_LIVE_SOUNDS
+					|| live_sounds_bytes(items)
+						.saturating_add(size_of::<model::soundboard::Sound>() + sound.heap_bytes())
+						> model::server_admin::MAX_BYTES
+				{
+					return;
+				}
+				items.push(sound);
+			}
+		}
+		self.revision = self.revision.wrapping_add(1);
+	}
+	pub(crate) fn remove_sound(&mut self, guild: Id, sound: Id) {
+		if self.guild != Some(guild) {
+			return;
+		}
+		let changed = match self.sounds.as_mut() {
+			Some(items) => {
+				let before = items.len();
+				items.retain(|row| row.id != sound);
+				let changed = items.len() != before;
+				if changed {
+					items.shrink_to_fit();
+				}
+				changed
+			}
+			None => false,
+		};
+		if changed {
+			self.revision = self.revision.wrapping_add(1);
+		}
+	}
+	pub(crate) fn replace_sounds(&mut self, guild: Id, sounds: Vec<model::soundboard::Sound>) {
+		if self.guild != Some(guild)
+			|| sounds.len() > MAX_LIVE_SOUNDS
+			|| sounds
+				.iter()
+				.any(|sound| sound.guild != guild || !sound.valid())
+			|| live_sounds_bytes(&sounds) > model::server_admin::MAX_BYTES
+		{
+			return;
+		}
+		let mut seen = std::collections::BTreeSet::new();
+		if sounds.iter().any(|sound| !seen.insert(sound.id)) {
+			return;
+		}
+		self.sounds = Some(sounds);
+		self.revision = self.revision.wrapping_add(1);
+	}
+	/// Clears both live lists when their guild went away (`GUILD_DELETE` reaches
+	/// this client as `UnavailableGuild` for the deleted guild).
+	pub(crate) fn clear_scheduled_events_and_sounds(&mut self, guild: Id) {
+		if self.guild != Some(guild) || (self.scheduled_events.is_none() && self.sounds.is_none()) {
+			return;
+		}
+		self.scheduled_events = None;
+		self.sounds = None;
+		self.revision = self.revision.wrapping_add(1);
 	}
 	pub(crate) fn reset(&mut self) {
 		*self = Self {
@@ -290,6 +420,11 @@ impl State {
 					.as_ref()
 					.zip(self.user.as_ref())
 					.is_some_and(|(uploader, user)| uploader.id == user.id))
+	}
+	/// Auto-moderation create, edit and delete all require Manage Server, the
+	/// same gate as opening these settings.
+	pub fn can_open_auto_moderation_settings(&self, guild: Id) -> bool {
+		self.can_manage_guild(guild)
 	}
 	pub fn can_open_member_settings(&self, guild: Id) -> bool {
 		self.can_manage_guild(guild)
@@ -595,6 +730,13 @@ impl State {
 			Action::EditSound { sound, .. } | Action::DeleteSound { sound } => {
 				self.can_edit_sound(guild, *sound)
 			}
+			Action::LoadAutoModerationRules => self.can_open_auto_moderation_settings(guild),
+			Action::CreateAutoModerationRule { .. } => {
+				self.can_open_auto_moderation_settings(guild)
+			}
+			Action::EditAutoModerationRule { .. } | Action::DeleteAutoModerationRule { .. } => {
+				self.can_open_auto_moderation_settings(guild)
+			}
 			Action::LoadMembers(_) => self.can_open_member_settings(guild),
 			Action::LoadBans { after } => self.ban_list_action_allowed(guild, *after),
 			Action::Unban { user } => self.can_unban_guild_member(guild, *user),
@@ -720,6 +862,64 @@ impl State {
 				}
 				if let model::Patch::Value(emoji_name) = &mut edit.emoji_name {
 					emoji_name.shrink_to_fit();
+				}
+			}
+			Action::CreateAutoModerationRule { rule } => {
+				rule.name.shrink_to_fit();
+				for value in &mut rule.trigger_metadata.keyword_filter {
+					value.shrink_to_fit();
+				}
+				rule.trigger_metadata.keyword_filter.shrink_to_fit();
+				for value in &mut rule.trigger_metadata.regex_patterns {
+					value.shrink_to_fit();
+				}
+				rule.trigger_metadata.regex_patterns.shrink_to_fit();
+				rule.trigger_metadata.presets.shrink_to_fit();
+				for value in &mut rule.trigger_metadata.allow_list {
+					value.shrink_to_fit();
+				}
+				rule.trigger_metadata.allow_list.shrink_to_fit();
+				for row in &mut rule.actions {
+					if let Some(custom_message) = &mut row.custom_message {
+						custom_message.shrink_to_fit();
+					}
+				}
+				rule.actions.shrink_to_fit();
+				rule.exempt_roles.shrink_to_fit();
+				rule.exempt_channels.shrink_to_fit();
+			}
+			Action::EditAutoModerationRule { edit, .. } => {
+				if let Some(name) = &mut edit.name {
+					name.shrink_to_fit();
+				}
+				if let Some(metadata) = &mut edit.trigger_metadata {
+					for value in &mut metadata.keyword_filter {
+						value.shrink_to_fit();
+					}
+					metadata.keyword_filter.shrink_to_fit();
+					for value in &mut metadata.regex_patterns {
+						value.shrink_to_fit();
+					}
+					metadata.regex_patterns.shrink_to_fit();
+					metadata.presets.shrink_to_fit();
+					for value in &mut metadata.allow_list {
+						value.shrink_to_fit();
+					}
+					metadata.allow_list.shrink_to_fit();
+				}
+				if let Some(actions) = &mut edit.actions {
+					for row in actions.iter_mut() {
+						if let Some(custom_message) = &mut row.custom_message {
+							custom_message.shrink_to_fit();
+						}
+					}
+					actions.shrink_to_fit();
+				}
+				if let Some(values) = &mut edit.exempt_roles {
+					values.shrink_to_fit();
+				}
+				if let Some(values) = &mut edit.exempt_channels {
+					values.shrink_to_fit();
 				}
 			}
 			_ => {}
@@ -959,6 +1159,14 @@ impl State {
 					}
 					_ => false,
 				}
+			} else if matches!(
+				action,
+				Action::LoadAutoModerationRules
+					| Action::CreateAutoModerationRule { .. }
+					| Action::EditAutoModerationRule { .. }
+					| Action::DeleteAutoModerationRule { .. }
+			) {
+				!self.can_open_auto_moderation_settings(event.guild)
 			} else if matches!(action, Action::LoadBans { .. } | Action::Unban { .. }) {
 				!self.can_open_ban_settings(event.guild)
 			} else if let Action::EditOwnGuildMember { nick, .. } = action {
@@ -1141,6 +1349,15 @@ impl State {
 				),
 				Outcome::Sounds(items),
 			) => items.iter().all(|row| row.guild == event.guild),
+			(
+				Some(
+					Action::LoadAutoModerationRules
+					| Action::CreateAutoModerationRule { .. }
+					| Action::EditAutoModerationRule { .. }
+					| Action::DeleteAutoModerationRule { .. },
+				),
+				Outcome::AutoModerationRules(items),
+			) => items.iter().all(|row| row.guild == event.guild),
 			(Some(action), Outcome::Stickers(page)) if action.sticker() => {
 				page.items
 					.iter()
@@ -1225,6 +1442,9 @@ impl State {
 			}
 			Outcome::Sounds(items) => {
 				self.server_admin.sounds = Some(items);
+			}
+			Outcome::AutoModerationRules(items) => {
+				self.server_admin.auto_moderation_rules = Some(items);
 			}
 			Outcome::Members(page) => {
 				if let Some(enabled) = page.show_in_channel_list {
@@ -1371,6 +1591,7 @@ impl State {
 					| Action::LoadStickers
 					| Action::LoadScheduledEvents
 					| Action::LoadSounds
+					| Action::LoadAutoModerationRules
 					| Action::Invites(model::server_invites::Action::Load)
 					| Action::Integrations(model::server_integrations::Action::Load { .. })
 					| Action::LoadMembers(_)
@@ -1387,6 +1608,18 @@ impl State {
 
 /// The permission a member moderation needs. Context menus hold it without Manage Server,
 /// so their results are not tied to the settings member page.
+const MAX_LIVE_SOUNDS: usize = 512;
+
+fn live_scheduled_events_bytes(items: &[model::scheduled_events::Event]) -> usize {
+	items.len() * size_of::<model::scheduled_events::Event>()
+		+ items.iter().map(|row| row.heap_bytes()).sum::<usize>()
+}
+
+fn live_sounds_bytes(items: &[model::soundboard::Sound]) -> usize {
+	items.len() * size_of::<model::soundboard::Sound>()
+		+ items.iter().map(|row| row.heap_bytes()).sum::<usize>()
+}
+
 fn moderation_permission(action: &Action) -> Option<u128> {
 	match action {
 		Action::Kick { .. } => Some(p::KICK_MEMBERS),
@@ -1573,6 +1806,238 @@ mod invite_tests {
 			assert!(state.server_admin.needs_refresh);
 			assert!(!state.server_admin.invites.as_ref().unwrap().paused());
 		}
+	}
+}
+
+#[cfg(test)]
+mod live_dispatch_tests {
+	use super::*;
+	use crate::{Envelope, Event as CoreEvent};
+
+	fn scheduled_event(id: u64, guild: u64, name: &str) -> model::scheduled_events::Event {
+		model::scheduled_events::Event {
+			id: Id(id),
+			guild: Id(guild),
+			channel_id: Some(Id(20)),
+			creator_id: Some(Id(40)),
+			name: name.into(),
+			description: None,
+			start_time: "2026-01-01T20:00:00Z".into(),
+			end_time: None,
+			privacy_level: model::scheduled_events::GUILD_ONLY,
+			status: model::scheduled_events::SCHEDULED,
+			entity_type: model::scheduled_events::VOICE,
+			entity_id: None,
+			location: None,
+			image: None,
+			user_count: None,
+		}
+	}
+
+	fn sound(id: u64, guild: u64, name: &str) -> model::soundboard::Sound {
+		model::soundboard::Sound {
+			id: Id(id),
+			guild: Id(guild),
+			name: name.into(),
+			emoji_id: None,
+			emoji_name: None,
+			volume: 1.0,
+			available: true,
+			user: None,
+		}
+	}
+
+	fn state() -> State {
+		let mut state = State {
+			auth: AuthState::Authenticated,
+			gateway_connected: true,
+			user: Some(model::User {
+				username: None,
+				primary_guild: None,
+				cosmetics: None,
+				id: Id(1),
+				name: "Synthetic".into(),
+				avatar: None,
+				discriminator: 0,
+				kind: Default::default(),
+				webhook: false,
+			}),
+			guilds: vec![model::Guild {
+				banner: None,
+				default_message_notifications: None,
+				stickers: None,
+				id: Id(2),
+				name: "Synthetic".into(),
+				icon: None,
+				emojis: None,
+			}],
+			..Default::default()
+		};
+		state.permissions.guilds.insert(
+			Id(2),
+			p::Guild {
+				id: Id(2),
+				owner: Some(Id(99)),
+				member: Some(p::Member {
+					roles: vec![],
+					timeout_until: None,
+				}),
+				roles: Some(vec![p::Role {
+					id: Id(2),
+					name: "@everyone".into(),
+					bits: p::MANAGE_GUILD_EXPRESSIONS,
+					color: 0,
+					secondary_color: None,
+					tertiary_color: None,
+					position: 0,
+					hoist: false,
+					managed: false,
+				}]),
+			},
+		);
+		state.server_admin.guild = Some(Id(2));
+		state.server_admin.scheduled_events = Some(Vec::new());
+		state.server_admin.sounds = Some(Vec::new());
+		state
+	}
+
+	fn deliver(state: &mut State, event: CoreEvent) {
+		state.apply(Envelope {
+			generation: state.generation,
+			event,
+		});
+	}
+
+	#[test]
+	fn live_events_update_only_the_open_guild_within_caps() {
+		let mut state = state();
+		deliver(
+			&mut state,
+			CoreEvent::ScheduledEventUpsert(scheduled_event(30, 2, "Launch night")),
+		);
+		deliver(
+			&mut state,
+			CoreEvent::ScheduledEventUpsert(scheduled_event(30, 2, "Launch night, moved")),
+		);
+		let events = state.server_admin.scheduled_events.as_ref().unwrap();
+		assert_eq!(events.len(), 1, "an update replaces the same event ID");
+		assert_eq!(events[0].name, "Launch night, moved");
+
+		deliver(
+			&mut state,
+			CoreEvent::ScheduledEventUpsert(scheduled_event(31, 9, "Foreign guild")),
+		);
+		assert_eq!(
+			state.server_admin.scheduled_events.as_ref().unwrap().len(),
+			1
+		);
+
+		deliver(&mut state, CoreEvent::SoundUpsert(sound(5, 2, "Yay")));
+		deliver(
+			&mut state,
+			CoreEvent::SoundUpsert(sound(5, 2, "Yay updated")),
+		);
+		let sounds = state.server_admin.sounds.as_ref().unwrap();
+		assert_eq!(sounds.len(), 1);
+		assert_eq!(sounds[0].name, "Yay updated");
+
+		deliver(&mut state, CoreEvent::SoundUpsert(sound(6, 9, "Foreign")));
+		assert_eq!(state.server_admin.sounds.as_ref().unwrap().len(), 1);
+
+		// A replacement carrying a repeated sound ID is rejected as a whole.
+		deliver(
+			&mut state,
+			CoreEvent::SoundsReplaced {
+				guild: Id(2),
+				sounds: vec![sound(6, 2, "quack"), sound(6, 2, "quack again")],
+			},
+		);
+		assert_eq!(state.server_admin.sounds.as_ref().unwrap()[0].id, Id(5));
+		deliver(
+			&mut state,
+			CoreEvent::SoundsReplaced {
+				guild: Id(2),
+				sounds: vec![sound(6, 2, "quack")],
+			},
+		);
+		assert_eq!(state.server_admin.sounds.as_ref().unwrap()[0].id, Id(6));
+
+		deliver(
+			&mut state,
+			CoreEvent::ScheduledEventDeleted {
+				guild: Id(9),
+				event: Id(30),
+			},
+		);
+		assert_eq!(
+			state.server_admin.scheduled_events.as_ref().unwrap().len(),
+			1
+		);
+		deliver(
+			&mut state,
+			CoreEvent::ScheduledEventDeleted {
+				guild: Id(2),
+				event: Id(30),
+			},
+		);
+		assert!(
+			state
+				.server_admin
+				.scheduled_events
+				.as_ref()
+				.unwrap()
+				.is_empty()
+		);
+		deliver(
+			&mut state,
+			CoreEvent::SoundDeleted {
+				guild: Id(2),
+				sound: Id(6),
+			},
+		);
+		assert!(state.server_admin.sounds.as_ref().unwrap().is_empty());
+
+		for id in 1000..1100 {
+			deliver(
+				&mut state,
+				CoreEvent::ScheduledEventUpsert(scheduled_event(id, 2, &format!("Event {id}"))),
+			);
+		}
+		assert_eq!(
+			state.server_admin.scheduled_events.as_ref().unwrap().len(),
+			100
+		);
+		deliver(
+			&mut state,
+			CoreEvent::ScheduledEventUpsert(scheduled_event(1100, 2, "One too many")),
+		);
+		let events = state.server_admin.scheduled_events.as_ref().unwrap();
+		assert_eq!(events.len(), 100);
+		assert!(!events.iter().any(|row| row.id == Id(1100)));
+
+		for id in 2000..2512 {
+			deliver(
+				&mut state,
+				CoreEvent::SoundUpsert(sound(id, 2, &format!("Sound {id}"))),
+			);
+		}
+		assert_eq!(state.server_admin.sounds.as_ref().unwrap().len(), 512);
+		deliver(
+			&mut state,
+			CoreEvent::SoundUpsert(sound(2512, 2, "One too many")),
+		);
+		let sounds = state.server_admin.sounds.as_ref().unwrap();
+		assert_eq!(sounds.len(), 512);
+		assert!(!sounds.iter().any(|row| row.id == Id(2512)));
+
+		assert!(state.server_admin.scheduled_events.is_some());
+		assert!(state.server_admin.sounds.is_some());
+		deliver(
+			&mut state,
+			CoreEvent::Permissions(crate::permissions::Event::UnavailableGuild(Id(2))),
+		);
+		assert!(state.server_admin.scheduled_events.is_none());
+		assert!(state.server_admin.sounds.is_none());
 	}
 }
 

@@ -226,6 +226,17 @@ pub enum Action {
 	DeleteSound {
 		sound: Id,
 	},
+	LoadAutoModerationRules,
+	CreateAutoModerationRule {
+		rule: crate::auto_moderation::NewRule,
+	},
+	EditAutoModerationRule {
+		rule: Id,
+		edit: crate::auto_moderation::Edit,
+	},
+	DeleteAutoModerationRule {
+		rule: Id,
+	},
 	LoadMembers(Query),
 	/// Loads one ban page; `after` is the last loaded user ID.
 	LoadBans {
@@ -290,6 +301,7 @@ impl Action {
 				| Self::LoadStickers
 				| Self::LoadScheduledEvents
 				| Self::LoadSounds
+				| Self::LoadAutoModerationRules
 				| Self::LoadMembers(_)
 				| Self::LoadBans { .. }
 				| Self::Prune { execute: false, .. }
@@ -378,13 +390,16 @@ impl Action {
 					&& valid_sticker_fields(name, description, tags)
 			}
 			Self::DeleteSticker { id } => id.0 != 0,
-			Self::LoadScheduledEvents | Self::LoadSounds => true,
+			Self::LoadScheduledEvents | Self::LoadSounds | Self::LoadAutoModerationRules => true,
 			Self::CreateScheduledEvent { event } => event.valid(),
 			Self::EditScheduledEvent { event, edit } => event.0 != 0 && edit.valid(),
 			Self::DeleteScheduledEvent { event } => event.0 != 0,
 			Self::CreateSound { sound } => sound.valid(),
 			Self::EditSound { sound, edit } => sound.0 != 0 && edit.valid(),
 			Self::DeleteSound { sound } => sound.0 != 0,
+			Self::CreateAutoModerationRule { rule } => rule.valid(),
+			Self::EditAutoModerationRule { rule, edit } => rule.0 != 0 && edit.valid(),
+			Self::DeleteAutoModerationRule { rule } => rule.0 != 0,
 			Self::LoadMembers(query) => query.valid(),
 			Self::LoadBans { after } => after.is_none_or(|id| id.0 != 0),
 			Self::Unban { user } => user.0 != 0,
@@ -443,6 +458,7 @@ pub enum Result {
 	Stickers(Stickers),
 	ScheduledEvents(Vec<crate::scheduled_events::Event>),
 	Sounds(Vec<crate::soundboard::Sound>),
+	AutoModerationRules(Vec<crate::auto_moderation::Rule>),
 	Members(Members),
 	Member(Box<Member>),
 	Bans(Bans),
@@ -545,6 +561,10 @@ impl Result {
 					items.capacity() * size_of::<crate::soundboard::Sound>()
 						+ items.iter().map(|row| row.heap_bytes()).sum::<usize>()
 				}
+				Self::AutoModerationRules(items) => {
+					items.capacity() * size_of::<crate::auto_moderation::Rule>()
+						+ items.iter().map(|row| row.heap_bytes()).sum::<usize>()
+				}
 				Self::Members(page) => page.bytes(),
 				Self::Member(member) => member.bytes(),
 				Self::Bans(page) => page.bytes(),
@@ -603,6 +623,10 @@ impl Result {
 						&& items.iter().all(|row| row.valid())
 				}
 				Self::Sounds(items) => items.len() <= 512 && items.iter().all(|row| row.valid()),
+				Self::AutoModerationRules(items) => {
+					items.len() <= crate::auto_moderation::MAX_RULES
+						&& items.iter().all(|row| row.valid())
+				}
 				Self::Members(page) => page.valid(),
 				Self::Member(member) => member.valid(),
 				Self::Bans(page) => page.valid(),

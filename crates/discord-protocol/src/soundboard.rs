@@ -120,6 +120,50 @@ pub fn decode_sound(bytes: &[u8], guild: Id) -> Result<Sound, DecodeError> {
 	wire.checked(guild)
 }
 
+/// Decodes a `GUILD_SOUNDBOARD_SOUND_DELETE` dispatch payload
+/// (`{"guild_id": ..., "sound_id": ...}`). Unknown future fields are tolerated;
+/// both IDs must be valid nonzero Discord IDs (enforced by [`Id`]).
+pub fn decode_delete(bytes: &[u8]) -> Result<(Id, Id), DecodeError> {
+	if bytes.len() > MAX_WIRE {
+		return Err(DecodeError);
+	}
+	#[derive(Deserialize)]
+	struct Deleted {
+		guild_id: Id,
+		sound_id: Id,
+	}
+	let wire: Deleted = crate::decode(bytes)?;
+	Ok((wire.guild_id, wire.sound_id))
+}
+
+/// Decodes a `GUILD_SOUNDBOARD_SOUNDS_UPDATE` dispatch payload
+/// (`{"guild_id": ..., "soundboard_sounds": [...]}`), returning the guild and
+/// the full replacement list. Each sound gets the same checks as
+/// [`decode_list`]: a sound naming another guild, or a repeated sound ID,
+/// rejects the whole update.
+pub fn decode_list_update(bytes: &[u8]) -> Result<(Id, Vec<Sound>), DecodeError> {
+	if bytes.len() > MAX_WIRE {
+		return Err(DecodeError);
+	}
+	#[derive(Deserialize)]
+	struct ListUpdate {
+		guild_id: Id,
+		soundboard_sounds: List<SoundDto, MAX_SOUNDS>,
+	}
+	let wire: ListUpdate = crate::decode(bytes)?;
+	let sounds = wire
+		.soundboard_sounds
+		.0
+		.into_iter()
+		.map(|sound| sound.checked(wire.guild_id))
+		.collect::<Result<Vec<_>, _>>()?;
+	let mut seen = std::collections::BTreeSet::new();
+	if sounds.iter().any(|sound| !seen.insert(sound.id)) {
+		return Err(DecodeError);
+	}
+	Ok((wire.guild_id, sounds))
+}
+
 /// The create body. The model check bounds the data URI's shape; the payload is
 /// also decoded here so an oversized or non-base64 sound never reaches the wire.
 pub fn encode_create(sound: &NewSound) -> Result<Value, DecodeError> {
@@ -353,6 +397,46 @@ mod tests {
 			})
 			.is_err()
 		);
+	}
+
+	#[test]
+	fn soundboard_delete_and_list_update_decode_with_guild_checks() {
+		assert_eq!(
+			decode_delete(
+				br#"{"guild_id":"613425648685547541","sound_id":"5","future_field":true}"#
+			)
+			.unwrap(),
+			(GUILD, Id(5))
+		);
+		let (guild, sounds) = decode_list_update(
+			br#"{"guild_id":"613425648685547541","soundboard_sounds":[{"name":"Yay","sound_id":"5","volume":1,"available":true},{"name":"quack","sound_id":"1","volume":0.5,"emoji_name":"duck","available":false}]}"#,
+		)
+		.unwrap();
+		assert_eq!(guild, GUILD);
+		assert_eq!(sounds.len(), 2);
+		assert_eq!(sounds[0].id, Id(5));
+		// The second sound omits guild_id; the envelope guild fills it.
+		assert_eq!(sounds[1].guild, GUILD);
+		assert_eq!(sounds[1].emoji_name.as_deref(), Some("duck"));
+
+		for payload in [
+			br#"{"guild_id":"613425648685547541","sound_id":"0"}"#.as_slice(),
+			br#"{"sound_id":"5"}"#,
+			br#"{"guild_id":"613425648685547541"}"#,
+		] {
+			assert!(decode_delete(payload).is_err(), "{payload:?}");
+		}
+		for payload in [
+			// A sound naming another guild.
+			br#"{"guild_id":"613425648685547541","soundboard_sounds":[{"name":"Yay","sound_id":"5","volume":1,"guild_id":"9","available":true}]}"#.as_slice(),
+			// A repeated sound ID.
+			br#"{"guild_id":"613425648685547541","soundboard_sounds":[{"name":"Yay","sound_id":"5","volume":1,"available":true},{"name":"quack","sound_id":"5","volume":1,"available":true}]}"#,
+			// No sound list under the dispatch envelope key.
+			br#"{"guild_id":"613425648685547541","items":[]}"#,
+		] {
+			assert!(decode_list_update(payload).is_err(), "{payload:?}");
+		}
+		assert!(decode_list_update(&vec![b' '; MAX_WIRE + 1]).is_err());
 	}
 
 	#[test]

@@ -4490,6 +4490,87 @@ impl MessagingUi {
 				if share_clicked {
 					self.screen.launch(state);
 				}
+				if let Some(guild_id) = guild_id {
+					let panel_id =
+						egui::Id::new("soundboard-panel-open").with(channel_id.0);
+					let mut open = ui.ctx().data_mut(|data| {
+						*data.get_temp_mut_or_default::<bool>(panel_id)
+					});
+					ui.horizontal(|ui| {
+						let toggle =
+							ui.add_enabled(connected, egui::Button::new("Play sound"));
+						if toggle.clicked() {
+							open = !open;
+						}
+						toggle.on_hover_text("Play a soundboard sound in this call");
+					});
+					if open {
+						let sounds = state
+							.voice
+							.sounds
+							.as_ref()
+							.filter(|(loaded, _)| *loaded == guild_id)
+							.map(|(_, sounds)| sounds.clone());
+						if sounds.is_none()
+							&& let Some(command) =
+								state.request_soundboard_sounds(guild_id)
+						{
+							commands.push(command);
+						}
+						ui.separator();
+						match sounds {
+							Some(sounds) if !sounds.is_empty() => {
+								for sound in &sounds {
+									ui.horizontal(|ui| {
+										ui.add(
+											egui::Label::new(
+												RichText::new(&sound.name).size(12.0),
+											)
+											.truncate(),
+										);
+										let play = ui.add_enabled(
+											state.can_play_soundboard(channel_id, sound),
+											egui::Button::new("Play"),
+										);
+										if play.clicked()
+											&& let Some(command) = state
+												.request_soundboard_sound(
+													channel_id,
+													sound,
+												)
+										{
+											commands.push(command);
+										}
+									});
+								}
+							}
+							Some(_) => {
+								ui.add(
+									egui::Label::new(
+										RichText::new(
+											"No sounds available in this server",
+										)
+										.size(12.0)
+										.color(colors.muted),
+									)
+									.wrap(),
+								);
+							}
+							None => {
+								ui.add(
+									egui::Label::new(
+										RichText::new("Loading sounds…")
+											.size(12.0)
+											.color(colors.muted),
+									)
+									.selectable(false),
+								);
+							}
+						}
+					}
+					ui.ctx()
+						.data_mut(|data| data.insert_temp(panel_id, open));
+				}
 			});
 		if connected && ui.is_rect_visible(ui.max_rect()) {
 			ui.ctx()

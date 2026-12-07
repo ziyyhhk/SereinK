@@ -27,6 +27,7 @@ enum Page {
 	Safety,
 	AuditLog,
 	Bans,
+	AutoMod,
 	Community,
 	Onboarding,
 	Insights,
@@ -61,7 +62,7 @@ impl Page {
 			Self::Emoji | Self::Stickers | Self::Soundboard => Group::Expression,
 			Self::Members | Self::Roles | Self::Invites | Self::Access => Group::People,
 			Self::Integrations | Self::AppDirectory => Group::Apps,
-			Self::Safety | Self::AuditLog | Self::Bans => Group::Moderation,
+			Self::Safety | Self::AuditLog | Self::Bans | Self::AutoMod => Group::Moderation,
 			Self::Community | Self::Onboarding | Self::Insights | Self::Web | Self::Discovery => {
 				Group::Community
 			}
@@ -89,6 +90,10 @@ impl Page {
 			Self::Soundboard => Some((
 				"Soundboard",
 				"Sounds members can play in this server's voice channels.",
+			)),
+			Self::AutoMod => Some((
+				"AutoMod rules",
+				"Automatic rules that block messages, send alerts, or time out members who break them.",
 			)),
 			Self::Access => Some((
 				"Access",
@@ -146,6 +151,7 @@ impl Page {
 			}
 			Self::Integrations | Self::AppDirectory => state.can_open_integration_settings(guild),
 			Self::Bans => state.can_open_ban_settings(guild),
+			Self::AutoMod => state.can_open_auto_moderation_settings(guild),
 			Self::AuditLog => state.can_open_audit_log_settings(guild),
 		}
 	}
@@ -167,6 +173,7 @@ impl Page {
 			Self::Safety => "server-settings-page-safety",
 			Self::AuditLog => "server-settings-page-audit-log",
 			Self::Bans => "Bans",
+			Self::AutoMod => "AutoMod",
 			Self::Community => "Community Overview",
 			Self::Onboarding => "Onboarding",
 			Self::Insights => "Server Insights",
@@ -211,6 +218,30 @@ pub(super) struct Editor {
 	sound_error: Option<&'static str>,
 	sound_delete_confirm: Option<Id>,
 	sound_editing: Option<(Id, String, f32, String)>,
+	// AutoMod create/edit draft state.
+	automod_name: String,
+	automod_trigger: u8,
+	automod_event_type: u8,
+	automod_keywords: String,
+	automod_regex: String,
+	automod_mention_limit: String,
+	automod_raid_protection: bool,
+	automod_preset_profanity: bool,
+	automod_preset_sexual: bool,
+	automod_preset_slurs: bool,
+	automod_allow_list: String,
+	automod_block: bool,
+	automod_alert: bool,
+	automod_alert_channel: Option<Id>,
+	automod_timeout: bool,
+	automod_timeout_minutes: String,
+	automod_custom_message: String,
+	automod_exempt_roles: Vec<Id>,
+	automod_exempt_channels: Vec<Id>,
+	automod_enabled: bool,
+	automod_editing: Option<Id>,
+	automod_delete_confirm: Option<Id>,
+	automod_submitted: bool,
 }
 
 impl MessagingUi {
@@ -580,6 +611,7 @@ impl Editor {
 				|| state.can_open_integration_settings(guild)
 				|| state.can_open_invite_settings(guild)
 				|| state.can_open_ban_settings(guild)
+				|| state.can_open_auto_moderation_settings(guild)
 				|| state.can_open_audit_log_settings(guild))
 			|| !state.guilds.iter().any(|known| known.id == guild)
 		{
@@ -609,6 +641,8 @@ impl Editor {
 				Page::Members
 			} else if state.can_open_ban_settings(guild) {
 				Page::Bans
+			} else if state.can_open_auto_moderation_settings(guild) {
+				Page::AutoMod
 			} else if state.can_open_integration_settings(guild) {
 				Page::Integrations
 			} else if state.can_open_invite_settings(guild) {
@@ -659,6 +693,14 @@ impl Editor {
 		}
 		if self.page == Page::Bans
 			&& let Some(command) = self.bans.load(state, guild)
+		{
+			commands.push(command);
+		}
+		if self.page == Page::AutoMod
+			&& state.server_admin.guild != Some(guild)
+			&& !state.server_admin.pending
+			&& let Some(command) = state
+				.request_server_admin(guild, model::server_admin::Action::LoadAutoModerationRules)
 		{
 			commands.push(command);
 		}
@@ -795,7 +837,7 @@ impl Editor {
 		avatars: &mut Avatars,
 		commands: &mut Vec<Command>,
 	) {
-		const PAGES: [Page; 21] = [
+		const PAGES: [Page; 22] = [
 			Page::Profile,
 			Page::Tag,
 			Page::Engagement,
@@ -812,6 +854,7 @@ impl Editor {
 			Page::Safety,
 			Page::AuditLog,
 			Page::Bans,
+			Page::AutoMod,
 			Page::Community,
 			Page::Onboarding,
 			Page::Insights,
@@ -1086,6 +1129,10 @@ impl Editor {
 			}
 			Page::Soundboard => {
 				self.soundboard(ui, state, guild, commands);
+				return;
+			}
+			Page::AutoMod => {
+				self.automod(ui, state, guild, commands);
 				return;
 			}
 			Page::Profile
@@ -1469,6 +1516,585 @@ impl Editor {
 			commands.push(command);
 			self.sound_submitted = true;
 			self.sound_editing = None;
+		}
+	}
+
+	fn automod_reset_form(&mut self) {
+		use model::auto_moderation::{KEYWORD, MESSAGE_SEND};
+		self.automod_name.clear();
+		self.automod_trigger = KEYWORD;
+		self.automod_event_type = MESSAGE_SEND;
+		self.automod_keywords.clear();
+		self.automod_regex.clear();
+		self.automod_mention_limit.clear();
+		self.automod_raid_protection = false;
+		self.automod_preset_profanity = false;
+		self.automod_preset_sexual = false;
+		self.automod_preset_slurs = false;
+		self.automod_allow_list.clear();
+		self.automod_block = false;
+		self.automod_alert = false;
+		self.automod_alert_channel = None;
+		self.automod_timeout = false;
+		self.automod_timeout_minutes.clear();
+		self.automod_custom_message.clear();
+		self.automod_exempt_roles.clear();
+		self.automod_exempt_channels.clear();
+		self.automod_enabled = false;
+		self.automod_editing = None;
+		self.automod_delete_confirm = None;
+	}
+
+	fn automod_load_rule(&mut self, rule: &model::auto_moderation::Rule) {
+		use model::auto_moderation::{
+			BLOCK_MESSAGE, PROFANITY, SEND_ALERT_MESSAGE, SEXUAL_CONTENT, SLURS, TIMEOUT_MEMBER,
+		};
+		self.automod_name.clone_from(&rule.name);
+		self.automod_trigger = rule.trigger_type;
+		self.automod_event_type = rule.event_type;
+		self.automod_keywords = rule.trigger_metadata.keyword_filter.join("\n");
+		self.automod_regex = rule.trigger_metadata.regex_patterns.join("\n");
+		self.automod_mention_limit = rule
+			.trigger_metadata
+			.mention_total_limit
+			.map_or_else(String::new, |limit| limit.to_string());
+		self.automod_raid_protection = rule.trigger_metadata.mention_raid_protection_enabled;
+		self.automod_preset_profanity = rule.trigger_metadata.presets.contains(&PROFANITY);
+		self.automod_preset_sexual = rule.trigger_metadata.presets.contains(&SEXUAL_CONTENT);
+		self.automod_preset_slurs = rule.trigger_metadata.presets.contains(&SLURS);
+		self.automod_allow_list = rule.trigger_metadata.allow_list.join("\n");
+		let block = rule
+			.actions
+			.iter()
+			.find(|action| action.kind == BLOCK_MESSAGE);
+		self.automod_block = block.is_some();
+		self.automod_custom_message = block
+			.and_then(|action| action.custom_message.clone())
+			.unwrap_or_default();
+		let alert = rule
+			.actions
+			.iter()
+			.find(|action| action.kind == SEND_ALERT_MESSAGE);
+		self.automod_alert = alert.is_some();
+		self.automod_alert_channel = alert.and_then(|action| action.channel_id);
+		let timeout = rule
+			.actions
+			.iter()
+			.find(|action| action.kind == TIMEOUT_MEMBER);
+		self.automod_timeout = timeout.is_some();
+		self.automod_timeout_minutes = timeout
+			.and_then(|action| action.duration_seconds)
+			.map_or_else(String::new, |seconds| (seconds / 60).to_string());
+		self.automod_exempt_roles.clone_from(&rule.exempt_roles);
+		self.automod_exempt_channels
+			.clone_from(&rule.exempt_channels);
+		self.automod_enabled = rule.enabled;
+		self.automod_editing = Some(rule.id);
+		self.automod_delete_confirm = None;
+	}
+
+	fn automod_candidate(&self) -> model::auto_moderation::NewRule {
+		use model::auto_moderation::{
+			BLOCK_MESSAGE, KEYWORD, KEYWORD_PRESET, MEMBER_PROFILE, MENTION_SPAM, PROFANITY,
+			SEND_ALERT_MESSAGE, SEXUAL_CONTENT, SLURS, TIMEOUT_MEMBER, TriggerMetadata,
+		};
+		let trigger = if self.automod_trigger == 0 {
+			KEYWORD
+		} else {
+			self.automod_trigger
+		};
+		let event_type = automod_event_type_for(trigger);
+		let mut metadata = TriggerMetadata::default();
+		match trigger {
+			KEYWORD | MEMBER_PROFILE => {
+				metadata.keyword_filter = automod_lines(&self.automod_keywords);
+				metadata.regex_patterns = automod_lines(&self.automod_regex);
+				metadata.allow_list = automod_lines(&self.automod_allow_list);
+			}
+			KEYWORD_PRESET => {
+				if self.automod_preset_profanity {
+					metadata.presets.push(PROFANITY);
+				}
+				if self.automod_preset_sexual {
+					metadata.presets.push(SEXUAL_CONTENT);
+				}
+				if self.automod_preset_slurs {
+					metadata.presets.push(SLURS);
+				}
+				metadata.allow_list = automod_lines(&self.automod_allow_list);
+			}
+			MENTION_SPAM => {
+				metadata.mention_total_limit = self.automod_mention_limit.trim().parse().ok();
+				metadata.mention_raid_protection_enabled = self.automod_raid_protection;
+			}
+			_ => {}
+		}
+		let mut actions = Vec::new();
+		if self.automod_block {
+			actions.push(model::auto_moderation::RuleAction {
+				kind: BLOCK_MESSAGE,
+				channel_id: None,
+				duration_seconds: None,
+				custom_message: (!self.automod_custom_message.trim().is_empty())
+					.then(|| self.automod_custom_message.clone()),
+			});
+		}
+		if self.automod_alert
+			&& let Some(channel) = self.automod_alert_channel
+		{
+			actions.push(model::auto_moderation::RuleAction {
+				kind: SEND_ALERT_MESSAGE,
+				channel_id: Some(channel),
+				duration_seconds: None,
+				custom_message: None,
+			});
+		}
+		if self.automod_timeout && matches!(trigger, KEYWORD | MENTION_SPAM) {
+			let seconds = self
+				.automod_timeout_minutes
+				.trim()
+				.parse::<u32>()
+				.ok()
+				.and_then(|minutes| minutes.checked_mul(60))
+				.unwrap_or(0);
+			actions.push(model::auto_moderation::RuleAction {
+				kind: TIMEOUT_MEMBER,
+				channel_id: None,
+				duration_seconds: Some(seconds),
+				custom_message: None,
+			});
+		}
+		model::auto_moderation::NewRule {
+			name: self.automod_name.clone(),
+			event_type,
+			trigger_type: trigger,
+			trigger_metadata: metadata,
+			actions,
+			enabled: self.automod_enabled,
+			exempt_roles: self.automod_exempt_roles.clone(),
+			exempt_channels: self.automod_exempt_channels.clone(),
+		}
+	}
+
+	fn automod_edit(&self) -> model::auto_moderation::Edit {
+		let candidate = self.automod_candidate();
+		model::auto_moderation::Edit {
+			name: Some(candidate.name),
+			event_type: Some(candidate.event_type),
+			trigger_metadata: Some(candidate.trigger_metadata),
+			actions: Some(candidate.actions),
+			enabled: Some(candidate.enabled),
+			exempt_roles: Some(candidate.exempt_roles),
+			exempt_channels: Some(candidate.exempt_channels),
+		}
+	}
+
+	/// Server AutoMod administration over Discord's documented auto-moderation API:
+	/// list rules, toggle them, create/edit them from one form, and delete them.
+	fn automod(
+		&mut self,
+		ui: &mut egui::Ui,
+		state: &mut State,
+		guild: Id,
+		commands: &mut Vec<Command>,
+	) {
+		use model::auto_moderation::{KEYWORD, KEYWORD_PRESET, MEMBER_PROFILE, MENTION_SPAM, SPAM};
+		use model::server_admin::Action;
+		page_heading(ui, Page::AutoMod);
+		ui.set_max_width(ui.available_width().min(850.0));
+		if self.automod_trigger == 0 {
+			self.automod_trigger = KEYWORD;
+			self.automod_event_type = model::auto_moderation::MESSAGE_SEND;
+		}
+		if self.automod_submitted && !state.server_admin.pending {
+			self.automod_submitted = false;
+			if state.server_admin.error.is_none() {
+				self.automod_reset_form();
+			}
+		}
+		let pending = state.server_admin.pending;
+		let mut action: Option<Action> = None;
+		let mut submitted_action = false;
+		if let Some(error) = state.server_admin.error {
+			dialog::notice(ui, dialog::Level::Error, error);
+			ui.add_space(8.0);
+		}
+		design::notice(
+			ui,
+			design::Level::Info,
+			"Discord's auto-moderation API. A rule can block a message, post an alert or time out the member; rules apply unless a role or channel is exempt.",
+		);
+		ui.add_space(16.0);
+		design::section(ui, "Rules in this server", None);
+		let rules: Vec<model::auto_moderation::Rule> = state
+			.server_admin
+			.auto_moderation_rules
+			.clone()
+			.filter(|_| state.server_admin.guild == Some(guild))
+			.unwrap_or_default();
+		design::card(ui, |ui| {
+			if rules.is_empty() {
+				ui.weak(if pending {
+					"Loading AutoMod rules…"
+				} else {
+					"No AutoMod rules yet. Add one below."
+				});
+				return;
+			}
+			for (index, rule) in rules.iter().enumerate() {
+				if index > 0 {
+					design::card_divider(ui);
+				}
+				ui.horizontal(|ui| {
+					ui.vertical(|ui| {
+						ui.label(design::semibold(ui, &rule.name, 14.0));
+						ui.weak(format!(
+							"{} · {} action(s)",
+							automod_trigger_label(rule.trigger_type),
+							rule.actions.len()
+						));
+					});
+					ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+						ui.add_enabled_ui(!pending, |ui| {
+							if self.automod_delete_confirm == Some(rule.id) {
+								if design::button(ui, "Confirm delete", design::ButtonKind::Danger)
+									.clicked()
+								{
+									action =
+										Some(Action::DeleteAutoModerationRule { rule: rule.id });
+									self.automod_delete_confirm = None;
+									if self.automod_editing == Some(rule.id) {
+										self.automod_reset_form();
+									}
+								}
+								if design::button(ui, "Keep", design::ButtonKind::Neutral).clicked()
+								{
+									self.automod_delete_confirm = None;
+								}
+							} else {
+								if design::button(ui, "Delete", design::ButtonKind::Danger)
+									.clicked()
+								{
+									self.automod_delete_confirm = Some(rule.id);
+								}
+								let editing = self.automod_editing == Some(rule.id);
+								if design::button(
+									ui,
+									if editing { "Editing…" } else { "Edit" },
+									design::ButtonKind::Outline,
+								)
+								.clicked() && !editing
+								{
+									self.automod_load_rule(rule);
+								}
+							}
+							let mut enabled = rule.enabled;
+							if ui.checkbox(&mut enabled, "Enabled").changed() {
+								action = Some(Action::EditAutoModerationRule {
+									rule: rule.id,
+									edit: model::auto_moderation::Edit {
+										enabled: Some(enabled),
+										..Default::default()
+									},
+								});
+							}
+						});
+					});
+				});
+			}
+		});
+		ui.add_space(24.0);
+		let editing = self.automod_editing;
+		let candidate = self.automod_candidate();
+		let within_limit = editing.is_some() || rules.len() < model::auto_moderation::MAX_RULES;
+		let valid = candidate.valid()
+			&& within_limit
+			&& editing.is_none_or(|_| self.automod_edit().valid());
+		let started = editing.is_some()
+			|| !self.automod_name.trim().is_empty()
+			|| !self.automod_keywords.trim().is_empty()
+			|| !self.automod_regex.trim().is_empty()
+			|| !self.automod_allow_list.trim().is_empty()
+			|| self.automod_block
+			|| self.automod_alert
+			|| self.automod_timeout;
+		let role_choices: Vec<(Id, String)> = state
+			.guild_roles(guild)
+			.map(|roles| {
+				roles
+					.iter()
+					.map(|role| (role.id, role.name.clone()))
+					.collect()
+			})
+			.unwrap_or_default();
+		let channel_choices: Vec<(Id, String)> = state
+			.channels
+			.iter()
+			.filter(|channel| {
+				channel.guild == Some(guild)
+					&& state.can_view(channel.id)
+					&& matches!(channel.kind, 0 | 4 | 5)
+			})
+			.map(|channel| (channel.id, channel.name.clone()))
+			.collect();
+		design::section(
+			ui,
+			if editing.is_some() {
+				"Edit rule"
+			} else {
+				"Create a rule"
+			},
+			Some("Choose a trigger, what happens when it matches, and who is exempt."),
+		);
+		let mut save_clicked = false;
+		let mut cancel_clicked = false;
+		design::card(ui, |ui| {
+			if started && !valid {
+				dialog::notice(
+					ui,
+					dialog::Level::Error,
+					format!(
+						"Check this rule before saving: a name up to 100 characters, keyword entries up to {} characters ({} max), regex patterns up to {} characters ({} max), a custom message up to {} characters, a mention limit of 1–{}, a timeout of at least 1 minute, at least one action, and no more than {} rules in this server.",
+						model::auto_moderation::MAX_KEYWORD_CHARS,
+						model::auto_moderation::MAX_KEYWORD_FILTER,
+						model::auto_moderation::MAX_REGEX_CHARS,
+						model::auto_moderation::MAX_REGEX_PATTERNS,
+						model::auto_moderation::MAX_CUSTOM_MESSAGE_CHARS,
+						model::auto_moderation::MAX_MENTION_TOTAL_LIMIT,
+						model::auto_moderation::MAX_RULES,
+					),
+				);
+				ui.add_space(8.0);
+			}
+			design::input(
+				ui,
+				egui::TextEdit::singleline(&mut self.automod_name)
+					.char_limit(100)
+					.hint_text("Rule name"),
+			);
+			ui.add_space(6.0);
+			ui.horizontal_wrapped(|ui| {
+				ui.label("Trigger:");
+				ui.add_enabled_ui(editing.is_none(), |ui| {
+					crate::design::Select::from_id_salt("automod-trigger")
+						.selected_text(automod_trigger_label(self.automod_trigger))
+						.width(200.0)
+						.show_ui(ui, |ui| {
+							for (value, label) in [
+								(KEYWORD, "Keyword"),
+								(SPAM, "Spam"),
+								(KEYWORD_PRESET, "Keyword preset"),
+								(MENTION_SPAM, "Mention spam"),
+								(MEMBER_PROFILE, "Member profile"),
+							] {
+								ui.selectable_value(&mut self.automod_trigger, value, label);
+							}
+						});
+				});
+				if editing.is_some() {
+					ui.weak("The trigger type cannot be changed after a rule is created.");
+				}
+				ui.weak(format!(
+					"Applies to: {}",
+					if self.automod_trigger == MEMBER_PROFILE {
+						"member profile updates"
+					} else {
+						"message sending"
+					}
+				));
+			});
+			self.automod_event_type = automod_event_type_for(self.automod_trigger);
+			ui.add_space(6.0);
+			match self.automod_trigger {
+				KEYWORD | MEMBER_PROFILE => {
+					ui.label("Keywords (one per line)");
+					design::input(
+						ui,
+						egui::TextEdit::multiline(&mut self.automod_keywords)
+							.desired_width(f32::INFINITY)
+							.desired_rows(3)
+							.hint_text("One keyword per line"),
+					);
+					ui.add_space(6.0);
+					ui.label("Regex patterns (one per line)");
+					design::input(
+						ui,
+						egui::TextEdit::multiline(&mut self.automod_regex)
+							.desired_width(f32::INFINITY)
+							.desired_rows(2)
+							.hint_text("One regular expression per line"),
+					);
+				}
+				KEYWORD_PRESET => {
+					ui.horizontal_wrapped(|ui| {
+						ui.checkbox(&mut self.automod_preset_profanity, "Profanity");
+						ui.checkbox(&mut self.automod_preset_sexual, "Sexual content");
+						ui.checkbox(&mut self.automod_preset_slurs, "Slurs");
+					});
+				}
+				MENTION_SPAM => {
+					ui.horizontal_wrapped(|ui| {
+						design::input(
+							ui,
+							egui::TextEdit::singleline(&mut self.automod_mention_limit)
+								.char_limit(3)
+								.hint_text(format!(
+									"Max mentions (1–{})",
+									model::auto_moderation::MAX_MENTION_TOTAL_LIMIT
+								)),
+						);
+						ui.checkbox(&mut self.automod_raid_protection, "Raid protection");
+					});
+				}
+				_ => {
+					ui.weak(
+						"Spam rules use Discord's built-in detection; there is nothing to configure.",
+					);
+				}
+			}
+			if matches!(
+				self.automod_trigger,
+				KEYWORD | MEMBER_PROFILE | KEYWORD_PRESET
+			) {
+				ui.add_space(6.0);
+				ui.label("Allow list (one per line, always allowed)");
+				design::input(
+					ui,
+					egui::TextEdit::multiline(&mut self.automod_allow_list)
+						.desired_width(f32::INFINITY)
+						.desired_rows(2)
+						.hint_text("One allowed word or phrase per line"),
+				);
+			}
+			ui.add_space(10.0);
+			ui.checkbox(&mut self.automod_block, "Block the message");
+			if self.automod_block {
+				design::input(
+					ui,
+					egui::TextEdit::singleline(&mut self.automod_custom_message)
+						.char_limit(model::auto_moderation::MAX_CUSTOM_MESSAGE_CHARS)
+						.hint_text("Custom message (optional)"),
+				);
+			}
+			ui.add_space(4.0);
+			ui.checkbox(&mut self.automod_alert, "Alert a channel");
+			if self.automod_alert {
+				ui.horizontal(|ui| {
+					ui.label("Alert channel:");
+					channel_picker(ui, state, guild, &mut self.automod_alert_channel, false);
+				});
+			}
+			ui.add_space(4.0);
+			if matches!(self.automod_trigger, KEYWORD | MENTION_SPAM) {
+				ui.horizontal_wrapped(|ui| {
+					ui.checkbox(&mut self.automod_timeout, "Timeout the member");
+					if self.automod_timeout {
+						design::input(
+							ui,
+							egui::TextEdit::singleline(&mut self.automod_timeout_minutes)
+								.char_limit(10)
+								.hint_text("Minutes"),
+						);
+					}
+				});
+			} else {
+				ui.weak("Timeout actions are available for keyword and mention spam rules.");
+			}
+			ui.add_space(8.0);
+			let _ = design::switch(ui, "Enabled", None, &mut self.automod_enabled);
+			if !role_choices.is_empty() {
+				ui.add_space(8.0);
+				ui.collapsing(
+					format!(
+						"Exempt roles ({}/{})",
+						self.automod_exempt_roles.len(),
+						model::auto_moderation::MAX_EXEMPT_ROLES
+					),
+					|ui| {
+						for (id, name) in &role_choices {
+							let mut selected = self.automod_exempt_roles.contains(id);
+							if ui.checkbox(&mut selected, name.as_str()).changed() {
+								automod_toggle(
+									&mut self.automod_exempt_roles,
+									*id,
+									selected,
+									model::auto_moderation::MAX_EXEMPT_ROLES,
+								);
+							}
+						}
+					},
+				);
+			}
+			if !channel_choices.is_empty() {
+				ui.add_space(4.0);
+				ui.collapsing(
+					format!(
+						"Exempt channels ({}/{})",
+						self.automod_exempt_channels.len(),
+						model::auto_moderation::MAX_EXEMPT_CHANNELS
+					),
+					|ui| {
+						for (id, name) in &channel_choices {
+							let mut selected = self.automod_exempt_channels.contains(id);
+							if ui.checkbox(&mut selected, name.as_str()).changed() {
+								automod_toggle(
+									&mut self.automod_exempt_channels,
+									*id,
+									selected,
+									model::auto_moderation::MAX_EXEMPT_CHANNELS,
+								);
+							}
+						}
+					},
+				);
+			}
+			ui.add_space(10.0);
+			ui.horizontal(|ui| {
+				ui.add_enabled_ui(!pending && valid, |ui| {
+					if design::button(
+						ui,
+						if editing.is_some() {
+							"Save changes"
+						} else {
+							"Create rule"
+						},
+						design::ButtonKind::Primary,
+					)
+					.clicked()
+					{
+						save_clicked = true;
+					}
+				});
+				if editing.is_some()
+					&& design::button(ui, "Cancel", design::ButtonKind::Neutral).clicked()
+				{
+					cancel_clicked = true;
+				}
+			});
+		});
+		if save_clicked {
+			action = Some(if let Some(id) = editing {
+				Action::EditAutoModerationRule {
+					rule: id,
+					edit: self.automod_edit(),
+				}
+			} else {
+				Action::CreateAutoModerationRule {
+					rule: self.automod_candidate(),
+				}
+			});
+			submitted_action = true;
+		}
+		if cancel_clicked {
+			self.automod_reset_form();
+		}
+		if let Some(action) = action
+			&& let Some(command) = state.request_server_admin(guild, action)
+		{
+			commands.push(command);
+			if submitted_action {
+				self.automod_submitted = true;
+			}
 		}
 	}
 
@@ -1878,6 +2504,44 @@ fn trait_columns(width: f32) -> usize {
 	}
 }
 
+fn automod_lines(text: &str) -> Vec<String> {
+	text.lines()
+		.map(str::trim)
+		.filter(|line| !line.is_empty())
+		.map(str::to_owned)
+		.collect()
+}
+
+fn automod_event_type_for(trigger: u8) -> u8 {
+	if trigger == model::auto_moderation::MEMBER_PROFILE {
+		model::auto_moderation::MEMBER_UPDATE
+	} else {
+		model::auto_moderation::MESSAGE_SEND
+	}
+}
+
+fn automod_trigger_label(trigger: u8) -> &'static str {
+	use model::auto_moderation::{KEYWORD, KEYWORD_PRESET, MEMBER_PROFILE, MENTION_SPAM, SPAM};
+	match trigger {
+		KEYWORD => "Keyword",
+		SPAM => "Spam",
+		KEYWORD_PRESET => "Keyword preset",
+		MENTION_SPAM => "Mention spam",
+		MEMBER_PROFILE => "Member profile",
+		_ => "Unknown trigger",
+	}
+}
+
+fn automod_toggle(list: &mut Vec<Id>, id: Id, selected: bool, max: usize) {
+	if selected {
+		if list.len() < max && !list.contains(&id) {
+			list.push(id);
+		}
+	} else {
+		list.retain(|known| *known != id);
+	}
+}
+
 fn page_heading(ui: &mut egui::Ui, page: Page) {
 	if let Some((title, subtitle)) = page.heading() {
 		design::page_header(ui, title, Some(subtitle), |_| {});
@@ -1898,7 +2562,8 @@ fn pending_page(ui: &mut egui::Ui, page: Page, guild: Id) {
 		}
 		Page::Engagement => pending_engagement(ui, label),
 		Page::Safety => pending_safety(ui, label),
-		Page::Tag
+		Page::AutoMod
+		| Page::Tag
 		| Page::Boost
 		| Page::Access
 		| Page::Community

@@ -49,6 +49,7 @@ impl GroupIcon {
 		self.start_inner(scope, runtime, context, parent, title, 960, true)
 	}
 
+	#[allow(clippy::too_many_arguments)]
 	fn start_inner(
 		&mut self,
 		scope: Scope,

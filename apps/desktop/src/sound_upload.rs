@@ -3,7 +3,7 @@ use eframe::egui;
 use model::Id;
 use std::{
 	io::Read,
-	path::{Path, PathBuf},
+	path::Path,
 	sync::{
 		Arc,
 		atomic::{AtomicBool, Ordering},

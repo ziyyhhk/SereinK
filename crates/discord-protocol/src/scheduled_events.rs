@@ -85,6 +85,21 @@ pub fn decode_list(bytes: &[u8]) -> Result<Vec<Event>, DecodeError> {
 	}
 	Ok(events)
 }
+/// Decodes a `GUILD_SCHEDULED_EVENT_DELETE` dispatch payload
+/// (`{"id": ..., "guild_id": ...}`). Unknown future fields are tolerated;
+/// both IDs must be valid nonzero Discord IDs (enforced by [`Id`]).
+pub fn decode_delete(bytes: &[u8]) -> Result<(Id, Id), DecodeError> {
+	if bytes.len() > MAX_WIRE {
+		return Err(DecodeError);
+	}
+	#[derive(Deserialize)]
+	struct Deleted {
+		id: Id,
+		guild_id: Id,
+	}
+	let wire: Deleted = crate::decode(bytes)?;
+	Ok((wire.id, wire.guild_id))
+}
 pub fn decode_event(bytes: &[u8]) -> Result<Event, DecodeError> {
 	if bytes.len() > MAX_WIRE {
 		return Err(DecodeError);
@@ -325,6 +340,24 @@ mod tests {
 		assert!(decode_event(br#"{"id":"30","guild_id":"10","channel_id":"20","name":"Launch night","scheduled_start_time":"2026-01-01T20:00:00Z","scheduled_end_time":null,"privacy_level":2,"status":1,"entity_type":2,"entity_metadata":{"location":"Synthetic arena"}}"#).is_err());
 		assert!(decode_event(br#"{"id":"30","guild_id":"10","channel_id":"20","name":"Launch night","scheduled_start_time":"2026-01-01T20:00:00Z","privacy_level":1,"status":1,"entity_type":2}"#).is_err());
 		assert!(decode_event(br#"{"id":"30","guild_id":"10","channel_id":"20","name":"Launch night","scheduled_start_time":"2026-01-01T20:00:00Z","privacy_level":2,"status":1,"entity_type":9}"#).is_err());
+	}
+
+	#[test]
+	fn scheduled_event_delete_decodes_ids_and_tolerates_future_fields() {
+		assert_eq!(
+			decode_delete(br#"{"id":"30","guild_id":"10","future_field":{"x":1}}"#).unwrap(),
+			(Id(30), Id(10))
+		);
+		for payload in [
+			br#"{"id":"0","guild_id":"10"}"#.as_slice(),
+			br#"{"id":"30"}"#,
+			br#"{"id":"30","guild_id":"0"}"#,
+			br#"{"id":"not-a-number","guild_id":"10"}"#,
+			br#"{"id":30,"guild_id":"10"}"#,
+		] {
+			assert!(decode_delete(payload).is_err(), "{payload:?}");
+		}
+		assert!(decode_delete(&vec![b' '; MAX_WIRE + 1]).is_err());
 	}
 
 	#[test]

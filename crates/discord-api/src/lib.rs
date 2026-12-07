@@ -3,6 +3,7 @@
 mod activity_sharing;
 mod admission;
 mod archives;
+mod auto_moderation;
 mod badges;
 mod channel_actions;
 mod collectibles;
@@ -2017,6 +2018,22 @@ impl DiscordApi {
 					result,
 				}
 			}
+			Command::SoundboardPlay {
+				guild,
+				channel,
+				sound,
+				request,
+			} => Event::SoundboardPlay {
+				channel,
+				sound: sound.id,
+				request,
+				result: self.send_sound(channel, &sound, Some(guild)).await,
+			},
+			Command::SoundboardSounds { guild, request } => Event::SoundboardSounds {
+				guild,
+				request,
+				result: self.list_sounds(guild).await,
+			},
 			Command::EditProfile {
 				user,
 				request,

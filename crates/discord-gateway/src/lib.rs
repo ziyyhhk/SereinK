@@ -197,6 +197,13 @@ fn dispatch_label(name: &str) -> &'static str {
 		"GUILD_ROLE_CREATE",
 		"GUILD_ROLE_UPDATE",
 		"GUILD_ROLE_DELETE",
+		"GUILD_SCHEDULED_EVENT_CREATE",
+		"GUILD_SCHEDULED_EVENT_UPDATE",
+		"GUILD_SCHEDULED_EVENT_DELETE",
+		"GUILD_SOUNDBOARD_SOUND_CREATE",
+		"GUILD_SOUNDBOARD_SOUND_UPDATE",
+		"GUILD_SOUNDBOARD_SOUND_DELETE",
+		"GUILD_SOUNDBOARD_SOUNDS_UPDATE",
 	];
 	HANDLED
 		.iter()
@@ -2601,6 +2608,29 @@ async fn run_session(
 										let update: GuildEmojisUpdate = decode(packet.d.get().as_bytes()).map_err(|_| Failure::Protocol)?;
 										emit(Event::GuildEmojis { guild: update.guild_id, emojis: update.emojis.0 })?;
 									}
+									"GUILD_SCHEDULED_EVENT_CREATE" | "GUILD_SCHEDULED_EVENT_UPDATE" => {
+										let event = discord_protocol::scheduled_events::decode_event(packet.d.get().as_bytes()).map_err(|_| Failure::Protocol)?;
+										emit(Event::ScheduledEventUpsert(event))?;
+									}
+									"GUILD_SCHEDULED_EVENT_DELETE" => {
+										let (event, guild) = discord_protocol::scheduled_events::decode_delete(packet.d.get().as_bytes()).map_err(|_| Failure::Protocol)?;
+										emit(Event::ScheduledEventDeleted { guild, event })?;
+									}
+									"GUILD_SOUNDBOARD_SOUND_CREATE" | "GUILD_SOUNDBOARD_SOUND_UPDATE" => {
+										#[derive(serde::Deserialize)]
+										struct SoundScope { guild_id: Id }
+										let scope: SoundScope = decode(packet.d.get().as_bytes()).map_err(|_| Failure::Protocol)?;
+										let sound = discord_protocol::soundboard::decode_sound(packet.d.get().as_bytes(), scope.guild_id).map_err(|_| Failure::Protocol)?;
+										emit(Event::SoundUpsert(sound))?;
+									}
+									"GUILD_SOUNDBOARD_SOUND_DELETE" => {
+										let (guild, sound) = discord_protocol::soundboard::decode_delete(packet.d.get().as_bytes()).map_err(|_| Failure::Protocol)?;
+										emit(Event::SoundDeleted { guild, sound })?;
+									}
+									"GUILD_SOUNDBOARD_SOUNDS_UPDATE" => {
+										let (guild, sounds) = discord_protocol::soundboard::decode_list_update(packet.d.get().as_bytes()).map_err(|_| Failure::Protocol)?;
+										emit(Event::SoundsReplaced { guild, sounds })?;
+									}
 									"GUILD_CREATE" => {
 										member_diagnostics.record("guild refresh received");
 										let permissions=owner_id.map(|owner|permissions::guild(packet.d.get().as_bytes(),owner)).transpose().map_err(|_|Failure::ProtocolAt("Gateway guild refresh: invalid permission metadata"))?;
@@ -2651,6 +2681,7 @@ async fn run_session(
 										for channel in removed { calls.invalidate(channel); emit(Event::Unavailable(channel))?; }
 										emit(Event::GuildStickers { guild: guild.id, stickers: Vec::new() })?;
 										emit(Event::GuildEmojis { guild: guild.id, emojis: Vec::new() })?;
+										emit(Event::SoundsReplaced { guild: guild.id, sounds: Vec::new() })?;
 										emit(Event::Permissions(client_core::permissions::Event::UnavailableGuild(guild.id)))?;
 									}
 									"GUILD_ROLE_CREATE" | "GUILD_ROLE_UPDATE" => {
@@ -3332,6 +3363,73 @@ mod tests {
             let ((), result) = tokio::join!(server, client);
             assert_eq!(result, Err(Failure::Expired));
             assert_eq!(observed.into_inner().unwrap(), vec![(Id(2), Id(3), 1700000000), (Id(2), Id(3), 0)]);
+        }).await.unwrap();
+	}
+
+	#[tokio::test]
+	async fn local_scheduled_event_and_soundboard_dispatches_reach_the_event_channel() {
+		timeout(Duration::from_secs(10), async {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let endpoint = format!("ws://{}/", listener.local_addr().unwrap());
+            let (client_finished, terminal_observed) = tokio::sync::oneshot::channel();
+            let server = async {
+                let (stream, _) = listener.accept().await.unwrap();
+                let mut socket = accept_async(stream).await.unwrap();
+                send(&mut socket, json!({"op":10,"d":{"heartbeat_interval":1000}})).await;
+                assert_eq!(packet(&mut socket).await["op"], 2);
+                send(&mut socket, ready(1, "synthetic-live-session")).await;
+                for (sequence, name, data) in [
+                    (2, "GUILD_SCHEDULED_EVENT_CREATE", json!({"id":"30","guild_id":"10","channel_id":"20","creator_id":"40","name":"Launch night","description":"Synthetic","scheduled_start_time":"2026-01-01T20:00:00Z","scheduled_end_time":null,"privacy_level":2,"status":1,"entity_type":2,"entity_id":null,"entity_metadata":null,"image":null,"user_count":7})),
+                    (3, "GUILD_SCHEDULED_EVENT_UPDATE", json!({"id":"30","guild_id":"10","channel_id":"20","creator_id":"40","name":"Launch night, moved","description":"Synthetic","scheduled_start_time":"2026-01-01T20:00:00Z","scheduled_end_time":null,"privacy_level":2,"status":1,"entity_type":2,"entity_id":null,"entity_metadata":null,"image":null,"user_count":8})),
+                    (4, "GUILD_SCHEDULED_EVENT_DELETE", json!({"id":"30","guild_id":"10"})),
+                    (5, "GUILD_SOUNDBOARD_SOUND_CREATE", json!({"name":"Yay","sound_id":"5","volume":1,"emoji_id":null,"emoji_name":null,"guild_id":"10","available":true})),
+                    (6, "GUILD_SOUNDBOARD_SOUND_UPDATE", json!({"name":"Yay updated","sound_id":"5","volume":0.5,"emoji_id":null,"emoji_name":null,"guild_id":"10","available":true})),
+                    (7, "GUILD_SOUNDBOARD_SOUND_DELETE", json!({"guild_id":"10","sound_id":"5"})),
+                    (8, "GUILD_SOUNDBOARD_SOUNDS_UPDATE", json!({"guild_id":"10","soundboard_sounds":[{"name":"quack","sound_id":"6","volume":0.5,"emoji_id":null,"emoji_name":null,"available":false}]})),
+                ] {
+                    send(&mut socket, json!({"op":0,"t":name,"s":sequence,"d":data})).await;
+                }
+                acknowledge(&mut socket, 8).await;
+                send(&mut socket, json!({"op":1,"d":null})).await;
+                socket.send(Frame::Close(Some(CloseFrame {
+                    code: CloseCode::from(4004), reason: "synthetic stop".into(),
+                }))).await.unwrap();
+                terminal_observed.await.unwrap();
+            };
+            let observed = std::sync::Mutex::new(Vec::new());
+            let client = run_inner(
+                Arc::new(SessionSecret::from_owner_input("SYNTHETIC_LIVE_SESSION".into()).unwrap()),
+                "wss://gateway.discord.gg/".into(), watch::channel(None).1,
+                mpsc::channel(1).1,
+                None,
+                |event| {
+                    match &event {
+                        Event::ScheduledEventUpsert(event) => observed.lock().unwrap().push(format!("event-upsert:{}:{}:{}", event.guild, event.id, event.name)),
+                        Event::ScheduledEventDeleted { guild, event } => observed.lock().unwrap().push(format!("event-deleted:{}:{}", guild, event)),
+                        Event::SoundUpsert(sound) => observed.lock().unwrap().push(format!("sound-upsert:{}:{}:{}", sound.guild, sound.id, sound.name)),
+                        Event::SoundDeleted { guild, sound } => observed.lock().unwrap().push(format!("sound-deleted:{}:{}", guild, sound)),
+                        Event::SoundsReplaced { guild, sounds } => observed.lock().unwrap().push(format!("sounds-replaced:{}:{}", guild, sounds.iter().map(|sound| sound.id.to_string()).collect::<Vec<_>>().join(","))),
+                        _ => {}
+                    }
+                    Ok(())
+                }, Some(&endpoint),
+            );
+            let client = async {
+                let result = client.await;
+                let _ = client_finished.send(());
+                result
+            };
+            let ((), result) = tokio::join!(server, client);
+            assert_eq!(result, Err(Failure::Expired));
+            assert_eq!(observed.into_inner().unwrap(), vec![
+                "event-upsert:10:30:Launch night".to_string(),
+                "event-upsert:10:30:Launch night, moved".to_string(),
+                "event-deleted:10:30".to_string(),
+                "sound-upsert:10:5:Yay".to_string(),
+                "sound-upsert:10:5:Yay updated".to_string(),
+                "sound-deleted:10:5".to_string(),
+                "sounds-replaced:10:6".to_string(),
+            ]);
         }).await.unwrap();
 	}
 

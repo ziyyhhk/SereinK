@@ -4725,6 +4725,22 @@ impl Desktop {
 						"https://cdn.discordapp.com/streams/guild:{guild}:{channel}:{user}/0123456789abcdef.png"
 					)),
 				},
+				Command::SoundboardPlay {
+					channel,
+					sound,
+					request,
+					..
+				} => Event::SoundboardPlay {
+					channel,
+					sound: sound.id,
+					request,
+					result: Ok(()),
+				},
+				Command::SoundboardSounds { guild, request } => Event::SoundboardSounds {
+					guild,
+					request,
+					result: Ok(vec![]),
+				},
 				Command::EditProfile {
 					user,
 					request,

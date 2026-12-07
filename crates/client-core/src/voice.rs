@@ -7,6 +7,8 @@ use crate::{
 use model::{Id, Member};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 pub const MAX_PARTICIPANTS: usize = 64;
+/// Most enrolled sounds retained for one guild's soundboard list.
+pub const MAX_SOUNDS: usize = 512;
 /// Why a join into a room already holding [`MAX_PARTICIPANTS`] people is refused.
 pub const CALL_FULL: &str = "Voice channel exceeds the 64 participant limit";
 /// Why a join into a guild channel at its user limit is refused.
@@ -177,6 +179,10 @@ pub struct State {
 	pub ring_error: Option<(Id, u64, &'static str)>,
 	pub roster: Vec<RosterEntry>,
 	pub preview: Option<StreamPreview>,
+	/// Enrolled sounds for one guild, retained until another guild's list replaces them.
+	pub sounds: Option<(Id, Vec<model::soundboard::Sound>)>,
+	/// The one in-flight soundboard list read, fenced by guild and request.
+	sounds_request: Option<(Id, u64)>,
 	sequence: u64,
 }
 impl State {
@@ -505,6 +511,137 @@ impl ClientState {
 			Ok(url) if url.len() <= 2048 => preview.url = Some(url),
 			Ok(_) => preview.error = Some("Stream preview response was too large"),
 			Err(_) => preview.error = Some("Stream preview hidden or unavailable"),
+		}
+	}
+
+	/// Whether `sound` may be played into the guild voice `channel` this device is in:
+	/// a connected, unmuted call there, `SPEAK` plus `USE_SOUNDBOARD` on the channel, and
+	/// `USE_EXTERNAL_SOUNDS` for a sound enrolled in another guild. Discord decides the rest.
+	pub fn can_play_soundboard(&self, channel: Id, sound: &model::soundboard::Sound) -> bool {
+		if sound.id.0 == 0 || !sound.available {
+			return false;
+		}
+		let Some(call) = self.voice.active.as_ref() else {
+			return false;
+		};
+		let Some(guild) = call.guild else {
+			return false;
+		};
+		if call.channel != channel
+			|| !matches!(call.phase, Phase::Connected | Phase::Waiting)
+			|| call.muted
+			|| call.deafened
+			|| call.server_muted
+			|| call.server_deafened
+		{
+			return false;
+		}
+		if self.demo {
+			return true;
+		}
+		if self.auth != AuthState::Authenticated || !self.gateway_connected {
+			return false;
+		}
+		if !self
+			.channel(channel)
+			.is_some_and(|target| target.guild == Some(guild) && target.kind == 2)
+		{
+			return false;
+		}
+		if !self.can_speak(channel)
+			|| self.permission(channel, model::permissions::USE_SOUNDBOARD) != Some(true)
+		{
+			return false;
+		}
+		sound.guild == guild
+			|| self.permission(channel, model::permissions::USE_EXTERNAL_SOUNDS) == Some(true)
+	}
+
+	pub fn request_soundboard_sound(
+		&mut self,
+		channel: Id,
+		sound: &model::soundboard::Sound,
+	) -> Option<crate::Command> {
+		if !self.can_play_soundboard(channel, sound) {
+			return None;
+		}
+		let guild = self.voice.active.as_ref()?.guild?;
+		self.voice.sequence = self.voice.sequence.wrapping_add(1);
+		let request = self.voice.sequence;
+		Some(crate::Command::SoundboardPlay {
+			guild,
+			channel,
+			sound: Box::new(sound.clone()),
+			request,
+		})
+	}
+
+	/// Load one guild's enrolled sounds. Single-flight: an in-flight read for the same
+	/// guild, or a list already retained for it, needs no second request.
+	pub fn request_soundboard_sounds(&mut self, guild: Id) -> Option<crate::Command> {
+		if guild.0 == 0
+			|| (!self.demo && (self.auth != AuthState::Authenticated || !self.gateway_connected))
+			|| self
+				.voice
+				.sounds
+				.as_ref()
+				.is_some_and(|(loaded, _)| *loaded == guild)
+			|| self
+				.voice
+				.sounds_request
+				.is_some_and(|(pending, _)| pending == guild)
+		{
+			return None;
+		}
+		self.voice.sequence = self.voice.sequence.wrapping_add(1);
+		let request = self.voice.sequence;
+		self.voice.sounds_request = Some((guild, request));
+		Some(crate::Command::SoundboardSounds { guild, request })
+	}
+
+	pub(crate) fn apply_soundboard_play(
+		&mut self,
+		_channel: Id,
+		_sound: Id,
+		_request: u64,
+		result: Result<(), Failure>,
+	) {
+		match result {
+			Ok(()) => self.status = "Sound played",
+			Err(failure) => {
+				if failure.ends_session() && failure != Failure::Capacity {
+					self.fail(failure);
+				} else {
+					self.status = failure.label();
+				}
+			}
+		}
+	}
+
+	pub(crate) fn apply_soundboard_sounds(
+		&mut self,
+		guild: Id,
+		request: u64,
+		result: Result<Vec<model::soundboard::Sound>, Failure>,
+	) {
+		if let Err(failure) = &result
+			&& failure.ends_session()
+			&& *failure != Failure::Capacity
+		{
+			self.voice.sounds_request = None;
+			self.fail(*failure);
+			return;
+		}
+		if self.voice.sounds_request != Some((guild, request)) {
+			return;
+		}
+		self.voice.sounds_request = None;
+		match result {
+			Ok(mut sounds) => {
+				sounds.truncate(MAX_SOUNDS);
+				self.voice.sounds = Some((guild, sounds));
+			}
+			Err(failure) => self.status = failure.label(),
 		}
 	}
 
@@ -1401,6 +1538,7 @@ impl ClientState {
 		self.voice.ring_error = None;
 		self.voice.roster.clear();
 		self.voice.preview = None;
+		self.voice.sounds_request = None;
 		self.voice.incoming = None;
 		if let Some(call) = &mut self.voice.active {
 			call.phase = Phase::Failed;
@@ -1653,6 +1791,118 @@ mod tests {
 				assert!(state.voice.preview.is_none());
 			}
 		}
+	}
+
+	fn soundboard_sound(guild: Id) -> model::soundboard::Sound {
+		model::soundboard::Sound {
+			id: Id(99),
+			guild,
+			name: "Airhorn".into(),
+			emoji_id: None,
+			emoji_name: None,
+			volume: 1.0,
+			available: true,
+			user: None,
+		}
+	}
+
+	fn soundboard_call(state: &mut ClientState) {
+		state.start_call(Id(20), false).unwrap();
+		let request = state.voice.active.as_ref().unwrap().request;
+		state.apply_voice(Event::Progress {
+			channel: Id(20),
+			request,
+			phase: Phase::Connected,
+		});
+	}
+
+	#[test]
+	fn soundboard_gate_requires_a_connected_unmuted_guild_call() {
+		let sound = soundboard_sound(Id(10));
+		let mut state = stream_preview_state();
+		assert!(!state.can_play_soundboard(Id(20), &sound), "no call");
+		state.start_call(Id(20), false).unwrap();
+		assert!(
+			!state.can_play_soundboard(Id(20), &sound),
+			"still connecting"
+		);
+		let request = state.voice.active.as_ref().unwrap().request;
+		state.apply_voice(Event::Progress {
+			channel: Id(20),
+			request,
+			phase: Phase::Connected,
+		});
+		assert!(state.can_play_soundboard(Id(20), &sound));
+		assert!(matches!(
+			state.request_soundboard_sound(Id(20), &sound),
+			Some(crate::Command::SoundboardPlay {
+				guild: Id(10),
+				channel: Id(20),
+				..
+			})
+		));
+		state.voice.active.as_mut().unwrap().muted = true;
+		assert!(!state.can_play_soundboard(Id(20), &sound), "muted");
+		state.voice.active.as_mut().unwrap().muted = false;
+		state.voice.active.as_mut().unwrap().server_muted = true;
+		assert!(!state.can_play_soundboard(Id(20), &sound), "server muted");
+	}
+
+	#[test]
+	fn soundboard_gate_requires_use_soundboard_and_external_for_cross_guild() {
+		use model::permissions as p;
+		let mut state = stream_preview_state();
+		soundboard_call(&mut state);
+		// A non-owner whose @everyone role can speak but may not use the soundboard.
+		let replace = |state: &mut ClientState, bits: u128| {
+			state
+				.permissions
+				.replace(p::Snapshot {
+					guilds: vec![p::Guild {
+						id: Id(10),
+						owner: Some(Id(99)),
+						roles: Some(vec![p::Role {
+							id: Id(10),
+							name: String::new(),
+							color: 0,
+							secondary_color: None,
+							tertiary_color: None,
+							position: 0,
+							hoist: false,
+							managed: false,
+							bits,
+						}]),
+						member: Some(p::Member {
+							roles: vec![],
+							timeout_until: None,
+						}),
+					}],
+					channels: vec![p::Channel {
+						id: Id(20),
+						guild: Id(10),
+						overwrites: Some(vec![]),
+					}],
+				})
+				.unwrap();
+		};
+		let speak = p::VIEW_CHANNEL | p::CONNECT | p::SPEAK;
+		replace(&mut state, speak);
+		assert!(state.can_speak(Id(20)));
+		assert!(
+			!state.can_play_soundboard(Id(20), &soundboard_sound(Id(10))),
+			"missing USE_SOUNDBOARD"
+		);
+		replace(&mut state, speak | p::USE_SOUNDBOARD);
+		assert!(state.can_play_soundboard(Id(20), &soundboard_sound(Id(10))));
+		assert!(
+			!state.can_play_soundboard(Id(20), &soundboard_sound(Id(11))),
+			"cross-guild needs USE_EXTERNAL_SOUNDS"
+		);
+		replace(
+			&mut state,
+			speak | p::USE_SOUNDBOARD | p::USE_EXTERNAL_SOUNDS,
+		);
+		assert!(state.can_play_soundboard(Id(20), &soundboard_sound(Id(11))));
 	}
 
 	#[test]

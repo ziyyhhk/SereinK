@@ -273,6 +273,24 @@ pub fn execute_admin(
 			available: true,
 			user: Some(owner.clone()),
 		}]),
+		Action::LoadAutoModerationRules
+		| Action::EditAutoModerationRule { .. }
+		| Action::DeleteAutoModerationRule { .. } => Outcome::AutoModerationRules(Vec::new()),
+		Action::CreateAutoModerationRule { rule } => {
+			Outcome::AutoModerationRules(vec![model::auto_moderation::Rule {
+				id: Id(9000 + request),
+				guild,
+				name: rule.name,
+				creator_id: owner.id,
+				event_type: rule.event_type,
+				trigger_type: rule.trigger_type,
+				trigger_metadata: rule.trigger_metadata,
+				actions: rule.actions,
+				enabled: rule.enabled,
+				exempt_roles: rule.exempt_roles,
+				exempt_channels: rule.exempt_channels,
+			}])
+		}
 		Action::LoadMembers(query) => {
 			let mut page = {
 				let roles: Vec<_> = state

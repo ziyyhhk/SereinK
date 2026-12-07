@@ -102,7 +102,7 @@ impl DiscordApi {
 				"Full account profile is unavailable; reload before editing",
 			));
 		}
-		if let Some(changes) = changes
+		if let Some(changes) = &changes
 			&& (changes
 				.global_name
 				.as_ref()

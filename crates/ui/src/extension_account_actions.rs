@@ -138,6 +138,8 @@ impl MessagingUi {
 						profile.accent_color.map(Some)
 					},
 					avatar: None,
+					primary_guild_id: None,
+					primary_guild_enabled: None,
 				};
 				queue(state.save_own_profile(changes), commands)?;
 			}

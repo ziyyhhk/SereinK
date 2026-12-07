@@ -34,6 +34,8 @@ impl Draft {
 				Some(None) if profile.user.avatar.is_none() => None,
 				other => other.clone(),
 			},
+			primary_guild_id: None,
+			primary_guild_enabled: None,
 		}
 	}
 	fn rebase(&mut self, before: &Self, fresh: &Self) {

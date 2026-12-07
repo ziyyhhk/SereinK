@@ -1123,28 +1123,24 @@ impl State {
 			(Some(Action::Kick { user } | Action::Ban { user, .. }), Outcome::Kicked(id)) => {
 				user == id
 			}
-			(Some(action), Outcome::ScheduledEvents(items))
-				if matches!(
-					action,
+			(
+				Some(
 					Action::LoadScheduledEvents
-						| Action::CreateScheduledEvent { .. }
-						| Action::EditScheduledEvent { .. }
-						| Action::DeleteScheduledEvent { .. }
-				) =>
-			{
-				items.iter().all(|row| row.guild == event.guild)
-			}
-			(Some(action), Outcome::Sounds(items))
-				if matches!(
-					action,
+					| Action::CreateScheduledEvent { .. }
+					| Action::EditScheduledEvent { .. }
+					| Action::DeleteScheduledEvent { .. },
+				),
+				Outcome::ScheduledEvents(items),
+			) => items.iter().all(|row| row.guild == event.guild),
+			(
+				Some(
 					Action::LoadSounds
-						| Action::CreateSound { .. }
-						| Action::EditSound { .. }
-						| Action::DeleteSound { .. }
-				) =>
-			{
-				items.iter().all(|row| row.guild == event.guild)
-			}
+					| Action::CreateSound { .. }
+					| Action::EditSound { .. }
+					| Action::DeleteSound { .. },
+				),
+				Outcome::Sounds(items),
+			) => items.iter().all(|row| row.guild == event.guild),
 			(Some(action), Outcome::Stickers(page)) if action.sticker() => {
 				page.items
 					.iter()

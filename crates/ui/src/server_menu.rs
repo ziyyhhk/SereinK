@@ -2357,7 +2357,7 @@ mod tests {
 					if text.iter().any(|(t, _)| t == action) {
 						break;
 					}
-					let hover = Pos2::new(width * 0.5, 200.0);
+					let hover = Pos2::new(120.0, 200.0);
 					frame(
 						&ctx,
 						width,

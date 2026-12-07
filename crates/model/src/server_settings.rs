@@ -473,6 +473,8 @@ impl Edit {
 			tag_badge_color_secondary: (before.tag_badge_color_secondary
 				!= after.tag_badge_color_secondary)
 				.then(|| after.tag_badge_color_secondary.clone()),
+			apply_boost_slots: vec![],
+			remove_boosts: vec![],
 		}
 	}
 	pub fn is_empty(&self) -> bool {

@@ -264,11 +264,12 @@ mod tests {
 				None
 			)
 		);
-		// A saved API only adds its own preference; the automatic candidate set is unchanged.
-		assert_eq!(
-			backend_policy(GraphicsApi::DirectX12, None, enabled).0,
-			backend_policy(GraphicsApi::Automatic, None, enabled).0
-		);
+		// A saved API only adds its own preference; every automatic candidate survives, even
+		// when the saved backend is not compiled in on this platform.
+		let saved = backend_policy(GraphicsApi::DirectX12, None, enabled).0;
+		let automatic = backend_policy(GraphicsApi::Automatic, None, enabled).0;
+		assert_eq!(saved & enabled, automatic);
+		assert!(saved.contains(automatic));
 		let (automatic, _) = backend_policy(GraphicsApi::Automatic, None, enabled);
 		assert_eq!(
 			automatic.contains(wgpu::Backends::VULKAN),

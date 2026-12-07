@@ -1611,13 +1611,11 @@ impl State {
 const MAX_LIVE_SOUNDS: usize = 512;
 
 fn live_scheduled_events_bytes(items: &[model::scheduled_events::Event]) -> usize {
-	items.len() * size_of::<model::scheduled_events::Event>()
-		+ items.iter().map(|row| row.heap_bytes()).sum::<usize>()
+	size_of_val(items) + items.iter().map(|row| row.heap_bytes()).sum::<usize>()
 }
 
 fn live_sounds_bytes(items: &[model::soundboard::Sound]) -> usize {
-	items.len() * size_of::<model::soundboard::Sound>()
-		+ items.iter().map(|row| row.heap_bytes()).sum::<usize>()
+	size_of_val(items) + items.iter().map(|row| row.heap_bytes()).sum::<usize>()
 }
 
 fn moderation_permission(action: &Action) -> Option<u128> {

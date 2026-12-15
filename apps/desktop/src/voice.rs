@@ -818,9 +818,18 @@ impl Voice {
 		true
 	}
 	fn end_control(&self, channel: Id, request: u64) -> Command {
-		let established = self.live.as_ref().is_some_and(|live| {
-			live.channel == channel && live.request == request && live.negotiation.is_none()
+		// Discord allocated this join once it answered with session or server credentials.
+		// Ending it locally would leave the account in the channel, and every later join
+		// would time out because Discord answers an already-joined join with nothing.
+		let allocated = self.pending.as_ref().is_some_and(|pending| {
+			pending.channel == channel
+				&& pending.request == request
+				&& (pending.session.is_some() || pending.server.is_some())
 		});
+		let established = allocated
+			|| self.live.as_ref().is_some_and(|live| {
+				live.channel == channel && live.request == request && live.negotiation.is_none()
+			});
 		Command::Voice(end_negotiation(channel, request, established))
 	}
 	pub fn fail(&mut self, state: &mut State, message: &'static str) -> Option<Command> {

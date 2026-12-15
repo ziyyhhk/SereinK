@@ -2258,10 +2258,8 @@ impl MessagingUi {
 	pub(super) fn apply_voice_join(&mut self, state: &mut State, commands: &mut Vec<Command>) {
 		if let Some(channel) = self.voice_join.take() {
 			self.request_call(state, channel, false, commands);
-			// A double-clicked row has no disabled button to explain why nothing joined.
-			if let Some(full) = state.call_full(channel) {
-				self.toasts.push(crate::design::Level::Error, full);
-			}
+			// A double-clicked row has no disabled button to explain why nothing joined;
+			// request_call toasts the refusal reason itself.
 		}
 	}
 
@@ -2272,7 +2270,9 @@ impl MessagingUi {
 		ring: bool,
 		commands: &mut Vec<Command>,
 	) {
-		let _ = self.request_call_audio(state, channel, ring, None, commands);
+		if let Err(reason) = self.request_call_audio(state, channel, ring, None, commands) {
+			self.toasts.push(crate::design::Level::Error, reason);
+		}
 	}
 
 	pub(crate) fn request_call_with_audio(

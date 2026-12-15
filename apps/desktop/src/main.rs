@@ -6855,7 +6855,12 @@ impl eframe::App for Desktop {
 					&& input.viewport().minimized != Some(true)
 					&& input.viewport().occluded != Some(true)
 			}) {
-			ctx.request_repaint_after(self.frame_period().unwrap_or(Duration::from_millis(16)) / 2);
+			// SereinK: upstream asks for a full UI pass every half refresh (8.3 ms at
+			// 120 Hz), which measured 25-30% of a core. A steady cadence is enough to stop
+			// VRR flicker; cap it at 30 Hz instead of running a full layout/tessellate
+			// pass on every present. Input still repaints immediately.
+			let period = self.frame_period().unwrap_or(Duration::from_millis(16)) / 2;
+			ctx.request_repaint_after(period.max(Duration::from_millis(33)));
 		}
 	}
 	fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {

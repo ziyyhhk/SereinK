@@ -87,8 +87,17 @@ jobs:
           - Per-user installer: SereinK-$env:VERSION-setup.exe (no admin rights required)
           - Portable: SereinK-$env:VERSION-portable.exe
 
-          Includes the GPU adapter fix, folder flyout, large share previews, online friend count,
-          custom image/video backgrounds, and full "SereinK" rebrand.
+          Fix release:
+          - A malformed soundboard or scheduled-event gateway event no longer disconnects the
+            session, which had been blocking image attachments and voice joins.
+          - Refused messages now show Discord's reason (AutoMod, harmful-link filter,
+            permissions) instead of a bare "Not sent".
+          - A rate-limit block page no longer stops the session; sends retry after the cooldown.
+          - The client build number is re-read when the first fetch fails instead of pinning a
+            stale fallback, and the fallback was refreshed.
+          - Ending a voice join Discord already allocated now leaves the channel properly, so
+            rejoining works, and refused joins explain why.
+          - Steady-refresh repaint capped at 30 Hz for lower focused CPU use.
           "@
           gh release create "v$env:VERSION" `
             --title "SereinK $env:VERSION" `

@@ -2619,9 +2619,9 @@ async fn run_session(
 									"GUILD_SOUNDBOARD_SOUND_CREATE" | "GUILD_SOUNDBOARD_SOUND_UPDATE" => {
 										#[derive(serde::Deserialize)]
 										struct SoundScope { guild_id: Id }
-										if let Ok(scope) = decode::<SoundScope>(packet.d.get().as_bytes()) {
-										if let Ok(sound) = discord_protocol::soundboard::decode_sound(packet.d.get().as_bytes(), scope.guild_id) {
-										emit(Event::SoundUpsert(sound))?; } }
+										if let Ok(scope) = decode::<SoundScope>(packet.d.get().as_bytes())
+										&& let Ok(sound) = discord_protocol::soundboard::decode_sound(packet.d.get().as_bytes(), scope.guild_id) {
+										emit(Event::SoundUpsert(sound))?; }
 									}
 									"GUILD_SOUNDBOARD_SOUND_DELETE" => {
 										if let Ok((guild, sound)) = discord_protocol::soundboard::decode_delete(packet.d.get().as_bytes()) {

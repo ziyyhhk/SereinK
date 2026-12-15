@@ -818,9 +818,18 @@ impl Voice {
 		true
 	}
 	fn end_control(&self, channel: Id, request: u64) -> Command {
-		let established = self.live.as_ref().is_some_and(|live| {
-			live.channel == channel && live.request == request && live.negotiation.is_none()
+		// Discord allocated this join once it answered with session or server credentials.
+		// Ending it locally would leave the account in the channel, and every later join
+		// would time out because Discord answers an already-joined join with nothing.
+		let allocated = self.pending.as_ref().is_some_and(|pending| {
+			pending.channel == channel
+				&& pending.request == request
+				&& (pending.session.is_some() || pending.server.is_some())
 		});
+		let established = allocated
+			|| self.live.as_ref().is_some_and(|live| {
+				live.channel == channel && live.request == request && live.negotiation.is_none()
+			});
 		Command::Voice(end_negotiation(channel, request, established))
 	}
 	pub fn fail(&mut self, state: &mut State, message: &'static str) -> Option<Command> {
@@ -2968,7 +2977,7 @@ mod tests {
 		assert!(manager.begin(&state, false).is_ok());
 	}
 	#[test]
-	fn confirmation_failure_abandons_only_the_current_unconfirmed_candidate() {
+	fn confirmation_failure_of_allocated_candidate_leaves_the_channel() {
 		let mut state = test_support::demo_state();
 		state.demo = false;
 		state.gateway_connected = true;
@@ -3064,7 +3073,7 @@ mod tests {
 			.observe(&state, &mut failure(Id(22), request, 2))
 			.unwrap();
 		assert!(
-			matches!(manager.fail(&mut state, error), Some(Command::Voice(voice::Command::AbandonSession { channel: Id(22), request: attempt })) if attempt == request)
+			matches!(manager.fail(&mut state, error), Some(Command::Voice(voice::Command::Leave { channel: Id(22), request: attempt })) if attempt == request)
 		);
 		assert_eq!(state.auth, auth);
 		assert!(state.gateway_connected);
@@ -3338,7 +3347,7 @@ mod tests {
 					.is_none()
 			);
 			assert!(
-				matches!(manager.poll(&runtime, &mut state, &mut view, &ctx), Some(Command::Voice(voice::Command::AbandonSession { channel:Id(22), request:r })) if r == request)
+				matches!(manager.poll(&runtime, &mut state, &mut view, &ctx), Some(Command::Voice(voice::Command::Leave { channel:Id(22), request:r })) if r == request)
 			);
 			assert!(manager.pending.is_none() && manager.live.is_none());
 			drop(closing);

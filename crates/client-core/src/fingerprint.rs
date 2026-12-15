@@ -14,15 +14,21 @@ const CHROME_MAJOR: &str = "149";
 /// Safari version advertised on macOS and Linux, where verification runs in WebKit.
 const SAFARI_VERSION: &str = "26.4";
 /// The web build reported until this launch reads the current one from Discord's `/app` page.
-/// Observed there and in a recorded desktop 0.0.423 session on 2026-11-20; it rose by about
-/// 1,300 in the day before. The remote web build is separate from the native host version.
-const FALLBACK_BUILD_NUMBER: u64 = 677_695;
+/// Observed there on 2026-12-15 (694462); it rose by about 1,300 a day in November. The
+/// remote web build is separate from the native host version.
+const FALLBACK_BUILD_NUMBER: u64 = 694_462;
 static BUILD_NUMBER: std::sync::atomic::AtomicU64 =
 	std::sync::atomic::AtomicU64::new(FALLBACK_BUILD_NUMBER);
 
 /// The web build this launch reports as `client_build_number`.
 pub fn client_build_number() -> u64 {
 	BUILD_NUMBER.load(std::sync::atomic::Ordering::Relaxed)
+}
+/// Whether this launch adopted a build newer than the built-in fallback from Discord's
+/// page. While false, a later session may retry the read instead of reporting the
+/// fallback for the whole process after one failed fetch.
+pub fn build_number_adopted() -> bool {
+	BUILD_NUMBER.load(std::sync::atomic::Ordering::Relaxed) > FALLBACK_BUILD_NUMBER
 }
 
 /// Adopts the `BUILD_NUMBER` in the text of Discord's `/app` page, the document the desktop

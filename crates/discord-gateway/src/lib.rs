@@ -2609,27 +2609,27 @@ async fn run_session(
 										emit(Event::GuildEmojis { guild: update.guild_id, emojis: update.emojis.0 })?;
 									}
 									"GUILD_SCHEDULED_EVENT_CREATE" | "GUILD_SCHEDULED_EVENT_UPDATE" => {
-										let event = discord_protocol::scheduled_events::decode_event(packet.d.get().as_bytes()).map_err(|_| Failure::Protocol)?;
-										emit(Event::ScheduledEventUpsert(event))?;
+										if let Ok(event) = discord_protocol::scheduled_events::decode_event(packet.d.get().as_bytes()) { // Optional feature events never end the session on a malformed payload.
+										emit(Event::ScheduledEventUpsert(event))?; }
 									}
 									"GUILD_SCHEDULED_EVENT_DELETE" => {
-										let (event, guild) = discord_protocol::scheduled_events::decode_delete(packet.d.get().as_bytes()).map_err(|_| Failure::Protocol)?;
-										emit(Event::ScheduledEventDeleted { guild, event })?;
+										if let Ok((event, guild)) = discord_protocol::scheduled_events::decode_delete(packet.d.get().as_bytes()) {
+										emit(Event::ScheduledEventDeleted { guild, event })?; }
 									}
 									"GUILD_SOUNDBOARD_SOUND_CREATE" | "GUILD_SOUNDBOARD_SOUND_UPDATE" => {
 										#[derive(serde::Deserialize)]
 										struct SoundScope { guild_id: Id }
-										let scope: SoundScope = decode(packet.d.get().as_bytes()).map_err(|_| Failure::Protocol)?;
-										let sound = discord_protocol::soundboard::decode_sound(packet.d.get().as_bytes(), scope.guild_id).map_err(|_| Failure::Protocol)?;
-										emit(Event::SoundUpsert(sound))?;
+										if let Ok(scope) = decode::<SoundScope>(packet.d.get().as_bytes())
+										&& let Ok(sound) = discord_protocol::soundboard::decode_sound(packet.d.get().as_bytes(), scope.guild_id) {
+										emit(Event::SoundUpsert(sound))?; }
 									}
 									"GUILD_SOUNDBOARD_SOUND_DELETE" => {
-										let (guild, sound) = discord_protocol::soundboard::decode_delete(packet.d.get().as_bytes()).map_err(|_| Failure::Protocol)?;
-										emit(Event::SoundDeleted { guild, sound })?;
+										if let Ok((guild, sound)) = discord_protocol::soundboard::decode_delete(packet.d.get().as_bytes()) {
+										emit(Event::SoundDeleted { guild, sound })?; }
 									}
 									"GUILD_SOUNDBOARD_SOUNDS_UPDATE" => {
-										let (guild, sounds) = discord_protocol::soundboard::decode_list_update(packet.d.get().as_bytes()).map_err(|_| Failure::Protocol)?;
-										emit(Event::SoundsReplaced { guild, sounds })?;
+										if let Ok((guild, sounds)) = discord_protocol::soundboard::decode_list_update(packet.d.get().as_bytes()) {
+										emit(Event::SoundsReplaced { guild, sounds })?; }
 									}
 									"GUILD_CREATE" => {
 										member_diagnostics.record("guild refresh received");
@@ -3379,17 +3379,21 @@ mod tests {
                 assert_eq!(packet(&mut socket).await["op"], 2);
                 send(&mut socket, ready(1, "synthetic-live-session")).await;
                 for (sequence, name, data) in [
-                    (2, "GUILD_SCHEDULED_EVENT_CREATE", json!({"id":"30","guild_id":"10","channel_id":"20","creator_id":"40","name":"Launch night","description":"Synthetic","scheduled_start_time":"2026-01-01T20:00:00Z","scheduled_end_time":null,"privacy_level":2,"status":1,"entity_type":2,"entity_id":null,"entity_metadata":null,"image":null,"user_count":7})),
-                    (3, "GUILD_SCHEDULED_EVENT_UPDATE", json!({"id":"30","guild_id":"10","channel_id":"20","creator_id":"40","name":"Launch night, moved","description":"Synthetic","scheduled_start_time":"2026-01-01T20:00:00Z","scheduled_end_time":null,"privacy_level":2,"status":1,"entity_type":2,"entity_id":null,"entity_metadata":null,"image":null,"user_count":8})),
-                    (4, "GUILD_SCHEDULED_EVENT_DELETE", json!({"id":"30","guild_id":"10"})),
-                    (5, "GUILD_SOUNDBOARD_SOUND_CREATE", json!({"name":"Yay","sound_id":"5","volume":1,"emoji_id":null,"emoji_name":null,"guild_id":"10","available":true})),
-                    (6, "GUILD_SOUNDBOARD_SOUND_UPDATE", json!({"name":"Yay updated","sound_id":"5","volume":0.5,"emoji_id":null,"emoji_name":null,"guild_id":"10","available":true})),
-                    (7, "GUILD_SOUNDBOARD_SOUND_DELETE", json!({"guild_id":"10","sound_id":"5"})),
-                    (8, "GUILD_SOUNDBOARD_SOUNDS_UPDATE", json!({"guild_id":"10","soundboard_sounds":[{"name":"quack","sound_id":"6","volume":0.5,"emoji_id":null,"emoji_name":null,"available":false}]})),
+                    (2, "GUILD_SOUNDBOARD_SOUND_CREATE", json!({"name":"x","sound_id":"5","volume":1.5,"available":true,"guild_id":"10"})),
+                    (3, "GUILD_SCHEDULED_EVENT_CREATE", json!({"id":"31","guild_id":"10","channel_id":"20","name":"Poison","description":"","scheduled_start_time":"2026-01-01T20:00:00Z","privacy_level":2,"status":1,"entity_type":2})),
+                    (4, "GUILD_SOUNDBOARD_SOUNDS_UPDATE", json!({"guild_id":"10","soundboard_sounds":[{"name":"x","sound_id":"6","volume":0.5,"available":true}]})),
+                    (5, "GUILD_SCHEDULED_EVENT_DELETE", json!({"id":"30"})),
+                    (6, "GUILD_SCHEDULED_EVENT_CREATE", json!({"id":"30","guild_id":"10","channel_id":"20","creator_id":"40","name":"Launch night","description":"Synthetic","scheduled_start_time":"2026-01-01T20:00:00Z","scheduled_end_time":null,"privacy_level":2,"status":1,"entity_type":2,"entity_id":null,"entity_metadata":null,"image":null,"user_count":7})),
+                    (7, "GUILD_SCHEDULED_EVENT_UPDATE", json!({"id":"30","guild_id":"10","channel_id":"20","creator_id":"40","name":"Launch night, moved","description":"Synthetic","scheduled_start_time":"2026-01-01T20:00:00Z","scheduled_end_time":null,"privacy_level":2,"status":1,"entity_type":2,"entity_id":null,"entity_metadata":null,"image":null,"user_count":8})),
+                    (8, "GUILD_SCHEDULED_EVENT_DELETE", json!({"id":"30","guild_id":"10"})),
+                    (9, "GUILD_SOUNDBOARD_SOUND_CREATE", json!({"name":"Yay","sound_id":"5","volume":1,"emoji_id":null,"emoji_name":null,"guild_id":"10","available":true})),
+                    (10, "GUILD_SOUNDBOARD_SOUND_UPDATE", json!({"name":"Yay updated","sound_id":"5","volume":0.5,"emoji_id":null,"emoji_name":null,"guild_id":"10","available":true})),
+                    (11, "GUILD_SOUNDBOARD_SOUND_DELETE", json!({"guild_id":"10","sound_id":"5"})),
+                    (12, "GUILD_SOUNDBOARD_SOUNDS_UPDATE", json!({"guild_id":"10","soundboard_sounds":[{"name":"quack","sound_id":"6","volume":0.5,"emoji_id":null,"emoji_name":null,"available":false}]})),
                 ] {
                     send(&mut socket, json!({"op":0,"t":name,"s":sequence,"d":data})).await;
                 }
-                acknowledge(&mut socket, 8).await;
+                acknowledge(&mut socket, 12).await;
                 send(&mut socket, json!({"op":1,"d":null})).await;
                 socket.send(Frame::Close(Some(CloseFrame {
                     code: CloseCode::from(4004), reason: "synthetic stop".into(),

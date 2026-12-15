@@ -2977,7 +2977,7 @@ mod tests {
 		assert!(manager.begin(&state, false).is_ok());
 	}
 	#[test]
-	fn confirmation_failure_abandons_only_the_current_unconfirmed_candidate() {
+	fn confirmation_failure_of_allocated_candidate_leaves_the_channel() {
 		let mut state = test_support::demo_state();
 		state.demo = false;
 		state.gateway_connected = true;
@@ -3073,7 +3073,7 @@ mod tests {
 			.observe(&state, &mut failure(Id(22), request, 2))
 			.unwrap();
 		assert!(
-			matches!(manager.fail(&mut state, error), Some(Command::Voice(voice::Command::AbandonSession { channel: Id(22), request: attempt })) if attempt == request)
+			matches!(manager.fail(&mut state, error), Some(Command::Voice(voice::Command::Leave { channel: Id(22), request: attempt })) if attempt == request)
 		);
 		assert_eq!(state.auth, auth);
 		assert!(state.gateway_connected);
@@ -3347,7 +3347,7 @@ mod tests {
 					.is_none()
 			);
 			assert!(
-				matches!(manager.poll(&runtime, &mut state, &mut view, &ctx), Some(Command::Voice(voice::Command::AbandonSession { channel:Id(22), request:r })) if r == request)
+				matches!(manager.poll(&runtime, &mut state, &mut view, &ctx), Some(Command::Voice(voice::Command::Leave { channel:Id(22), request:r })) if r == request)
 			);
 			assert!(manager.pending.is_none() && manager.live.is_none());
 			drop(closing);

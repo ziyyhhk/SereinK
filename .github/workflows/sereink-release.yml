@@ -87,7 +87,11 @@ jobs:
           - Per-user installer: SereinK-$env:VERSION-setup.exe (no admin rights required)
           - Portable: SereinK-$env:VERSION-portable.exe
 
-          Fix release:
+          Voice fix release (includes the 1.0.5 fixes):
+          - Voice calls no longer sit at "Connecting" until they disconnect. The DAVE stack
+            was updated to davey 0.2.1 with staged transitions (ported from upstream Serein
+            #1482): commits Discord tells us to ignore no longer trigger a reset/key-package
+            loop, decryptors are staged at prepare, and the sending key switches at execute.
           - A malformed soundboard or scheduled-event gateway event no longer disconnects the
             session, which had been blocking image attachments and voice joins.
           - Refused messages now show Discord's reason (AutoMod, harmful-link filter,

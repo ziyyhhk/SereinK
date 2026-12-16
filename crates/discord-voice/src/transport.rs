@@ -3028,13 +3028,15 @@ mod tests {
 		let (heard_tx, heard_rx) = tokio::sync::oneshot::channel();
 		let (resumed_tx, resumed_rx) = tokio::sync::oneshot::channel();
 		let server = tokio::spawn(async move {
-			#[allow(clippy::result_large_err)] // Tungstenite fixes this callback's error response type.
-			let check_route = |request: &tokio_tungstenite::tungstenite::handshake::server::Request,
-			                   response: tokio_tungstenite::tungstenite::handshake::server::Response| {
-				assert_eq!(request.uri().path(), "/synthetic-room-path");
-				assert_eq!(request.uri().query(), Some("v=8"));
-				Ok(response)
-			};
+			#[allow(clippy::result_large_err)]
+			// Tungstenite fixes this callback's error response type.
+			let check_route =
+				|request: &tokio_tungstenite::tungstenite::handshake::server::Request,
+				 response: tokio_tungstenite::tungstenite::handshake::server::Response| {
+					assert_eq!(request.uri().path(), "/synthetic-room-path");
+					assert_eq!(request.uri().query(), Some("v=8"));
+					Ok(response)
+				};
 			let (tcp, _) = listener.accept().await.unwrap();
 			let mut ws = tokio_tungstenite::accept_hdr_async(tcp, check_route)
 				.await

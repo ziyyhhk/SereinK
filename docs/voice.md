@@ -136,6 +136,13 @@ Mute/deafen, saved input/output selection and focused V push-to-talk are impleme
 
 One-to-one DM calls accept only their expected peer. Group DM and server calls support up to 64 total participants, with independent bounded decoder/jitter state and mixed mono playback. Only DAVE version 1 is accepted; encryption downgrades and group identities outside the authenticated participant roster fail closed. Stage channels and recording are unsupported. Outgoing screen sharing and macOS camera support is described below. Voice WebSocket resumption has a finite retry budget; an established call can then attempt bounded rejoining after media failure. A resumable main Gateway disconnect preserves the call; a fresh Gateway session invalidates it. Exhausted recovery requires an explicit new call. Voice credentials, ephemeral DAVE identities and audio stay in bounded session memory. The displayed privacy code applies to the current group epoch; identities are not remembered across calls. Comparing codes does not establish long-term identity verification or text-message encryption.
 
+Gateway-provided voice endpoints are bounded to 256 bytes after trimming. The transport accepts
+bare authorities, `wss://` URLs and scheme-relative authorities, preserving any WebSocket path
+before adding protocol version 8. The parsed host must remain a subdomain of `discord.media`;
+insecure schemes, user information, supplied queries/fragments, backslashes and embedded ASCII
+whitespace/control characters are rejected. This is parser compatibility, not evidence that a
+particular allocation or live call succeeded.
+
 ## Group DM calls
 
 Connected one-to-one and group DM stages also show recipients who have not joined,
@@ -265,6 +272,10 @@ reopen devices. Lost VIEW_CHANNEL drops the stored roster and hides participant 
 when no call is active; late updates cannot repopulate an inaccessible channel.
 
 
+For both Go Live sending and viewing, UDP discovery retries on the same socket
+at most once per second while waiting for a reply. The handshake retains its
+eight-second discovery deadline.
+
 ## Stream lag and viewer timeouts (October 3, 2026)
 
 Discord identifies error 2012 as a [video viewer timeout](https://support.discord.com/hc/en-us/articles/30952914470807-Discord-Audio-and-Video-Error-Codes-Troubleshooting-Guide),
@@ -304,6 +315,11 @@ choosing a converted format solely by enumeration order. Speaker-open errors
 distinguish busy, disconnected, unsupported-format and permission failures when
 the audio backend identifies them. This fast local change still needs a retry on
 an affected Windows device; it does not establish that every reported failure is fixed.
+
+Call UDP discovery resends the request on the same socket once per second while
+waiting for a reply. It stops on the first valid response or at the existing
+eight-second discovery deadline. The optional diagnostic log records when the
+voice transport is ready and the specific error if its unconfirmed negotiation fails.
 
 Call progress distinguishes requesting allocation, connecting to the voice server, checking the
 UDP network path, securing audio, and opening audio devices. Negotiation errors identify the

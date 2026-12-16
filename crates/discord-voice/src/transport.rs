@@ -58,20 +58,38 @@ fn negotiation_timeout(
 }
 
 fn endpoint(raw: &str) -> Result<String, &'static str> {
-	if raw.len() > 256
-		|| raw.contains('/')
+	let raw = raw.trim();
+	if raw.is_empty()
+		|| raw.len() > 256
+		|| raw
+			.bytes()
+			.any(|byte| byte.is_ascii_control() || byte.is_ascii_whitespace())
 		|| raw.contains('@')
 		|| raw.contains('?')
 		|| raw.contains('#')
+		|| raw.contains('\\')
 	{
 		return Err("Invalid Discord voice endpoint");
 	}
-	let url = url::Url::parse(&format!("wss://{raw}/?v=8"))
-		.map_err(|_| "Invalid Discord voice endpoint")?;
+	// Preserve routing paths when adding the protocol version. Validate the parsed
+	// host rather than treating every slash as an invalid authority.
+	let address = if raw.contains("://") {
+		raw.to_owned()
+	} else if raw.starts_with("//") {
+		format!("wss:{raw}")
+	} else {
+		format!("wss://{raw}")
+	};
+	let mut url = url::Url::parse(&address).map_err(|_| "Invalid Discord voice endpoint")?;
 	let host = url.host_str().ok_or("Missing Discord voice host")?;
-	if !host.ends_with(".discord.media") || url.username() != "" || url.password().is_some() {
+	if url.scheme() != "wss"
+		|| !host.ends_with(".discord.media")
+		|| url.username() != ""
+		|| url.password().is_some()
+	{
 		return Err("Voice endpoint is outside Discord media");
 	}
+	url.set_query(Some("v=8"));
 	Ok(url.into())
 }
 fn public_ip(ip: IpAddr) -> bool {
@@ -316,6 +334,13 @@ pub(super) fn announce_video(
 	retain_sources(decoder, receivers);
 	Ok(())
 }
+fn discovery_probe(ssrc: u32) -> [u8; 74] {
+	let mut probe = [0; 74];
+	probe[..4].copy_from_slice(&[0, 1, 0, 70]);
+	probe[4..8].copy_from_slice(&ssrc.to_be_bytes());
+	probe
+}
+
 fn discovery(packet: &[u8], ssrc: u32) -> Result<(IpAddr, u16), &'static str> {
 	if packet.len() != 74 || packet[..4] != [0, 2, 0, 70] || packet[4..8] != ssrc.to_be_bytes() {
 		return Err("Invalid voice UDP discovery reply");
@@ -456,6 +481,7 @@ async fn run_inner(
 	let mut udp_failures = UdpFailures::default();
 	let mut discovering = false;
 	let mut discovery_deadline = Instant::now();
+	let mut next_discovery_probe = Instant::now();
 	let mut ssrc = 0u32;
 	let mut video = crate::camera_video::Sender::default();
 	// Earliest moment the camera may be asked for another keyframe.
@@ -611,6 +637,10 @@ async fn run_inner(
 					   let now=Instant::now();
 					   if deadline.is_some_and(|d|now>=d) {return Err(negotiation_timeout(heartbeat_ms.is_some(),udp.is_some(),encryption.is_some(),&dave,resuming));}
 					   if discovering && now>=discovery_deadline {return Err("Discord voice UDP discovery timed out; check the network firewall");}
+					   if discovering && now>=next_discovery_probe && let Some(socket)=&udp {
+						   udp_failures.try_send(socket,&discovery_probe(ssrc),"Voice UDP discovery failed")?;
+						   next_discovery_probe=now+Duration::from_secs(1);
+					   }
 					   if !discovering && now>=next_udp_ping && let Some(socket)=&udp {
 						   udp_keepalive(socket,&mut udp_failures,&mut udp_ping_sequence)?;
 						   next_udp_ping=now+Duration::from_secs(5);
@@ -865,8 +895,9 @@ async fn run_inner(
 									   if !data["modes"].as_array().is_some_and(|m|m.iter().any(|m|m.as_str()==Some(MODE))){return Err("Required voice transport encryption is unavailable");}
 									   let socket=UdpSocket::bind(if address.is_ipv4(){"0.0.0.0:0"}else{"[::]:0"}).await.map_err(|_|"Could not bind voice UDP socket")?;
 									   socket.connect(SocketAddr::new(address,port)).await.map_err(|_|"Could not connect voice UDP socket")?;
-									   let mut probe=[0;74];probe[..4].copy_from_slice(&[0,1,0,70]);probe[4..8].copy_from_slice(&ssrc.to_be_bytes());socket.send(&probe).await.map_err(|_|"Voice UDP discovery failed")?;
-									   udp=Some(socket);discovering=true;discovery_deadline=Instant::now()+Duration::from_secs(8);
+									   socket.send(&discovery_probe(ssrc)).await.map_err(|_|"Voice UDP discovery failed")?;
+									   let now=Instant::now();
+									   udp=Some(socket);discovering=true;discovery_deadline=now+Duration::from_secs(8);next_discovery_probe=now+Duration::from_secs(1);
 									   emit(Status::Discovering).map_err(|_|"Call interface closed")?;
 								   },
 								   4=>{
@@ -1515,6 +1546,8 @@ async fn run_stream_inner(
 	let mut udp_failures = UdpFailures::default();
 	let mut discovering = false;
 	let mut discovery_deadline = Instant::now();
+	let mut next_discovery_probe = Instant::now();
+	let mut discovery_probe = [0; 74];
 	let mut audio_ssrc = 0u32;
 	let mut video_ssrc = 0u32;
 	let mut rtx_ssrc = 0u32;
@@ -1632,6 +1665,10 @@ async fn run_stream_inner(
 				history.expire(now);
 				if deadline.is_some_and(|at| now>=at) {return Err(negotiation_timeout(heartbeat_ms.is_some(),udp.is_some(),encryption.is_some(),&dave,false));}
 				if discovering && now>=discovery_deadline {return Err("Discord stream UDP discovery timed out");}
+				if discovering && now>=next_discovery_probe && let Some(socket)=&udp {
+					udp_failures.try_send(socket,&discovery_probe,"Stream UDP discovery failed")?;
+					next_discovery_probe=now+Duration::from_secs(1);
+				}
 				if !discovering && now>=next_udp_ping && let Some(socket)=&udp {
 					udp_keepalive(socket,&mut udp_failures,&mut udp_ping_sequence)?;
 					next_udp_ping=now+Duration::from_secs(5);
@@ -1894,8 +1931,11 @@ async fn run_stream_inner(
 								if !data["modes"].as_array().is_some_and(|m|m.iter().any(|mode|mode.as_str()==Some(MODE))){return Err("Required stream transport encryption is unavailable");}
 								let socket=UdpSocket::bind(if address.is_ipv4(){"0.0.0.0:0"}else{"[::]:0"}).await.map_err(|_|"Could not bind stream UDP socket")?;
 								socket.connect(SocketAddr::new(address,port)).await.map_err(|_|"Could not connect stream UDP socket")?;
-								let mut probe=[0;74];probe[..4].copy_from_slice(&[0,1,0,70]);probe[4..8].copy_from_slice(&audio_ssrc.to_be_bytes());socket.send(&probe).await.map_err(|_|"Stream UDP discovery failed")?;
-								udp=Some(socket);discovering=true;discovery_deadline=Instant::now()+Duration::from_secs(8);emit(Status::Discovering).map_err(|_|"Stream interface closed")?;
+								discovery_probe[..4].copy_from_slice(&[0,1,0,70]);
+								discovery_probe[4..8].copy_from_slice(&audio_ssrc.to_be_bytes());
+								socket.send(&discovery_probe).await.map_err(|_|"Stream UDP discovery failed")?;
+								let now=Instant::now();
+								udp=Some(socket);discovering=true;discovery_deadline=now+Duration::from_secs(8);next_discovery_probe=now+Duration::from_secs(1);emit(Status::Discovering).map_err(|_|"Stream interface closed")?;
 							},
 							4=>{
 								if encryption.is_some()||udp.is_none()||discovering{return Err("Unexpected stream session description");}
@@ -2893,15 +2933,38 @@ mod tests {
 	#[test]
 	fn validated_endpoints_discovery_and_real_opus() {
 		assert!(endpoint("voice-1.discord.media:443").is_ok());
+		assert_eq!(
+			endpoint("wss://voice-1.discord.media:443/").as_deref(),
+			Ok("wss://voice-1.discord.media/?v=8")
+		);
+		assert_eq!(
+			endpoint("rtc.discord.media:443/synthetic-room-path").as_deref(),
+			Ok("wss://rtc.discord.media/synthetic-room-path?v=8")
+		);
+		assert_eq!(
+			endpoint("//voice-1.discord.media:443/").as_deref(),
+			Ok("wss://voice-1.discord.media/?v=8")
+		);
+		assert_eq!(
+			endpoint("wss://voice-1.discord.media:8443/voice%2Fsession").as_deref(),
+			Ok("wss://voice-1.discord.media:8443/voice%2Fsession?v=8")
+		);
 		for bad in [
 			"127.0.0.1",
 			"voice.discord.media.evil.test",
-			"voice.discord.media/path",
+			"evil.test/voice.discord.media",
+			"//voice.discord.media.evil.test/voice",
+			"ws://voice.discord.media/voice",
+			"https://voice.discord.media/voice",
+			"voice.dis\ncord.media/voice",
+			"voice.discord.media\\voice",
 			"token@voice.discord.media",
 			"voice.discord.media?token=x",
+			"voice.discord.media/voice#fragment",
 		] {
 			assert!(endpoint(bad).is_err());
 		}
+		assert!(endpoint(&format!("voice.discord.media/{}", "a".repeat(256))).is_err());
 		assert!(!public_ip("127.0.0.1".parse().unwrap()));
 		assert!(!public_ip("192.168.1.1".parse().unwrap()));
 		let mut reply = [0; 74];
@@ -2949,6 +3012,14 @@ mod tests {
 		use tokio::net::TcpListener;
 		let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
 		let address = listener.local_addr().unwrap();
+		let mut routed =
+			url::Url::parse(&endpoint("rtc.discord.media:443/synthetic-room-path").unwrap())
+				.unwrap();
+		// Redirect only the synthetic socket's authority to loopback. Keep the
+		// production normalizer's path/query through both Identify and Resume.
+		routed.set_scheme("ws").unwrap();
+		routed.set_host(Some("127.0.0.1")).unwrap();
+		routed.set_port(Some(address.port())).unwrap();
 		let udp = UdpSocket::bind("127.0.0.1:0").await.unwrap();
 		let port = udp.local_addr().unwrap().port();
 		let (done_tx, done_rx) = tokio::sync::oneshot::channel();
@@ -2957,8 +3028,19 @@ mod tests {
 		let (heard_tx, heard_rx) = tokio::sync::oneshot::channel();
 		let (resumed_tx, resumed_rx) = tokio::sync::oneshot::channel();
 		let server = tokio::spawn(async move {
+			#[allow(clippy::result_large_err)]
+			// Tungstenite fixes this callback's error response type.
+			let check_route =
+				|request: &tokio_tungstenite::tungstenite::handshake::server::Request,
+				 response: tokio_tungstenite::tungstenite::handshake::server::Response| {
+					assert_eq!(request.uri().path(), "/synthetic-room-path");
+					assert_eq!(request.uri().query(), Some("v=8"));
+					Ok(response)
+				};
 			let (tcp, _) = listener.accept().await.unwrap();
-			let mut ws = tokio_tungstenite::accept_async(tcp).await.unwrap();
+			let mut ws = tokio_tungstenite::accept_hdr_async(tcp, check_route)
+				.await
+				.unwrap();
 			let identify = ws.next().await.unwrap().unwrap().into_text().unwrap();
 			let identify: Value = serde_json::from_str(&identify).unwrap();
 			assert_eq!(identify["op"], 0);
@@ -3000,6 +3082,12 @@ mod tests {
 			let mut probe = [0; 4096];
 			let (n, client) = udp.recv_from(&mut probe).await.unwrap();
 			assert_eq!(n, 74);
+			if guild && terminal_code == 4014 {
+				let first_probe: [u8; 74] = probe[..n].try_into().unwrap();
+				let (retry_len, retry_client) = udp.recv_from(&mut probe).await.unwrap();
+				assert_eq!(retry_client, client);
+				assert_eq!(&probe[..retry_len], &first_probe);
+			}
 			probe[..4].copy_from_slice(&[0, 2, 0, 70]);
 			probe[8..17].copy_from_slice(b"127.0.0.1");
 			probe[72..74].copy_from_slice(&client.port().to_be_bytes());
@@ -3215,7 +3303,9 @@ mod tests {
 			}
 			drop(ws);
 			let (tcp, _) = listener.accept().await.unwrap();
-			let mut ws = tokio_tungstenite::accept_async(tcp).await.unwrap();
+			let mut ws = tokio_tungstenite::accept_hdr_async(tcp, check_route)
+				.await
+				.unwrap();
 			let resume: Value =
 				serde_json::from_str(ws.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
 			assert_eq!(resume["op"], 7);
@@ -3286,7 +3376,7 @@ mod tests {
 				status => status_tx.try_send(status).map_err(|_| ()),
 			},
 			Identity::generate(),
-			format!("ws://{address}"),
+			routed.into(),
 			true,
 		));
 		let pcm = timeout(Duration::from_secs(10), async {

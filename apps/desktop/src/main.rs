@@ -87,6 +87,7 @@ struct GameVoiceOverlay {
 	next_poll: Option<std::time::Instant>,
 	game: Option<String>,
 	signature: Vec<(u64, bool, bool, bool)>,
+	rows: usize,
 	#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 	restore_position: Option<(i32, i32)>,
 	#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
@@ -6008,22 +6009,6 @@ impl Desktop {
 		// SereinK: the overlay must be a small borderless panel, not the whole chat window.
 		#[cfg(target_os = "windows")]
 		if active {
-			let rows = self
-				.state
-				.voice
-				.active
-				.as_ref()
-				.map(|call| {
-					self.state
-						.voice
-						.roster
-						.iter()
-						.filter(|entry| entry.channel == call.channel)
-						.count()
-						.min(12) + 1
-				})
-				.unwrap_or(1);
-			let height = (40 + rows * 28).clamp(80, 400) as u32;
 			self.game_voice_overlay.restore_position = self
 				.window
 				.outer_position()
@@ -6033,21 +6018,7 @@ impl Desktop {
 			self.game_voice_overlay.restore_decorations = Some(self.window.is_decorated());
 			self.window.set_decorations(false);
 			self.window.set_transparent(true);
-			let _ = self
-				.window
-				.request_inner_size(winit::dpi::PhysicalSize::new(224, height));
-			let monitor = self
-				.window
-				.current_monitor()
-				.or_else(|| self.window.available_monitors().next());
-			if let Some(monitor) = monitor {
-				let origin = monitor.position();
-				let screen = monitor.size();
-				let x = (origin.x + screen.width as i32 - 224).max(origin.x);
-				let y = origin.y + (screen.height as i32 - height as i32) / 2;
-				self.window
-					.set_outer_position(winit::dpi::PhysicalPosition::new(x, y.max(origin.y)));
-			}
+			self.layout_game_voice_overlay(ctx);
 		} else {
 			if let Some(decorated) = self.game_voice_overlay.restore_decorations.take() {
 				self.window.set_decorations(decorated);
@@ -6061,6 +6032,63 @@ impl Desktop {
 			}
 		}
 		ctx.request_repaint();
+	}
+
+	/// Participants the overlay panel will draw: the guild roster, or for a DM
+	/// call whichever of the roster and the call's own participant list is larger.
+	fn overlay_participant_count(&self) -> usize {
+		let Some(call) = self.state.voice.active.as_ref() else {
+			return 0;
+		};
+		let roster = self
+			.state
+			.voice
+			.roster
+			.iter()
+			.filter(|entry| entry.channel == call.channel)
+			.count();
+		let count = if call.guild.is_none() {
+			roster.max(call.participants.len())
+		} else {
+			roster
+		};
+		count.max(1)
+	}
+
+	/// Sizes and places the overlay panel at the left edge, vertically centered.
+	/// The panel is drawn in logical points; converting by the display scale is
+	/// what keeps the bottom rows from clipping at any scale above 100%. Height
+	/// is capped at 80% of the monitor; past that the UI draws a "+N more" row.
+	fn layout_game_voice_overlay(&mut self, ctx: &egui::Context) {
+		#[cfg(target_os = "windows")]
+		{
+			let count = self.overlay_participant_count();
+			self.game_voice_overlay.rows = count;
+			let scale = ctx.pixels_per_point().max(1.0);
+			let logical_height = 40.0 + count as f32 * 27.0;
+			let monitor = self
+				.window
+				.current_monitor()
+				.or_else(|| self.window.available_monitors().next());
+			let Some(monitor) = monitor else {
+				return;
+			};
+			let origin = monitor.position();
+			let screen = monitor.size();
+			let width = (216.0 * scale).round() as u32;
+			let height = (logical_height * scale)
+				.clamp(80.0 * scale, (screen.height as f32 * 0.8).max(80.0 * scale))
+				.round() as u32;
+			let _ = self
+				.window
+				.request_inner_size(winit::dpi::PhysicalSize::new(width, height));
+			let x = origin.x + (16.0 * scale).round() as i32;
+			let y = origin.y + ((screen.height as i32 - height as i32) / 2).max(0);
+			self.window
+				.set_outer_position(winit::dpi::PhysicalPosition::new(x, y));
+		}
+		#[cfg(not(target_os = "windows"))]
+		let _ = ctx;
 	}
 
 	/// Polls the foreground executable at most every 400 ms, and only while a call is active.
@@ -6125,7 +6153,6 @@ impl Desktop {
 			.roster
 			.iter()
 			.filter(|entry| entry.channel == call.channel)
-			.take(12)
 			.map(|entry| {
 				let local = Some(entry.participant.user) == own;
 				(
@@ -6154,6 +6181,11 @@ impl Desktop {
 		if signature != self.game_voice_overlay.signature {
 			self.game_voice_overlay.signature = signature;
 			ctx.request_repaint();
+		}
+		let count = self.overlay_participant_count();
+		if count != self.game_voice_overlay.rows {
+			self.game_voice_overlay.rows = count;
+			self.layout_game_voice_overlay(ctx);
 		}
 		// The ui pass is skipped while the overlay covers the game, so device preferences
 		// changed by hotkeys during a call still need their normal persistence pump.

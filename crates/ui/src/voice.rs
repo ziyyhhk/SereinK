@@ -5468,7 +5468,6 @@ fn user_limit_pill(ui: &egui::Ui, right: egui::Pos2, people: usize, limit: u16) 
 /// detected game has focus; it reuses the same call roster and avatar textures as the stage and
 /// never opens a second window or paints a second UI pass.
 pub(super) fn game_overlay(ctx: &egui::Context, state: &State, ui_state: &mut MessagingUi) {
-	const MAX_ROWS: usize = 12;
 	let Some(call) = state
 		.voice
 		.active
@@ -5480,13 +5479,12 @@ pub(super) fn game_overlay(ctx: &egui::Context, state: &State, ui_state: &mut Me
 	let rows: Vec<_> = stage_participants(state, call.channel)
 		.into_iter()
 		.filter(|entry| !inactive_recipient(state, entry.channel, entry.participant.user))
-		.take(MAX_ROWS)
 		.collect();
 	if rows.is_empty() {
 		return;
 	}
 	egui::Area::new(egui::Id::unique("serein-game-voice-overlay"))
-		.anchor(egui::Align2::RIGHT_TOP, egui::vec2(-16.0, 16.0))
+		.anchor(egui::Align2::LEFT_TOP, egui::vec2(0.0, 0.0))
 		.interactable(false)
 		.order(egui::Order::Foreground)
 		.show(ctx, |ui| {
@@ -5507,7 +5505,12 @@ pub(super) fn game_overlay(ctx: &egui::Context, state: &State, ui_state: &mut Me
 						)
 						.truncate(),
 					);
-					for entry in &rows {
+					// The native window is sized to this panel (capped at 80% of the
+					// monitor), so draw only the rows that fit, plus a count row.
+					let fit = (((ui.available_height() + 8.0) / 27.0).floor() as usize).max(1);
+					let hidden = rows.len().saturating_sub(fit);
+					let shown = rows.iter().take(if hidden > 0 { fit - 1 } else { fit });
+					for entry in shown {
 						let shown = shown_participant(state, entry);
 						let speaking = ui_state.is_speaking(state, entry.channel, &shown);
 						let (user, name) = resolve_member(state, entry);
@@ -5546,6 +5549,22 @@ pub(super) fn game_overlay(ctx: &egui::Context, state: &State, ui_state: &mut Me
 									.rect;
 								crate::icons::paint(ui.painter(), icon, rect, colors.danger);
 							}
+						});
+					}
+					if hidden > 0 {
+						ui.horizontal(|ui| {
+							ui.spacing_mut().item_spacing = egui::vec2(8.0, 0.0);
+							ui.add(
+								eggi::Label::new(
+									RichText::new(format!(
+										"+{hidden} {}",
+										crate::i18n::translate("friends-more")
+									))
+									.size(12.5)
+									.color(colors.muted),
+								)
+								.truncate(),
+							);
 						});
 					}
 				});

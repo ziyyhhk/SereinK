@@ -6061,6 +6061,7 @@ impl Desktop {
 	}
 
 	/// Sizes and places the overlay panel at the left edge, vertically centered.
+	#[cfg(target_os = "windows")]
 	/// The panel is drawn in logical points; converting by the display scale is
 	/// what keeps the bottom rows from clipping at any scale above 100%. Height
 	/// is capped at 80% of the monitor; past that the UI draws a "+N more" row.

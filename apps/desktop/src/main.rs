@@ -88,6 +88,8 @@ struct GameVoiceOverlay {
 	game: Option<String>,
 	signature: Vec<(u64, bool, bool, bool)>,
 	rows: usize,
+	/// The panel size last requested; re-requested until the window reports it.
+	desired: Option<(u32, u32)>,
 	#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 	restore_position: Option<(i32, i32)>,
 	#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
@@ -6069,7 +6071,9 @@ impl Desktop {
 		{
 			let count = self.overlay_participant_count();
 			self.game_voice_overlay.rows = count;
-			let scale = ctx.pixels_per_point().max(1.0);
+			// The window's own scale, not egui's points (which a UI zoom also scales):
+			// the drawing is in egui points, so one factor must convert both ways.
+			let scale = (self.window.scale_factor() as f32 * ctx.zoom_factor()).max(1.0);
 			let logical_height = 40.0 + count as f32 * 27.0;
 			let monitor = self
 				.window
@@ -6084,6 +6088,7 @@ impl Desktop {
 			let height = (logical_height * scale)
 				.clamp(80.0 * scale, (screen.height as f32 * 0.8).max(80.0 * scale))
 				.round() as u32;
+			self.game_voice_overlay.desired = Some((width, height));
 			let _ = self
 				.window
 				.request_inner_size(winit::dpi::PhysicalSize::new(width, height));
@@ -6192,6 +6197,15 @@ impl Desktop {
 		let count = self.overlay_participant_count();
 		if count != self.game_voice_overlay.rows {
 			self.game_voice_overlay.rows = count;
+			self.layout_game_voice_overlay(ctx);
+		} else if self
+			.game_voice_overlay
+			.desired
+			.is_some_and(|(width, height)| {
+				self.window.inner_size() != winit::dpi::PhysicalSize::new(width, height)
+			}) {
+			// A resize request can be dropped while the window changes style or focus;
+			// retry on the poll cadence instead of keeping the stale height.
 			self.layout_game_voice_overlay(ctx);
 		}
 		// The ui pass is skipped while the overlay covers the game, so device preferences

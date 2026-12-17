@@ -6195,16 +6195,7 @@ impl Desktop {
 		let count = self.overlay_participant_count();
 		if count != self.game_voice_overlay.rows {
 			self.game_voice_overlay.rows = count;
-			self.layout_game_voice_overlay();
-		} else if self
-			.game_voice_overlay
-			.desired
-			.is_some_and(|(width, height)| {
-				self.window.inner_size() != winit::dpi::PhysicalSize::new(width, height)
-			}) {
-			// A resize request can be dropped while the window changes style or focus;
-			// retry on the poll cadence instead of keeping the stale height.
-			self.layout_game_voice_overlay();
+			ctx.request_repaint();
 		}
 		// The ui pass is skipped while the overlay covers the game, so device preferences
 		// changed by hotkeys during a call still need their normal persistence pump.

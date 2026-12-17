@@ -5555,7 +5555,7 @@ pub(super) fn game_overlay(ctx: &egui::Context, state: &State, ui_state: &mut Me
 						ui.horizontal(|ui| {
 							ui.spacing_mut().item_spacing = egui::vec2(8.0, 0.0);
 							ui.add(
-								eggi::Label::new(
+								egui::Label::new(
 									RichText::new(format!(
 										"+{hidden} {}",
 										crate::i18n::translate("friends-more")

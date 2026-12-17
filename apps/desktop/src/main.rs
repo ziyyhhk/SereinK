@@ -6009,13 +6009,18 @@ impl Desktop {
 		// SereinK: the overlay must be a small borderless panel, not the whole chat window.
 		#[cfg(target_os = "windows")]
 		if active {
-			self.game_voice_overlay.restore_position = self
-				.window
-				.outer_position()
-				.ok()
-				.map(|position| (position.x, position.y));
-			self.game_voice_overlay.restore_size = Some(self.window.inner_size());
-			self.game_voice_overlay.restore_decorations = Some(self.window.is_decorated());
+			// Capture the user's window state once: a rapid alt-tab can re-activate before
+			// the async restore applied, and capturing again would save the shrunk overlay
+			// geometry as the size to restore to.
+			if self.game_voice_overlay.restore_size.is_none() {
+				self.game_voice_overlay.restore_position = self
+					.window
+					.outer_position()
+					.ok()
+					.map(|position| (position.x, position.y));
+				self.game_voice_overlay.restore_size = Some(self.window.inner_size());
+				self.game_voice_overlay.restore_decorations = Some(self.window.is_decorated());
+			}
 			self.window.set_decorations(false);
 			self.window.set_transparent(true);
 			self.layout_game_voice_overlay(ctx);
@@ -6120,7 +6125,9 @@ impl Desktop {
 			}
 			return;
 		}
-		let mut ours_focused = ctx.input(|input| input.focused);
+		// egui's focus flag can stay false on the WS_EX_NOACTIVATE overlay HWND, so the
+		// OS focus state counts too: the panel must hide as soon as SereinK is active.
+		let mut ours_focused = ctx.input(|input| input.focused) || self.window.has_focus();
 		let now = std::time::Instant::now();
 		if !ours_focused && self.game_voice_overlay.next_poll.is_none_or(|at| now >= at) {
 			self.game_voice_overlay.next_poll = Some(now + Duration::from_millis(400));

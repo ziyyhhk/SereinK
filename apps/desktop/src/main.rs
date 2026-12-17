@@ -88,8 +88,6 @@ struct GameVoiceOverlay {
 	game: Option<String>,
 	signature: Vec<(u64, bool, bool, bool)>,
 	rows: usize,
-	/// The panel size last requested; re-requested until the window reports it.
-	desired: Option<(u32, u32)>,
 	#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 	restore_position: Option<(i32, i32)>,
 	#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
@@ -6025,7 +6023,7 @@ impl Desktop {
 			}
 			self.window.set_decorations(false);
 			self.window.set_transparent(true);
-			self.layout_game_voice_overlay(ctx);
+			self.layout_game_voice_overlay();
 		} else {
 			if let Some(decorated) = self.game_voice_overlay.restore_decorations.take() {
 				self.window.set_decorations(decorated);
@@ -6066,15 +6064,18 @@ impl Desktop {
 	/// The panel is drawn in logical points; converting by the display scale is
 	/// what keeps the bottom rows from clipping at any scale above 100%. Height
 	/// is capped at 80% of the monitor; past that the UI draws a "+N more" row.
-	fn layout_game_voice_overlay(&mut self, ctx: &egui::Context) {
+	fn layout_game_voice_overlay(&mut self) {
 		#[cfg(target_os = "windows")]
 		{
-			let count = self.overlay_participant_count();
-			self.game_voice_overlay.rows = count;
-			// The window's own scale, not egui's points (which a UI zoom also scales):
-			// the drawing is in egui points, so one factor must convert both ways.
-			let scale = (self.window.scale_factor() as f32 * ctx.zoom_factor()).max(1.0);
-			let logical_height = 40.0 + count as f32 * 27.0;
+			if self.game_voice_overlay.restore_size.is_none() {
+				self.game_voice_overlay.restore_position = self
+					.window
+					.outer_position()
+					.ok()
+					.map(|position| (position.x, position.y));
+				self.game_voice_overlay.restore_size = Some(self.window.inner_size());
+				self.game_voice_overlay.restore_decorations = Some(self.window.is_decorated());
+			}
 			let monitor = self
 				.window
 				.current_monitor()
@@ -6082,23 +6083,20 @@ impl Desktop {
 			let Some(monitor) = monitor else {
 				return;
 			};
+			// One window covering the monitor, click-through while the overlay
+			// styles are on: the panel is placed inside it and nothing resizes
+			// as members come and go.
 			let origin = monitor.position();
 			let screen = monitor.size();
-			let width = (216.0 * scale).round() as u32;
-			let height = (logical_height * scale)
-				.clamp(80.0 * scale, (screen.height as f32 * 0.8).max(80.0 * scale))
-				.round() as u32;
-			self.game_voice_overlay.desired = Some((width, height));
-			let _ = self
-				.window
-				.request_inner_size(winit::dpi::PhysicalSize::new(width, height));
-			let x = origin.x + (16.0 * scale).round() as i32;
-			let y = origin.y + ((screen.height as i32 - height as i32) / 2).max(0);
-			self.window
-				.set_outer_position(winit::dpi::PhysicalPosition::new(x, y));
+			let desired = winit::dpi::PhysicalSize::new(screen.width, screen.height);
+			if self.window.inner_size() != desired {
+				let _ = self.window.request_inner_size(desired);
+			}
+			let position = winit::dpi::PhysicalPosition::new(origin.x, origin.y);
+			if self.window.outer_position().ok() != Some(position) {
+				self.window.set_outer_position(position);
+			}
 		}
-		#[cfg(not(target_os = "windows"))]
-		let _ = ctx;
 	}
 
 	/// Polls the foreground executable at most every 400 ms, and only while a call is active.
@@ -6197,7 +6195,7 @@ impl Desktop {
 		let count = self.overlay_participant_count();
 		if count != self.game_voice_overlay.rows {
 			self.game_voice_overlay.rows = count;
-			self.layout_game_voice_overlay(ctx);
+			self.layout_game_voice_overlay();
 		} else if self
 			.game_voice_overlay
 			.desired
@@ -6206,7 +6204,7 @@ impl Desktop {
 			}) {
 			// A resize request can be dropped while the window changes style or focus;
 			// retry on the poll cadence instead of keeping the stale height.
-			self.layout_game_voice_overlay(ctx);
+			self.layout_game_voice_overlay();
 		}
 		// The ui pass is skipped while the overlay covers the game, so device preferences
 		// changed by hotkeys during a call still need their normal persistence pump.

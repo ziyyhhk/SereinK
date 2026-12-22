@@ -296,5 +296,21 @@ fn matches_edit(edit: &Edit, saved: &Settings) -> bool {
 	expected
 		.boost_subscriptions
 		.clone_from(&saved.boost_subscriptions);
-	icon_matches && expected == *saved
+	let features_match = edit
+		.features
+		.iter()
+		.all(|&(feature, enabled)| saved.has(feature) == enabled);
+	// Asking the service to create a channel answers with the new channel's ID.
+	for (want, have) in [
+		(&mut expected.rules_channel_id, saved.rules_channel_id),
+		(&mut expected.updates_channel_id, saved.updates_channel_id),
+	] {
+		if *want == Some(model::server_settings::CREATE_CHANNEL) && have.is_some() {
+			*want = have;
+		}
+	}
+	let art_matches = [(&edit.banner, &saved.banner), (&edit.splash, &saved.splash)]
+		.into_iter()
+		.all(|(edit, saved)| !matches!(edit, Patch::Value(_)) || saved.is_some());
+	icon_matches && features_match && art_matches && expected == *saved
 }

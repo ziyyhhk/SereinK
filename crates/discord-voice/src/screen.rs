@@ -9,6 +9,9 @@ mod audio_windows;
 #[cfg(not(target_os = "linux"))]
 #[path = "screen/capture.rs"]
 mod capture;
+#[cfg(all(test, not(target_os = "windows")))]
+#[path = "screen/capture_windows_dxgi.rs"]
+mod capture_windows_dxgi;
 #[cfg(any(test, not(target_os = "linux")))]
 #[path = "screen/convert.rs"]
 mod convert;
@@ -64,6 +67,8 @@ pub struct EncodedFrame {
 	pub data: Vec<u8>,
 	pub timestamp: u32,
 	pub keyframe: bool,
+	/// Settings of this picture when capture supports changing quality in place.
+	pub settings: Option<Settings>,
 }
 
 /// Longest system-audio chunk accepted from the OS: 100 ms of 48 kHz stereo.
@@ -76,8 +81,29 @@ pub struct AudioChunk {
 	pub epoch: u64,
 }
 
+/// Tells whether a PulseAudio client name carries this process's ID.
+///
+/// CPAL names its PulseAudio client `cpal-pulseaudio-<pid>`. PipeWire's PulseAudio server keeps
+/// that name while reporting the daemon as the stream's process, so such a proxied stream cannot
+/// be recognised by its process ID or binary alone.
+///
+/// Visible to the crate because `examples/linux_screen.rs` includes `screen/audio_linux.rs` at the
+/// crate root, where `super` is not this module.
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn own_cpal_client(name: Option<&str>, pid: u32) -> bool {
+	name.and_then(|name| name.strip_prefix("cpal-pulseaudio-"))
+		.is_some_and(|rest| {
+			rest.split(|c: char| !c.is_ascii_digit())
+				.next()
+				.and_then(|digits| digits.parse::<u32>().ok())
+				== Some(pid)
+		})
+}
+
 pub struct Video {
 	pub settings: Settings,
+	/// Maximum encoder target, in bits per second, shared by the encoder and transport.
+	pub(crate) max_bitrate: u32,
 	pub frames: tokio::sync::mpsc::Receiver<EncodedFrame>,
 	pub ready: Arc<AtomicBool>,
 	pub keyframe: Arc<AtomicBool>,
@@ -113,14 +139,7 @@ pub fn sources() -> Result<Vec<Source>, &'static str> {
 			refresh_hz: 0,
 		}];
 		if linux::x11_session() {
-			sources.push(Source {
-				id: SourceId::X11Desktop,
-				name: "Entire X11 desktop · all monitors · no portal".into(),
-				process: None,
-				width: 0,
-				height: 0,
-				refresh_hz: 0,
-			});
+			sources.extend(linux::x11_sources(linux::x11_monitors()));
 		}
 		Ok(sources)
 	}
@@ -151,6 +170,131 @@ pub struct Worker {
 	status: Arc<Mutex<&'static str>>,
 	preview_visible: Arc<AtomicBool>,
 	captured: Arc<AtomicBool>,
+	#[cfg(target_os = "windows")]
+	updates: mpsc::SyncSender<Change>,
+}
+
+pub type ChangeResult = Result<(), Cow<'static, str>>;
+
+/// Commit capture or quality settings only after the replacement encoder is available.
+#[cfg(any(target_os = "windows", test))]
+fn install_live_encoder<T>(
+	current: &mut Option<T>,
+	replacement: Result<T, &'static str>,
+	apply: impl FnOnce(),
+) -> ChangeResult {
+	let replacement = replacement?;
+	apply();
+	*current = Some(replacement);
+	Ok(())
+}
+
+#[cfg(target_os = "windows")]
+struct Change {
+	settings: Settings,
+	reply: mpsc::SyncSender<ChangeResult>,
+}
+
+#[cfg(target_os = "windows")]
+struct PreparedSource {
+	session: capture::Session,
+	first_frame: RawFrame,
+}
+
+#[cfg(target_os = "windows")]
+struct SourceChange {
+	request: Change,
+	cancel: Arc<AtomicBool>,
+	deadline: Instant,
+	task: Option<std::thread::JoinHandle<Result<PreparedSource, Cow<'static, str>>>>,
+}
+
+#[cfg(target_os = "windows")]
+impl SourceChange {
+	fn start(
+		request: Change,
+		audio: Option<tokio::sync::mpsc::Sender<AudioChunk>>,
+		ready: Arc<AtomicBool>,
+		audio_epoch: Arc<AtomicU64>,
+	) -> Option<Self> {
+		let cancel = Arc::new(AtomicBool::new(false));
+		let worker_cancel = cancel.clone();
+		let settings = request.settings;
+		let deadline = Instant::now() + Duration::from_secs(15);
+		let task = std::thread::Builder::new()
+			.name("screen-source".into())
+			.spawn(move || {
+				let session = capture::Session::start(
+					settings,
+					audio,
+					ready,
+					audio_epoch,
+					worker_cancel.clone(),
+					false,
+				)?;
+				while !worker_cancel.load(Ordering::Acquire) && Instant::now() < deadline {
+					if let Some(error) = session.failure() {
+						return Err(error);
+					}
+					match session.frame(Duration::from_millis(100)) {
+						Ok(first_frame) => {
+							validate_frame(&first_frame)?;
+							return Ok(PreparedSource {
+								session,
+								first_frame,
+							});
+						}
+						Err(mpsc::RecvTimeoutError::Timeout) => {}
+						Err(mpsc::RecvTimeoutError::Disconnected) => break,
+					}
+				}
+				Err("No frames arrived from the selected source".into())
+			});
+		match task {
+			Ok(task) => Some(Self {
+				request,
+				cancel,
+				deadline,
+				task: Some(task),
+			}),
+			Err(_) => {
+				let _ = request
+					.reply
+					.try_send(Err("Could not start the selected source".into()));
+				None
+			}
+		}
+	}
+}
+
+#[cfg(target_os = "windows")]
+impl Drop for SourceChange {
+	fn drop(&mut self) {
+		self.cancel.store(true, Ordering::Release);
+		if let Some(task) = self.task.take() {
+			let _ = task.join();
+		}
+	}
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl Worker {
+	/// Deterministic worker handle for lifecycle tests; no capture thread starts.
+	#[doc(hidden)]
+	pub fn synthetic(done: mpsc::Receiver<Result<(), Cow<'static, str>>>) -> Self {
+		Self {
+			stop: Arc::new(AtomicBool::new(false)),
+			ready: Arc::new(AtomicBool::new(false)),
+			preview: Arc::new(Mutex::new(None)),
+			done: Some(done),
+			#[cfg(target_os = "linux")]
+			status: Arc::new(Mutex::new("")),
+			preview_visible: Arc::new(AtomicBool::new(true)),
+			captured: Arc::new(AtomicBool::new(false)),
+			#[cfg(target_os = "windows")]
+			updates: mpsc::sync_channel(1).0,
+		}
+	}
 }
 
 impl Worker {
@@ -166,7 +310,8 @@ impl Worker {
 		let audio_epoch = Arc::new(AtomicU64::new(0));
 		let worker_audio_epoch = audio_epoch.clone();
 		let keyframe = Arc::new(AtomicBool::new(true));
-		let bitrate = Arc::new(AtomicU32::new(settings.bit_rate()));
+		let max_bitrate = maximum_bitrate(settings);
+		let bitrate = Arc::new(AtomicU32::new(max_bitrate));
 		let worker_bitrate = bitrate.clone();
 		let preview = Arc::new(Mutex::new(None));
 		let worker_preview = preview.clone();
@@ -189,6 +334,8 @@ impl Worker {
 		};
 		let (worker_stop, worker_ready, worker_keyframe) =
 			(stop.clone(), ready.clone(), keyframe.clone());
+		#[cfg(target_os = "windows")]
+		let (updates, worker_updates) = mpsc::sync_channel(1);
 		let teardown = crate::teardown::Thread::start();
 		std::thread::Builder::new()
 			.name("screen-encoder".into())
@@ -221,6 +368,8 @@ impl Worker {
 				#[cfg(not(target_os = "linux"))]
 				let result = encode_loop(
 					settings,
+					#[cfg(target_os = "windows")]
+					worker_updates,
 					worker_stop,
 					worker_ready,
 					worker_keyframe,
@@ -256,9 +405,12 @@ impl Worker {
 				status,
 				preview_visible,
 				captured,
+				#[cfg(target_os = "windows")]
+				updates,
 			},
 			Video {
 				settings,
+				max_bitrate,
 				frames,
 				ready,
 				keyframe,
@@ -267,6 +419,30 @@ impl Worker {
 				audio_epoch,
 			},
 		))
+	}
+
+	pub fn reconfigure(
+		&self,
+		settings: Settings,
+	) -> Result<mpsc::Receiver<ChangeResult>, &'static str> {
+		#[cfg(target_os = "windows")]
+		{
+			if !settings.valid()
+				|| !matches!(settings.source, SourceId::Display(_) | SourceId::Window(_))
+			{
+				return Err("Invalid screen share settings");
+			}
+			let (reply, result) = mpsc::sync_channel(1);
+			self.updates
+				.try_send(Change { settings, reply })
+				.map_err(|_| "Could not update the current screen share")?;
+			Ok(result)
+		}
+		#[cfg(not(target_os = "windows"))]
+		{
+			let _ = settings;
+			Err("Changing a live share is unavailable on this platform")
+		}
 	}
 
 	pub fn set_preview_visible(&self, visible: bool) {
@@ -302,11 +478,30 @@ impl Worker {
 	}
 }
 
+pub(crate) fn maximum_bitrate(settings: Settings) -> u32 {
+	#[cfg(target_os = "windows")]
+	return capped_bitrate(
+		settings.bit_rate(),
+		std::env::var("SEREIN_SCREEN_MAX_BITRATE_KBPS")
+			.ok()
+			.as_deref(),
+	);
+	#[cfg(not(target_os = "windows"))]
+	settings.bit_rate()
+}
+
 impl Drop for Worker {
 	fn drop(&mut self) {
 		self.ready.store(false, Ordering::Release);
 		self.stop.store(true, Ordering::Release);
 	}
+}
+
+#[cfg(any(test, target_os = "windows"))]
+fn capped_bitrate(preset: u32, kbps: Option<&str>) -> u32 {
+	kbps.and_then(|value| value.parse::<u32>().ok())
+		.filter(|&value| (250..=16_000).contains(&value))
+		.map_or(preset, |value| preset.min(value * 1000))
 }
 
 /// Captures, encodes and sends frames until the share stops or capture fails. A failure's
@@ -315,6 +510,7 @@ impl Drop for Worker {
 #[allow(clippy::too_many_arguments)] // Media outputs of one explicitly started capture.
 fn encode_loop(
 	settings: Settings,
+	#[cfg(target_os = "windows")] updates: mpsc::Receiver<Change>,
 	stop: Arc<AtomicBool>,
 	ready: Arc<AtomicBool>,
 	keyframe: Arc<AtomicBool>,
@@ -331,20 +527,18 @@ fn encode_loop(
 		return Ok(());
 	}
 	let origin = Instant::now();
+	#[cfg(not(target_os = "windows"))]
 	let (raw_send, raw) = mpsc::sync_channel(1);
+	#[cfg(not(target_os = "windows"))]
 	let capture_stop = Arc::new(AtomicBool::new(false));
 	#[cfg(target_os = "windows")]
-	let raw_pending = Arc::new(AtomicBool::new(false));
-	#[cfg(target_os = "windows")]
-	let _native = capture::Capture::start(
+	let mut native = capture::Session::start(
 		settings,
-		raw_send,
-		audio,
-		capture_stop.clone(),
+		audio.clone(),
 		ready.clone(),
-		audio_epoch,
-		raw_pending.clone(),
+		audio_epoch.clone(),
 		stop.clone(),
+		true,
 	)?;
 	// The worker's stop also reaches a pending macOS picker, so call teardown closes it now.
 	#[cfg(not(target_os = "windows"))]
@@ -358,26 +552,133 @@ fn encode_loop(
 		stop.clone(),
 	)?;
 	let mut encoding = None;
+	#[cfg(target_os = "windows")]
+	let mut settings = settings;
+	#[cfg(target_os = "windows")]
+	let mut source_change: Option<SourceChange> = None;
 	let mut first_frame_deadline = Some(Instant::now() + Duration::from_secs(15));
+	#[cfg(not(target_os = "windows"))]
 	let mut next_frame = Instant::now();
+	#[cfg(not(target_os = "windows"))]
+	let interval = Duration::from_secs_f64(1.0 / f64::from(settings.fps));
 	let mut latest_frame = None;
 	let mut preview_shown = preview_visible.load(Ordering::Acquire);
 	let mut next_preview_wake = Instant::now();
 
 	while !stop.load(Ordering::Acquire) && !send.is_closed() {
 		#[cfg(target_os = "windows")]
-		if _native.failed() {
-			return Err(_native.failure());
-		}
-		if capture_stop.load(Ordering::Acquire) {
-			return Err("The selected screen or window stopped sharing".into());
-		}
-		let frame = match raw.recv_timeout(Duration::from_millis(100)) {
-			Ok(frame) => {
-				#[cfg(target_os = "windows")]
-				raw_pending.store(false, Ordering::Release);
-				Some(frame)
+		let incoming = {
+			let mut first_frame = None;
+			if let Some(change) = &source_change
+				&& Instant::now() >= change.deadline
+				&& change.task.as_ref().is_some_and(|task| !task.is_finished())
+			{
+				change.cancel.store(true, Ordering::Release);
 			}
+			if source_change
+				.as_ref()
+				.and_then(|change| change.task.as_ref())
+				.is_some_and(std::thread::JoinHandle::is_finished)
+			{
+				let mut change = source_change.take().expect("completed source change");
+				let result = change
+					.task
+					.take()
+					.expect("source change task")
+					.join()
+					.unwrap_or_else(|_| Err("The screen source worker stopped".into()))
+					.and_then(|prepared| match prepared.session.failure() {
+						Some(error) => Err(error),
+						None => Ok(prepared),
+					});
+				let result = if change.cancel.load(Ordering::Acquire) {
+					Err("The new screen source did not start in time".into())
+				} else {
+					result
+				};
+				if stop.load(Ordering::Acquire) || send.is_closed() {
+					break;
+				}
+				let result = result.and_then(|prepared| {
+					let chosen = change.request.settings;
+					let replacement = ScreenEncoder::prepare_live_change(
+						chosen,
+						encoder_bitrate(&bitrate, chosen),
+						Some(&prepared.first_frame),
+					);
+					install_live_encoder(&mut encoding, replacement, || {
+						// Once the old capture stops, discard any audio already queued by it.
+						drop(std::mem::replace(&mut native, prepared.session));
+						audio_epoch.fetch_add(1, Ordering::AcqRel);
+						native.start_audio();
+						settings = chosen;
+						latest_frame = None;
+						keyframe.store(true, Ordering::Release);
+						first_frame = Some(prepared.first_frame);
+					})
+				});
+				let _ = change.request.reply.try_send(result);
+				wake();
+			}
+			if source_change.is_none()
+				&& let Ok(request) = updates.try_recv()
+			{
+				if request.settings.audio != settings.audio
+					|| request.settings.cursor != settings.cursor
+				{
+					let _ = request.reply.try_send(Err(
+						"The live share's audio and cursor settings are fixed".into(),
+					));
+					wake();
+				} else if request.settings.source == settings.source {
+					let chosen = request.settings;
+					let result = if chosen == settings {
+						Ok(())
+					} else {
+						let replacement = ScreenEncoder::prepare_live_change(
+							chosen,
+							encoder_bitrate(&bitrate, chosen),
+							latest_frame.as_ref(),
+						);
+						install_live_encoder(&mut encoding, replacement, || {
+							settings = chosen;
+							native.set_quality(chosen);
+							keyframe.store(true, Ordering::Release);
+						})
+					};
+					let _ = request.reply.try_send(result);
+					wake();
+				} else {
+					source_change = SourceChange::start(
+						request,
+						audio.clone(),
+						ready.clone(),
+						audio_epoch.clone(),
+					);
+					wake();
+				}
+			}
+			if let Some(frame) = first_frame {
+				Ok(frame)
+			} else if let Some(error) = native.failure() {
+				if source_change.is_none() {
+					return Err(error);
+				}
+				std::thread::sleep(Duration::from_millis(20));
+				Err(mpsc::RecvTimeoutError::Timeout)
+			} else {
+				native.frame(Duration::from_millis(100))
+			}
+		};
+		#[cfg(not(target_os = "windows"))]
+		let incoming = {
+			if capture_stop.load(Ordering::Acquire) {
+				return Err("The selected screen or window stopped sharing".into());
+			}
+			raw.recv_timeout(Duration::from_millis(100))
+		};
+		let frame = match incoming {
+			Ok(frame) => Some(frame),
 			Err(_) if stop.load(Ordering::Acquire) || send.is_closed() => break,
 			Err(mpsc::RecvTimeoutError::Timeout)
 				if first_frame_deadline.is_none_or(|deadline| Instant::now() < deadline) =>
@@ -419,19 +720,21 @@ fn encode_loop(
 		} else if encode {
 			// Pace on an accumulating schedule with a little tolerance: capture timing jitter must
 			// not skip every other frame, and a stalled encoder resumes from now instead of bursting.
-			let interval = Duration::from_secs_f64(1.0 / f64::from(settings.fps));
-			if now + Duration::from_millis(2) < next_frame {
-				continue;
+			// Windows already paces at the capture callback. A second clock here would discard
+			// admitted pictures when GPU readback or worker wakeup varies from one frame to the next.
+			#[cfg(not(target_os = "windows"))]
+			{
+				if now + Duration::from_millis(2) < next_frame {
+					continue;
+				}
+				next_frame = (next_frame + interval).max(now + interval / 2);
 			}
-			next_frame = (next_frame + interval).max(now + interval / 2);
 			// Drop before encoding while the transport is behind, so the encoder never references
 			// a picture the receiver did not get.
 			if send.capacity() == 0 {
 				continue;
 			}
-			let target = bitrate
-				.load(Ordering::Acquire)
-				.clamp(250_000, settings.bit_rate());
+			let target = encoder_bitrate(&bitrate, settings);
 			if encoding.is_none() {
 				encoding = Some(ScreenEncoder::new(settings, target)?);
 			}
@@ -475,8 +778,10 @@ fn encode_loop(
 			}
 			let frame = EncodedFrame {
 				data,
-				timestamp: (origin.elapsed().as_micros() * 90 / 1000) as u32,
+				// A slow encode delays delivery without changing the picture's media timestamp.
+				timestamp: (now.duration_since(origin).as_micros() * 90 / 1000) as u32,
 				keyframe: is_keyframe,
+				settings: cfg!(target_os = "windows").then_some(settings),
 			};
 			if send.try_send(frame).is_err() {
 				keyframe.store(true, Ordering::Release);
@@ -494,8 +799,16 @@ fn encode_loop(
 			}
 		}
 	}
+	#[cfg(not(target_os = "windows"))]
 	capture_stop.store(true, Ordering::Release);
 	Ok(())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn encoder_bitrate(bitrate: &AtomicU32, settings: Settings) -> u32 {
+	bitrate
+		.load(Ordering::Acquire)
+		.clamp(250_000, settings.bit_rate())
 }
 
 #[cfg(any(test, not(target_os = "linux")))]
@@ -519,6 +832,7 @@ fn retain_screen_frame(
 #[cfg(not(target_os = "linux"))]
 struct ScreenEncoder {
 	diagnostics: crate::diagnostics::EncoderRegistration,
+	color_workers: convert::Workers,
 	software: Option<Encoder>,
 	/// Reused I420 picture for openh264.
 	i420: Vec<u8>,
@@ -529,6 +843,21 @@ struct ScreenEncoder {
 
 #[cfg(not(target_os = "linux"))]
 impl ScreenEncoder {
+	#[cfg(target_os = "windows")]
+	fn prepare_live_change(
+		settings: Settings,
+		bitrate: u32,
+		frame: Option<&RawFrame>,
+	) -> Result<Self, &'static str> {
+		let mut encoder = Self::new(settings, bitrate)?;
+		if let Some(frame) = frame {
+			// OpenH264 initializes at the first picture size. Try it before retiring the
+			// current encoder, then request a fresh keyframe for the transport.
+			encoder.encode(frame, true)?;
+		}
+		Ok(encoder)
+	}
+
 	fn new(settings: Settings, bitrate: u32) -> Result<Self, &'static str> {
 		let config = crate::video_encode::Config {
 			width: settings.width,
@@ -568,6 +897,7 @@ impl ScreenEncoder {
 		}
 		Ok(Self {
 			diagnostics: crate::diagnostics::EncoderRegistration::new(true, hardware_active),
+			color_workers: convert::Workers::new(),
 			software,
 			i420: Vec::new(),
 			hardware,
@@ -624,7 +954,14 @@ impl ScreenEncoder {
 			let encoded = hardware.encode(&frame.data, (width, height), force_keyframe);
 			#[cfg(target_os = "windows")]
 			let encoded = hardware.encode_with(width * height * 3 / 2, force_keyframe, |picture| {
-				convert::bgra_to_yuv420(frame, width, height, convert::Chroma::Interleaved, picture)
+				convert::bgra_to_yuv420(
+					&self.color_workers,
+					frame,
+					width,
+					height,
+					convert::Chroma::Interleaved,
+					picture,
+				)
 			});
 			if let Ok(encoded) = encoded {
 				return Ok(encoded);
@@ -643,6 +980,7 @@ impl ScreenEncoder {
 		}
 		self.i420.resize(width * height * 3 / 2, 0);
 		convert::bgra_to_yuv420(
+			&self.color_workers,
 			frame,
 			width,
 			height,
@@ -960,6 +1298,46 @@ mod tests {
 	use super::*;
 
 	#[test]
+	fn failed_live_encoder_keeps_the_current_capture_and_allows_retry() {
+		let mut source = SourceId::Display(1);
+		let mut active = Some("display encoder");
+		let switch_to_window = || source = SourceId::Window(2);
+		let result =
+			install_live_encoder(&mut active, Err("Encoder unavailable"), switch_to_window);
+
+		assert_eq!(result.unwrap_err(), "Encoder unavailable");
+		assert_eq!(source, SourceId::Display(1));
+		assert_eq!(active, Some("display encoder"));
+
+		install_live_encoder(&mut active, Ok("window encoder"), || {
+			source = SourceId::Window(2)
+		})
+		.unwrap();
+		assert_eq!(source, SourceId::Window(2));
+		assert_eq!(active, Some("window encoder"));
+	}
+
+	#[test]
+	fn own_cpal_client_name_carries_the_owning_process_id() {
+		assert!(own_cpal_client(Some("cpal-pulseaudio-27190"), 27190));
+		// PipeWire may append a stream suffix after the process ID.
+		assert!(own_cpal_client(Some("cpal-pulseaudio-27190-call"), 27190));
+		assert!(!own_cpal_client(Some("cpal-pulseaudio-271901"), 27190));
+		assert!(!own_cpal_client(Some("cpal-pulseaudio-1995"), 27190));
+		assert!(!own_cpal_client(Some("cpal-pulseaudio-"), 27190));
+		assert!(!own_cpal_client(Some("cpal-pulseaudio-game"), 27190));
+		assert!(!own_cpal_client(Some("serein"), 27190));
+		assert!(!own_cpal_client(None, 27190));
+	}
+
+	#[test]
+	fn bitrate_override_can_lower_but_not_raise_the_screen_preset() {
+		assert_eq!(capped_bitrate(8_000_000, Some("4000")), 4_000_000);
+		assert_eq!(capped_bitrate(2_000_000, Some("4000")), 2_000_000);
+		assert_eq!(capped_bitrate(8_000_000, Some("10")), 8_000_000);
+	}
+
+	#[test]
 	fn idle_screen_keyframe_uses_latest_snapshot_only_when_ready() {
 		let frame = |value| RawFrame {
 			width: 2,
@@ -1003,6 +1381,8 @@ mod tests {
 			status: Arc::new(Mutex::new("")),
 			preview_visible: Arc::new(AtomicBool::new(true)),
 			captured: Arc::new(AtomicBool::new(false)),
+			#[cfg(target_os = "windows")]
+			updates: mpsc::sync_channel(1).0,
 		};
 		assert!(worker.take_preview().is_some());
 		assert!(worker.take_preview().is_none());

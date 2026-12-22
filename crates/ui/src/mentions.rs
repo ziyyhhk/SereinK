@@ -268,21 +268,104 @@ pub struct MentionSource<'a> {
 	pub channel: Id,
 }
 
-fn member(state: &State, channel: Id, id: Id) -> Option<&model::Member> {
-	state
-		.members
-		.as_ref()
-		.filter(|list| list.channel == channel)
-		.and_then(|list| {
-			list.slots
-				.iter()
-				.flatten()
-				.filter_map(|slot| match slot {
-					model::MemberSlot::Person(m) => Some(m),
-					_ => None,
-				})
-				.find(|member| member.user.id == id)
+fn member_in(list: &model::MemberList, id: Id) -> Option<&model::Member> {
+	list.slots
+		.iter()
+		.flatten()
+		.filter_map(|slot| match slot {
+			model::MemberSlot::Person(member) => Some(member),
+			_ => None,
 		})
+		.find(|member| member.user.id == id)
+}
+
+fn member(state: &State, channel: Id, id: Id) -> Option<&model::Member> {
+	let list = state.members.as_ref()?;
+	if list.channel == channel {
+		return member_in(list, id);
+	}
+	// The member window is loaded for one channel, but a nickname belongs to the whole guild:
+	// a mention in a sibling channel must still resolve it.
+	let guild = state.channels.iter().find(|c| c.id == channel)?.guild?;
+	if list.guild != Some(guild) {
+		return None;
+	}
+	member_in(list, id)
+}
+
+/// Newest server nickname per author in one channel's bounded history.
+///
+/// The picker resolves every candidate at once, so the timeline is scanned here instead of once
+/// per candidate.
+struct HistoryNicknames<'a> {
+	by_user: std::collections::HashMap<Id, &'a str>,
+}
+
+impl<'a> HistoryNicknames<'a> {
+	fn new(state: &'a State, channel: Id) -> Self {
+		let mut by_user = std::collections::HashMap::new();
+		for message in state
+			.timeline
+			.iter()
+			.rev()
+			.filter(|message| message.channel == channel)
+		{
+			if let Some(nick) = message
+				.author_nick
+				.as_deref()
+				.filter(|nick| !nick.is_empty())
+			{
+				by_user.entry(message.author.id).or_insert(nick);
+			}
+		}
+		Self { by_user }
+	}
+
+	fn get(&self, id: Id) -> Option<&'a str> {
+		self.by_user.get(&id).copied()
+	}
+}
+
+/// Server nickname known for this user, independent of which member window is loaded.
+///
+/// Member data is authoritative: a loaded member without a nickname cleared it, so older history
+/// must not resurrect the removed name.
+fn nickname_with<'a>(
+	state: &'a State,
+	channel: Id,
+	id: Id,
+	history: Option<&HistoryNicknames<'a>>,
+) -> Option<&'a str> {
+	if let Some(member) = member(state, channel, id) {
+		return member.nick.as_deref().filter(|nick| !nick.is_empty());
+	}
+	let search = &state.member_search[0];
+	if state.can_view(channel)
+		&& search
+			.request
+			.as_ref()
+			.is_some_and(|request| request.channel == channel)
+		&& let Some(member) = search.rows.iter().find(|member| member.user.id == id)
+	{
+		return member.nick.as_deref().filter(|nick| !nick.is_empty());
+	}
+	match history {
+		Some(history) => history.get(id),
+		// The channel's own history carries the author's server nickname with the message.
+		None => state
+			.timeline
+			.iter()
+			.rev()
+			.filter(|message| message.channel == channel && message.author.id == id)
+			// Skip an empty nickname while scanning, so the newest named message wins, matching
+			// the picker's index instead of falling back to the display name.
+			.find_map(|message| {
+				message
+					.author_nick
+					.as_deref()
+					.filter(|nick| !nick.is_empty())
+			}),
+	}
 }
 
 pub fn find_user<'a>(
@@ -332,10 +415,17 @@ pub fn find_user<'a>(
 }
 
 pub fn mention_label(id: Id, mentions: &[User], source: Option<&MentionSource<'_>>) -> String {
+	mention_label_with(id, mentions, source, None)
+}
+
+fn mention_label_with<'a>(
+	id: Id,
+	mentions: &[User],
+	source: Option<&MentionSource<'a>>,
+	history: Option<&HistoryNicknames<'a>>,
+) -> String {
 	if let Some(source) = source
-		&& let Some(nick) = member(source.state, source.channel, id)
-			.and_then(|member| member.nick.as_deref())
-			.filter(|nick| !nick.is_empty())
+		&& let Some(nick) = nickname_with(source.state, source.channel, id, history)
 	{
 		return format!("@{nick}");
 	}
@@ -614,13 +704,16 @@ impl Menu {
 			}
 			Kind::User => {
 				let recency = recent_user_ranks(state, channel, users);
+				let history = HistoryNicknames::new(state, channel);
+				let source = MentionSource { state, channel };
 				let mut ranked = users
 					.iter()
 					.filter_map(|user| {
-						let label = mention_label(
+						let label = mention_label_with(
 							user.id,
 							std::slice::from_ref(user),
-							Some(&MentionSource { state, channel }),
+							Some(&source),
+							Some(&history),
 						);
 						let name = label.strip_prefix('@').unwrap_or(&label);
 						rank(&query, name, user.id)
@@ -706,11 +799,13 @@ impl Menu {
 					let source_match = rank(&query, &guild.name, Id(0)).map(|_| 2);
 					for emoji in guild.emojis.iter().flatten() {
 						if let Some(rank) = rank(&query, &emoji.name, Id(0)).or(source_match)
-							&& emoji.valid() && (state.can_send(channel)
-							|| state
-								.custom_emoji_unavailable_reason(channel, guild.id, emoji)
-								.is_none()) && !(self.hide_nitro_emojis
-							&& state.custom_emoji_requires_nitro(channel, guild.id, emoji))
+							&& emoji.valid()
+							&& (state.can_send(channel)
+								|| state
+									.custom_emoji_unavailable_reason(channel, guild.id, emoji)
+									.is_none())
+							&& !(self.hide_nitro_emojis
+								&& state.custom_emoji_requires_nitro(channel, guild.id, emoji))
 						{
 							push_emoji(&mut out, (rank, 0, emoji.id.0), || Candidate::Custom {
 								id: emoji.id,
@@ -753,7 +848,10 @@ impl Menu {
 				(0, 0, 0),
 				Candidate::Channel {
 					id,
-					name: format!("Unknown channel ({id})"),
+					name: crate::i18n::translate_args(
+						"mentions-unknown-channel",
+						&[("id", &id.to_string())],
+					),
 				},
 			));
 		}
@@ -777,12 +875,19 @@ impl Menu {
 		})
 	}
 	pub fn keys(&mut self, ctx: &egui::Context) -> Option<Pick> {
-		if self.dismissed {
+		if self.dismissed || egui::Popup::is_any_open(ctx) {
 			return None;
 		}
+		// The text menu owns this frame when its opener is pressed. Leaving Escape for it
+		// also means ignoring the remaining selection keys below, so a batched Enter cannot
+		// accept a mention (or retry the game search) out from under the menu.
+		let menu_key = crate::text_menu::menu_opening(ctx);
 		if self.candidates.is_empty() {
 			if self.kind == Some(Kind::Game) {
 				ctx.input_mut(|i| {
+					if menu_key {
+						return;
+					}
 					if i.consume_key(egui::Modifiers::NONE, egui::Key::Escape) {
 						self.dismissed = true;
 					}
@@ -797,6 +902,9 @@ impl Menu {
 			return None;
 		}
 		ctx.input_mut(|input| {
+			if menu_key {
+				return None;
+			}
 			if input.consume_key(egui::Modifiers::NONE, egui::Key::Escape) {
 				self.dismissed = true;
 				return None;
@@ -989,8 +1097,8 @@ fn row(
 	);
 	let text_left = icon.right() + 10.0;
 	let source = match candidate {
-		Candidate::Custom { server, .. } => Some(server.as_str()),
-		Candidate::Role { .. } => Some("Role"),
+		Candidate::Custom { server, .. } => Some(std::borrow::Cow::from(server.as_str())),
+		Candidate::Role { .. } => Some(crate::i18n::translate("role").into()),
 		_ => None,
 	};
 	let primary = match candidate {
@@ -1034,7 +1142,15 @@ fn row(
 				icon.center(),
 				egui::Align2::CENTER_CENTER,
 				"@",
-				egui::FontId::proportional(16.0),
+				egui::FontId::new(
+					16.0,
+					crate::design::ink_family(
+						ui,
+						crate::design::Weight::Regular,
+						colors.accent_text,
+						colors.accent,
+					),
+				),
 				colors.accent_text,
 			);
 			format!("@{name}")
@@ -1123,10 +1239,15 @@ fn row(
 				Candidate::Game(game) => format!("{}, game", game.name),
 				Candidate::User { name, .. } => name.clone(),
 				Candidate::Mass { name } => format!("@{name}"),
-				Candidate::Role { name, .. } => format!("@{name}, role"),
+				Candidate::Role { name, .. } => {
+					crate::i18n::translate_args("mentions-role-label", &[("name", name)])
+				}
 				Candidate::Channel { name, .. } => name.clone(),
 				Candidate::Unicode { code, .. } => (*code).to_owned(),
-				Candidate::Custom { name, server, .. } => format!("{name} from {server}"),
+				Candidate::Custom { name, server, .. } => crate::i18n::translate_args(
+					"mentions-emoji-from-server",
+					&[("name", name), ("server", server)],
+				),
 			},
 		)
 	});
@@ -1266,6 +1387,71 @@ mod tests {
 				output.drop_without_applying_deltas();
 			}
 		}
+	}
+
+	#[test]
+	fn menu_key_frame_keeps_selection_keys_out_of_mentions() {
+		use client_core::game_mentions::Status;
+		let key = |key| egui::Event::Key {
+			key,
+			physical_key: None,
+			pressed: true,
+			repeat: false,
+			modifiers: egui::Modifiers::NONE,
+		};
+		// Menu, Escape, ArrowDown, and Enter in one frame: the text menu owns the
+		// frame, so nothing is accepted or moved and Escape is left for the menu.
+		let mut menu = Menu::default();
+		let users = vec![user(1, "Zoe"), user(2, "Zoë")];
+		menu.refresh(&State::default(), Id(1), "čau @Zo", Some(7), &users);
+		assert!(!menu.candidates.is_empty());
+		let selected = menu.selected;
+		let ctx = egui::Context::default();
+		let mut output = ctx.run_ui(
+			egui::RawInput {
+				events: vec![
+					key(egui::Key::Menu),
+					key(egui::Key::Escape),
+					key(egui::Key::ArrowDown),
+					key(egui::Key::Enter),
+				],
+				..Default::default()
+			},
+			|_| {
+				assert!(menu.keys(&ctx).is_none());
+				assert!(!menu.dismissed);
+				assert_eq!(menu.selected, selected);
+				assert!(ctx.input(|i| i.key_pressed(egui::Key::Escape)));
+				assert!(ctx.input(|i| i.key_pressed(egui::Key::Enter)));
+			},
+		);
+		output.textures_delta.clear();
+		// The first case left its keys held; clear them so this case's Menu press is
+		// not rewritten as a repeat.
+		ctx.input_mut(|input| input.keys_down.clear());
+		// The empty Game branch likewise leaves its Enter retry alone that frame.
+		let mut game_menu = Menu {
+			kind: Some(Kind::Game),
+			game_status: Status::Unavailable,
+			..Default::default()
+		};
+		let mut output = ctx.run_ui(
+			egui::RawInput {
+				events: vec![
+					key(egui::Key::Menu),
+					key(egui::Key::Escape),
+					key(egui::Key::Enter),
+				],
+				..Default::default()
+			},
+			|_| {
+				assert!(game_menu.keys(&ctx).is_none());
+				assert!(!game_menu.dismissed);
+				assert!(!game_menu.retry_games);
+				assert!(ctx.input(|i| i.key_pressed(egui::Key::Enter)));
+			},
+		);
+		output.textures_delta.clear();
 	}
 
 	#[test]
@@ -1428,6 +1614,9 @@ mod tests {
 				name: model::Patch::Value("Longer foreign server name".into()),
 				icon: model::Patch::Value("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".into()),
 				default_message_notifications: model::Patch::Absent,
+				premium_tier: model::Patch::Absent,
+				premium_subscription_count: model::Patch::Absent,
+				premium_progress_bar_enabled: model::Patch::Absent,
 			}),
 		});
 		assert_ne!(fingerprints(&state)[2], before[2]);
@@ -1544,6 +1733,7 @@ mod tests {
 			users: vec![],
 			nonce: 1,
 			slot: 0,
+			dispatch: None,
 		});
 		state.member_search[0].rows = (40000..40100).map(make_member).collect();
 		assert_eq!(known_users(&state, channel).len(), 256);
@@ -1616,6 +1806,9 @@ mod tests {
 					id: Id(id),
 					name: format!("Source{id}"),
 					icon: None,
+					premium_tier: None,
+					premium_subscription_count: None,
+					premium_progress_bar_enabled: None,
 					emojis: Some(
 						(1..=300)
 							.map(|index| model::CustomEmoji {
@@ -1661,7 +1854,7 @@ mod tests {
 		insert(&mut draft, menu.pick(0).unwrap(), true, 4096).unwrap();
 		assert_eq!(
 			draft,
-			r"[same\_wave](https://cdn.discordapp.com/emojis/10001.gif?size=64) "
+			r"[same\_wave](https://cdn.discordapp.com/emojis/10001.gif?size=48) "
 		);
 		menu.refresh(&state, Id(2), ":source20", Some(9), &[]);
 		assert_eq!(menu.candidates[0].id(), Id(20001));
@@ -1703,6 +1896,7 @@ mod tests {
 			};
 			state.channels.push(model::Channel {
 				user_limit: None,
+				bitrate: None,
 				slowmode: 0,
 				last_message: None,
 				id: Id(1),
@@ -1716,6 +1910,7 @@ mod tests {
 				tags: None,
 				message_count: None,
 				icon: None,
+				owner: None,
 			});
 			if let Some(guild) = guild {
 				use model::permissions as p;
@@ -1727,6 +1922,9 @@ mod tests {
 					id: guild,
 					name: "Synthetic guild".into(),
 					icon: None,
+					premium_tier: None,
+					premium_subscription_count: None,
+					premium_progress_bar_enabled: None,
 					emojis: None,
 				});
 				state
@@ -2003,6 +2201,7 @@ mod tests {
 	fn channel(id: u64, guild: Option<Id>, kind: u8, name: &str) -> Channel {
 		Channel {
 			user_limit: None,
+			bitrate: None,
 			slowmode: 0,
 			id: Id(id),
 			guild,
@@ -2016,6 +2215,7 @@ mod tests {
 			tags: None,
 			message_count: None,
 			icon: None,
+			owner: None,
 		}
 	}
 	#[test]
@@ -2094,6 +2294,9 @@ mod tests {
 			id: Id(9),
 			name: "Guild".into(),
 			icon: None,
+			premium_tier: None,
+			premium_subscription_count: None,
+			premium_progress_bar_enabled: None,
 			emojis: Some(vec![
 				model::CustomEmoji {
 					id: Id(9001),
@@ -2139,7 +2342,7 @@ mod tests {
 		);
 		let mut draft = "hi :he".to_owned();
 		let expected =
-			r"hi [heart\_hands\_custom](https://cdn.discordapp.com/emojis/9001.gif?size=64) ";
+			r"hi [heart\_hands\_custom](https://cdn.discordapp.com/emojis/9001.gif?size=48) ";
 		assert_eq!(
 			insert(&mut draft, menu.pick(0).unwrap(), true, 4096),
 			Some(expected.chars().count())
@@ -2179,6 +2382,135 @@ mod tests {
 				code: ":thumbsup:"
 			}
 		)));
+	}
+
+	#[test]
+	fn mentions_use_the_guild_nickname_beyond_the_loaded_member_window() {
+		let mut state = test_support::demo_state();
+		state.demo = false;
+		let channel = state.selected.unwrap();
+		let guild = state.channel(channel).unwrap().guild;
+		let other = state
+			.channels
+			.iter()
+			.find(|c| c.guild == guild && c.id != channel)
+			.map(|c| c.id)
+			.expect("a sibling guild channel");
+		let person = |id: Id, name: &str| {
+			let mut user = test_support::message(1, Id(1)).author;
+			user.id = id;
+			user.name = name.to_owned();
+			user
+		};
+		let member = |id: Id, nick: Option<&str>| model::Member {
+			user: person(id, &format!("Display{id}")),
+			roles: vec![],
+			nick: nick.map(str::to_owned),
+			status: None,
+			custom_status: None,
+			activities: vec![],
+			clients: Default::default(),
+		};
+		let nicknamed = Id(30101);
+		// The window loaded for a sibling channel still names this guild's members.
+		state.members = Some(model::MemberList {
+			guild,
+			channel: other,
+			request: 1,
+			start: 0,
+			total: 1,
+			lazy: false,
+			freshness: model::Freshness::Fresh,
+			groups: vec![],
+			ranges: vec![],
+			slots: vec![Some(model::MemberSlot::Person(member(
+				nicknamed,
+				Some("Server Nick"),
+			)))],
+		});
+		let source = MentionSource {
+			state: &state,
+			channel,
+		};
+		assert_eq!(mention_label(nicknamed, &[], Some(&source)), "@Server Nick");
+		// A user in no loaded window keeps the nickname carried by its own message.
+		let author = Id(30202);
+		let mut message = test_support::message(700, channel);
+		message.author = person(author, "DisplayAuthor");
+		message.author_nick = Some("History Nick".into());
+		state.timeline.insert(message, false, false).unwrap();
+		let source = MentionSource {
+			state: &state,
+			channel,
+		};
+		assert_eq!(mention_label(author, &[], Some(&source)), "@History Nick");
+	}
+
+	#[test]
+	fn an_empty_nickname_keeps_the_newest_named_message() {
+		let mut state = test_support::demo_state();
+		state.demo = false;
+		let channel = state.selected.unwrap();
+		let id = Id(30404);
+		let mut author = test_support::message(1, channel).author;
+		author.id = id;
+		author.name = "Display".into();
+		let mut older = test_support::message(50001, channel);
+		older.author = author.clone();
+		older.author_nick = Some("Server Nick".into());
+		state.timeline.insert(older, false, false).unwrap();
+		// A later message carrying an empty nickname must not hide the one before it.
+		let mut newer = test_support::message(50002, channel);
+		newer.author = author;
+		newer.author_nick = Some(String::new());
+		state.timeline.insert(newer, false, false).unwrap();
+		let source = MentionSource {
+			state: &state,
+			channel,
+		};
+		assert_eq!(mention_label(id, &[], Some(&source)), "@Server Nick");
+	}
+
+	#[test]
+	fn a_removed_server_nickname_is_not_resurrected_from_history() {
+		let mut state = test_support::demo_state();
+		state.demo = false;
+		let channel = state.selected.unwrap();
+		let guild = state.channel(channel).unwrap().guild;
+		let id = Id(30303);
+		let mut author = test_support::message(1, channel).author;
+		author.id = id;
+		author.name = "Display".into();
+		let mut message = test_support::message(40003, channel);
+		message.author = author.clone();
+		message.author_nick = Some("Old Nick".into());
+		state.timeline.insert(message, false, false).unwrap();
+		// The loaded member cleared the nickname; older messages still carry the old one.
+		state.members = Some(model::MemberList {
+			guild,
+			channel,
+			request: 1,
+			start: 0,
+			total: 1,
+			lazy: false,
+			freshness: model::Freshness::Fresh,
+			groups: vec![],
+			ranges: vec![],
+			slots: vec![Some(model::MemberSlot::Person(model::Member {
+				user: author.clone(),
+				roles: vec![],
+				nick: None,
+				status: None,
+				custom_status: None,
+				activities: vec![],
+				clients: Default::default(),
+			}))],
+		});
+		let source = MentionSource {
+			state: &state,
+			channel,
+		};
+		assert_eq!(mention_label(id, &[], Some(&source)), "@Display");
 	}
 }
 
@@ -2255,7 +2587,7 @@ pub(crate) fn debug_member_search_check(state: &State, channel: Id) {
 	assert_eq!(draft, "<@987654321> ");
 }
 
-#[cfg(debug_assertions)]
+#[cfg(any(test, debug_assertions))]
 pub(crate) fn debug_pointer_check(state: &mut State, channel: Id) {
 	state.game_mentions.finish(Ok(vec![model::GameMention {
 		id: Id(42),

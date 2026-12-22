@@ -4,8 +4,9 @@ use crate::DecodeError;
 use model::{
 	Id, Patch,
 	server_settings::{
-		ACTIVITY_DISABLED, ACTIVITY_ENABLED, BoostSlot, DISCOVERABLE, Edit, INVITES_DISABLED,
-		Onboarding, OnboardingOption, OnboardingPrompt, RAID_ALERTS_DISABLED, Settings, Trait,
+		ACTIVITY_DISABLED, ACTIVITY_ENABLED, AGE_RESTRICTED, BoostSlot, DISCOVERABLE, Edit,
+		INVITES_DISABLED, Onboarding, OnboardingOption, OnboardingPrompt, RAID_ALERTS_DISABLED,
+		Settings, TOGGLES, Trait,
 	},
 };
 use serde::Deserialize;
@@ -27,23 +28,23 @@ struct Guild {
 	#[serde(default)]
 	explicit_content_filter: u8,
 	#[serde(default)]
-	premium_tier: u8,
+	mfa_level: u8,
 	#[serde(default)]
-	premium_subscription_count: u64,
+	premium_tier: u8,
+	premium_subscription_count: Option<u32>,
 	#[serde(default)]
 	premium_progress_bar_enabled: bool,
+	banner: Option<String>,
+	splash: Option<String>,
 	#[serde(default)]
 	vanity_url_code: Option<String>,
 	#[serde(default)]
-	rules_channel_id: Option<Id>,
-	#[serde(default)]
-	public_updates_channel_id: Option<Id>,
-	#[serde(default = "default_locale")]
-	preferred_locale: String,
-	#[serde(default)]
 	nsfw_level: u8,
-	#[serde(default)]
+	owner_configured_content_level: Option<u8>,
+	rules_channel_id: Option<Id>,
+	public_updates_channel_id: Option<Id>,
 	safety_alerts_channel_id: Option<Id>,
+	preferred_locale: Option<String>,
 	#[serde(default)]
 	incidents_data: Option<IncidentsWire>,
 }
@@ -72,6 +73,7 @@ struct Profile {
 	traits: Vec<ProfileTrait>,
 	online_count: Option<u64>,
 	member_count: Option<u64>,
+	visibility: Option<u8>,
 	#[serde(default)]
 	tag: Option<String>,
 	#[serde(default)]
@@ -112,16 +114,9 @@ pub fn decode_settings(
 	}) {
 		return Err(DecodeError);
 	}
-	let banner_color = profile
-		.brand_color_primary
-		.map(|color| {
-			let hex = color.strip_prefix('#').ok_or(DecodeError)?;
-			if hex.len() != 6 {
-				return Err(DecodeError);
-			}
-			u32::from_str_radix(hex, 16).map_err(|_| DecodeError)
-		})
-		.transpose()?;
+	let banner_color = color(profile.brand_color_primary)?;
+	let tag_primary = color(profile.badge_color_primary)?;
+	let tag_secondary = color(profile.badge_color_secondary)?;
 	let enabled = metadata
 		.features
 		.iter()
@@ -165,19 +160,15 @@ pub fn decode_settings(
 		explicit_content_filter: metadata.explicit_content_filter,
 		features: metadata.features,
 		premium_tier: metadata.premium_tier,
-		premium_subscription_count: metadata.premium_subscription_count,
+		premium_subscription_count: metadata.premium_subscription_count.unwrap_or(0).into(),
 		premium_progress_bar_enabled: metadata.premium_progress_bar_enabled,
 		vanity_url_code: metadata.vanity_url_code.filter(|code| !code.is_empty()),
 		rules_channel_id: metadata.rules_channel_id,
 		public_updates_channel_id: metadata.public_updates_channel_id,
-		preferred_locale: if metadata.preferred_locale.is_empty() {
-			default_locale()
-		} else {
-			metadata.preferred_locale
-		},
+		preferred_locale: metadata.preferred_locale.clone().unwrap_or_else(default_locale),
 		nsfw_level: metadata.nsfw_level,
-		tag: profile.tag.filter(|tag| !tag.is_empty()),
-		tag_badge: profile.badge,
+		tag: profile.tag.unwrap_or_default(),
+		tag_badge: profile.badge.unwrap_or(0),
 		tag_badge_color_primary: profile
 			.badge_color_primary
 			.filter(|color| !color.is_empty()),
@@ -208,11 +199,39 @@ pub fn decode_settings(
 			.as_ref()
 			.and_then(|data| data.dm_spam_detected_at.clone())
 			.filter(|stamp| !stamp.is_empty()),
+		moderator_mfa: metadata.mfa_level > 0,
+		boost_tier: metadata.premium_tier,
+		boosts: metadata.premium_subscription_count.unwrap_or(0),
+		progress_bar: metadata.premium_progress_bar_enabled,
+		banner: metadata.banner,
+		splash: metadata.splash,
+		content_level: metadata
+			.owner_configured_content_level
+			.unwrap_or(metadata.nsfw_level)
+			.min(AGE_RESTRICTED),
+		updates_channel_id: metadata.public_updates_channel_id,
+		safety_channel_id: metadata.safety_alerts_channel_id,
+		locale: metadata.preferred_locale.unwrap_or_else(|| "en-US".into()),
+		visibility: profile.visibility,
+		tag_primary,
+		tag_secondary,
 	};
 	if !settings.valid() {
 		return Err(DecodeError);
 	}
 	Ok(settings)
+}
+
+fn color(value: Option<String>) -> Result<Option<u32>, DecodeError> {
+	value
+		.map(|color| {
+			let hex = color.strip_prefix('#').ok_or(DecodeError)?;
+			if hex.len() != 6 {
+				return Err(DecodeError);
+			}
+			u32::from_str_radix(hex, 16).map_err(|_| DecodeError)
+		})
+		.transpose()
 }
 
 /// Both bodies are partial. Unknown guild flags and features come from a fresh GET.
@@ -245,16 +264,6 @@ pub fn encode_edit(edit: &Edit, latest: &Settings) -> Result<(Value, Value), Dec
 	}
 	if let Some(traits) = &edit.traits {
 		profile.insert("traits".into(), Value::Array(traits.iter().enumerate().map(|(position, value)| json!({"label":value.label,"emoji_name":value.emoji,"emoji_id":null,"emoji_animated":false,"position":position})).collect()));
-	}
-	if let Some(tag) = &edit.tag {
-		match tag {
-			Some(tag) => {
-				profile.insert("tag".into(), json!(tag));
-			}
-			None => {
-				profile.insert("tag".into(), Value::Null);
-			}
-		}
 	}
 	if let Some(badge) = edit.tag_badge {
 		profile.insert("badge".into(), json!(badge));
@@ -300,23 +309,54 @@ pub fn encode_edit(edit: &Edit, latest: &Settings) -> Result<(Value, Value), Dec
 	if let Some(value) = edit.explicit_content_filter {
 		guild.insert("explicit_content_filter".into(), json!(value));
 	}
+	for (key, value) in [
+		("badge_color_primary", edit.tag_primary),
+		("badge_color_secondary", edit.tag_secondary),
+	] {
+		if let Some(color) = value {
+			profile.insert(key.into(), json!(format!("#{color:06x}")));
+		}
+	}
+	if let Some(value) = edit.visibility {
+		profile.insert("visibility".into(), json!(value));
+	}
+	if let Some(value) = &edit.tag {
+		profile.insert("tag".into(), json!(value));
+	}
+	if let Some(value) = edit.tag_badge {
+		profile.insert("badge".into(), json!(value));
+	}
 	insert_id(&mut guild, "rules_channel_id", &edit.rules_channel_id);
 	insert_id(
 		&mut guild,
 		"public_updates_channel_id",
-		&edit.public_updates_channel_id,
+		edit.public_updates_channel_id.or(edit.updates_channel_id),
 	);
-	if let Some(value) = &edit.preferred_locale {
-		guild.insert("preferred_locale".into(), json!(value));
-	}
-	if let Some(value) = edit.premium_progress_bar_enabled {
-		guild.insert("premium_progress_bar_enabled".into(), json!(value));
-	}
 	insert_id(
 		&mut guild,
 		"safety_alerts_channel_id",
-		&edit.safety_alerts_channel_id,
+		&edit.safety_alerts_channel_id.or(edit.safety_channel_id),
 	);
+	if let Some(value) = edit.preferred_locale.as_ref().or(edit.locale.as_ref()) {
+		guild.insert("preferred_locale".into(), json!(value));
+	}
+	if let Some(value) = edit.premium_progress_bar_enabled.or(edit.progress_bar) {
+		guild.insert("premium_progress_bar_enabled".into(), json!(value));
+	}
+	for (key, art) in [("banner", &edit.banner), ("splash", &edit.splash)] {
+		match art {
+			Patch::Value(uri) => {
+				guild.insert(key.into(), json!(uri));
+			}
+			Patch::Null => {
+				guild.insert(key.into(), Value::Null);
+			}
+			Patch::Absent => {}
+		}
+	}
+	if let Some(value) = edit.content_level {
+		guild.insert("owner_configured_content_level".into(), json!(value));
+	}
 	// `features` replaces the whole set server-side, so every toggle is applied to the
 	// latest list and the result sent back in one body.
 	let toggles: [(Option<bool>, &str); 3] = [
@@ -324,26 +364,39 @@ pub fn encode_edit(edit: &Edit, latest: &Settings) -> Result<(Value, Value), Dec
 		(edit.raid_alerts_disabled, RAID_ALERTS_DISABLED),
 		(edit.discoverable, DISCOVERABLE),
 	];
-	if edit.activity_feed.is_some() || toggles.iter().any(|(value, _)| value.is_some()) {
-		let mut features: Vec<String> = latest.features.clone();
+	if edit.activity_feed.is_some()
+		|| !edit.features.is_empty()
+		|| toggles.iter().any(|(value, _)| value.is_some())
+	{
+		let mut features: Vec<&str> = latest
+			.features
+			.iter()
+			.map(String::as_str)
+			.filter(|value| {
+				!(edit.activity_feed.is_some()
+					&& (*value == ACTIVITY_ENABLED || *value == ACTIVITY_DISABLED))
+					&& !edit.features.iter().any(|(changed, _)| changed == value)
+			})
+			.collect();
 		if let Some(value) = edit.activity_feed {
-			features.retain(|known| known != ACTIVITY_ENABLED && known != ACTIVITY_DISABLED);
-			features.push(
-				if value {
-					ACTIVITY_ENABLED
-				} else {
-					ACTIVITY_DISABLED
-				}
-				.to_owned(),
-			);
+			features.push(if value {
+				ACTIVITY_ENABLED
+			} else {
+				ACTIVITY_DISABLED
+			});
 		}
+		features.extend(
+			TOGGLES
+				.into_iter()
+				.filter(|feature| edit.features.contains(&(*feature, true))),
+		);
 		for (value, feature) in toggles {
 			let Some(enabled) = value else {
 				continue;
 			};
-			features.retain(|known| known != feature);
+			features.retain(|known| *known != feature);
 			if enabled {
-				features.push(feature.to_owned());
+				features.push(feature);
 			}
 		}
 		guild.insert("features".into(), json!(features));
@@ -600,11 +653,24 @@ mod tests {
 
 		let mut plain = settings.clone();
 		plain.features.clear();
+		draft.features.clear();
 		let (_, guild) = encode_edit(&Edit::between(&plain, &draft), &plain).unwrap();
 		assert_eq!(
 			guild,
 			json!({"verification_level": 1, "explicit_content_filter": 1})
 		);
+		// Turning Community on brings its required levels along and touches no other feature.
+		let mut plain = plain.clone();
+		plain.features = vec!["SOUNDBOARD".into()];
+		let mut draft = plain.clone();
+		draft.set(model::server_settings::COMMUNITY, true);
+		draft.verification_level = 0;
+		assert!(encode_edit(&Edit::between(&plain, &draft), &plain).is_err());
+		draft.enable_community();
+		let (_, guild) = encode_edit(&Edit::between(&plain, &draft), &plain).unwrap();
+		assert_eq!(guild["features"], json!(["SOUNDBOARD", "COMMUNITY"]));
+		assert_eq!(guild["rules_channel_id"], json!("1"));
+
 		draft.verification_level = 5;
 		assert!(!Edit::between(&plain, &draft).valid());
 	}

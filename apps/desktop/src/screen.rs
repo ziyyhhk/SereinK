@@ -9,7 +9,7 @@ use eframe::egui;
 use model::Id;
 use std::{
 	borrow::Cow,
-	sync::{Arc, mpsc},
+	sync::{Arc, OnceLock, mpsc},
 	time::{Duration, Instant},
 };
 use tokio::{runtime::Runtime, sync::watch, task::JoinHandle};
@@ -25,12 +25,14 @@ fn note(event: &str, reason: &str) {
 	}
 }
 
+#[derive(Clone)]
 pub(super) struct Call<'a> {
 	pub generation: u64,
 	pub channel: Id,
 	pub request: u64,
 	pub user: Id,
 	pub peer: Option<Id>,
+	pub stage: bool,
 	pub session: &'a str,
 	pub identity: Arc<Identity>,
 }
@@ -47,6 +49,7 @@ struct Pending {
 	settings: Settings,
 	user: Id,
 	peer: Option<Id>,
+	stage: bool,
 	session: Zeroizing<String>,
 	identity: Arc<Identity>,
 	rtc: Option<(Id, Id)>,
@@ -63,11 +66,24 @@ struct Live {
 	worker: Worker,
 	task: JoinHandle<()>,
 	events: watch::Receiver<Option<Notice>>,
+	change: Option<(
+		Settings,
+		mpsc::Receiver<discord_voice::screen::ChangeResult>,
+	)>,
+	/// When the transport task was first seen finished while the capture worker's
+	/// own outcome had not been reported yet.
+	task_finished_at: Option<Instant>,
+	/// StopStream was already queued as soon as the transport task finished, before
+	/// waiting for the capture worker's more specific outcome.
+	stop_sent: bool,
 }
 struct Closing {
 	context: Context,
 	started: Instant,
 	timed_out: bool,
+	/// The stop never reached Discord, as when signaling was down; it is sent again once the
+	/// Gateway is back, since only Discord's stream deletion ends the LIVE state.
+	unsent: bool,
 }
 struct SourceScan {
 	generation: u64,
@@ -89,6 +105,8 @@ pub(super) struct Screen {
 	live: Option<Live>,
 	closing: Option<Closing>,
 	retiring: Option<mpsc::Receiver<Result<(), Cow<'static, str>>>>,
+	/// Deadline for surfacing a capture failure after an early StopStream was acknowledged.
+	retiring_report: Option<Instant>,
 	source_scan: Option<SourceScan>,
 	thumbnail_scan: Option<ThumbnailScan>,
 	command: Option<Command>,
@@ -109,6 +127,7 @@ impl Screen {
 		self.closing = None;
 		self.viewers = None;
 		self.viewer_cue = false;
+		self.retiring_report = None;
 		// Keep one in-flight OS enumeration tracked until it completes.
 		self.retire_live();
 		self.thumbnail_scan = None;
@@ -181,6 +200,15 @@ impl Screen {
 			.or_else(|| self.closing.as_ref().map(|closing| closing.context))
 	}
 
+	/// The live settings dialog has no status line, and the transport status replaces ours on
+	/// the same poll, so a discovery failure during a share needs a toast.
+	fn discovery_failed(&mut self, sharing: bool, message: &'static str) {
+		self.status = message.into();
+		if sharing {
+			self.toast = Some((ui::design::Level::Warning, message.into()));
+		}
+	}
+
 	/// Stops sharing because something went wrong, and says so once.
 	fn fail(&mut self, message: impl Into<Cow<'static, str>>) {
 		let message = message.into();
@@ -214,12 +242,15 @@ impl Screen {
 	/// Retires the live share, asks Discord to stop the stream, and shows `message`.
 	fn close(&mut self, context: Context, message: impl Into<Cow<'static, str>>) {
 		self.pending = None;
+		let already_stopping =
+			self.closing.is_some() || self.live.as_ref().is_some_and(|live| live.stop_sent);
 		self.retire_live();
-		if self.closing.is_none() {
+		if !already_stopping {
 			self.closing = Some(Closing {
 				context,
 				started: Instant::now(),
 				timed_out: false,
+				unsent: false,
 			});
 			self.command = Some(Command::Voice(voice::Command::StopStream {
 				channel: context.channel,
@@ -282,7 +313,14 @@ impl Screen {
 			}
 			screen::Event::Deleted { reason } => {
 				self.pending = None;
+				let awaiting_capture = self
+					.live
+					.as_ref()
+					.is_some_and(|live| live.stop_sent && live.task.is_finished());
 				self.retire_live();
+				if awaiting_capture {
+					self.retiring_report = Some(Instant::now());
+				}
 				self.closing = None;
 				// A server-side end names its cause, so it is never mistaken for a local stop.
 				self.status = reason.unwrap_or("Screen sharing stopped").into();
@@ -290,7 +328,21 @@ impl Screen {
 					self.toast = Some((ui::design::Level::Info, (*reason).into()));
 				}
 			}
-			screen::Event::Failed(message) => self.fail(*message),
+			screen::Event::Failed(message) => match &mut self.closing {
+				// Only the stop is in flight, so this is that stop being refused.
+				Some(closing)
+					if self.pending.is_none()
+						&& (self.live.is_none()
+							|| self
+								.live
+								.as_ref()
+								.is_some_and(|live| live.stop_sent && live.task.is_finished())) =>
+				{
+					note("stop_unsent", message);
+					closing.unsent = true;
+				}
+				_ => self.fail(*message),
+			},
 			screen::Event::Viewers(count) => {
 				// As in Discord: chime when this stream gains a viewer while it had at most 25.
 				let previous = self
@@ -311,12 +363,29 @@ impl Screen {
 		ctx: &egui::Context,
 		call: Option<Call<'_>>,
 	) -> Option<Command> {
-		if self
+		let retired = self
 			.retiring
 			.as_ref()
-			.is_some_and(|done| !matches!(done.try_recv(), Err(mpsc::TryRecvError::Empty)))
-		{
+			.and_then(|done| match done.try_recv() {
+				Ok(result) => Some(result),
+				Err(mpsc::TryRecvError::Disconnected) => {
+					Some(Err(Cow::Borrowed("Screen capture stopped")))
+				}
+				Err(mpsc::TryRecvError::Empty) => None,
+			});
+		if let Some(result) = retired {
 			self.retiring = None;
+			if self.retiring_report.take().is_some()
+				&& let Err(error) = result
+			{
+				self.status = error.clone();
+				self.toast = Some((ui::design::Level::Error, error));
+			}
+		} else if self
+			.retiring_report
+			.is_some_and(|since| since.elapsed() >= Duration::from_secs(2))
+		{
+			self.retiring_report = None;
 		}
 		if state.demo {
 			if self.context().is_some() || self.live.is_some() {
@@ -325,6 +394,7 @@ impl Screen {
 			ui.screen.refresh_requested = false;
 			ui.screen.request = None;
 			ui.screen.busy = false;
+			ui.screen.restarting = false;
 			ui.screen.sharing = false;
 			ui.screen.supported = false;
 			ui.screen.preview = None;
@@ -366,7 +436,10 @@ impl Screen {
 							receive,
 						})
 					}
-					Err(_) => self.status = "Could not start screen source discovery".into(),
+					Err(_) => self.discovery_failed(
+						ui.screen.sharing,
+						"Could not start screen source discovery",
+					),
 				}
 			} else if !ui.screen.supported {
 				self.status = "Screen sharing is unavailable on this platform".into();
@@ -396,7 +469,13 @@ impl Screen {
 								.iter()
 								.any(|source| source.id == *selected)
 						})
-						.or_else(|| ui.screen.sources.first().map(|source| source.id));
+						.or_else(|| {
+							if ui.screen.sharing {
+								None
+							} else {
+								ui.screen.sources.first().map(|source| source.id)
+							}
+						});
 					ui.screen.source_tab = if ui
 						.screen
 						.selected
@@ -424,11 +503,11 @@ impl Screen {
 					self.source_scan = None;
 				}
 				Ok(Err(error)) => {
-					self.status = error.into();
+					self.discovery_failed(ui.screen.sharing, error);
 					self.source_scan = None;
 				}
 				Err(mpsc::TryRecvError::Disconnected) => {
-					self.status = "Screen source discovery stopped".into();
+					self.discovery_failed(ui.screen.sharing, "Screen source discovery stopped");
 					self.source_scan = None;
 				}
 				Err(mpsc::TryRecvError::Empty) => {}
@@ -466,7 +545,7 @@ impl Screen {
 			.as_ref()
 			.map(|pending| pending.context)
 			.or_else(|| self.live.as_ref().map(|live| live.context))
-			&& !state.can_stream(context.channel)
+			&& !state.has_stream_access(context.channel)
 		{
 			self.fail("Screen-share permission was removed; stopping sharing");
 		}
@@ -508,6 +587,7 @@ impl Screen {
 							settings,
 							user: call.user,
 							peer: call.peer,
+							stage: call.stage,
 							session: Zeroizing::new(call.session.to_owned()),
 							identity: call.identity.clone(),
 							rtc: None,
@@ -523,6 +603,27 @@ impl Screen {
 					} else {
 						self.status = "Screen sharing requires the current connected call".into();
 						self.toast = Some((ui::design::Level::Error, self.status.clone()));
+					}
+				}
+				ui::screen::Request::Reconfigure(settings) => {
+					if let Some(live) = &mut self.live
+						&& ui.screen.context == call_context
+						&& live.worker.captured()
+						&& live.change.is_none()
+					{
+						match live.worker.reconfigure(settings) {
+							Ok(result) => live.change = Some((settings, result)),
+							Err(error) => {
+								ui.screen.finish_settings_change(None);
+								self.toast = Some((ui::design::Level::Warning, error.into()));
+							}
+						}
+					} else {
+						ui.screen.finish_settings_change(None);
+						self.toast = Some((
+							ui::design::Level::Warning,
+							"Could not apply stream settings; the share is unchanged".into(),
+						));
 					}
 				}
 				ui::screen::Request::Stop => {
@@ -558,6 +659,23 @@ impl Screen {
 
 		let mut failure: Option<Cow<'static, str>> = None;
 		if let Some(live) = &mut self.live {
+			if let Some((settings, result)) = &live.change {
+				match result.try_recv() {
+					Err(mpsc::TryRecvError::Empty) => {}
+					result => {
+						match result.unwrap_or_else(|_| {
+							Err("Screen share stopped before applying settings".into())
+						}) {
+							Ok(()) => ui.screen.finish_settings_change(Some(*settings)),
+							Err(error) => {
+								ui.screen.finish_settings_change(None);
+								self.toast = Some((ui::design::Level::Warning, error));
+							}
+						}
+						live.change = None;
+					}
+				}
+			}
 			match *live.events.borrow_and_update() {
 				Some(Notice::Status(status)) => self.status = status.into(),
 				Some(Notice::Failed(error)) => failure = Some(error.into()),
@@ -571,7 +689,37 @@ impl Screen {
 				});
 			}
 			if live.task.is_finished() && failure.is_none() {
-				failure = Some("Screen-share connection ended".into());
+				// Retire the Discord share immediately; the ended transport must not wait
+				// for the capture worker's diagnostic. Keep polling the worker briefly so
+				// its specific outcome can still replace the generic message.
+				if !live.stop_sent {
+					live.stop_sent = true;
+					if self.closing.is_none() {
+						let context = live.context;
+						self.closing = Some(Closing {
+							context,
+							started: Instant::now(),
+							timed_out: false,
+							unsent: false,
+						});
+						self.command = Some(Command::Voice(voice::Command::StopStream {
+							channel: context.channel,
+							request: context.request,
+							stream_request: context.stream_request,
+						}));
+					}
+				}
+				// The capture worker reports its outcome on a separate channel, which can
+				// lag the transport task ending (the worker closes the frame channel
+				// first). Give that report a brief grace period so its cause is not
+				// masked by the generic end-of-share message; a worker that never
+				// reports still fails here once the grace expires.
+				let since = live.task_finished_at.get_or_insert_with(Instant::now);
+				if since.elapsed() >= Duration::from_secs(2) {
+					failure = Some("Screen-share connection ended".into());
+				} else {
+					ctx.request_repaint_after(Duration::from_millis(50));
+				}
 			}
 		}
 		if let Some(error) = failure {
@@ -625,7 +773,23 @@ impl Screen {
 			ui.screen.preview_paused = false;
 		}
 
-		if let Some(closing) = &mut self.closing {
+		if let Some(closing) = &mut self.closing
+			&& closing.unsent
+			&& state.gateway_connected
+			&& self.command.is_none()
+		{
+			closing.unsent = false;
+			closing.started = Instant::now();
+			closing.timed_out = false;
+			self.command = Some(Command::Voice(voice::Command::StopStream {
+				channel: closing.context.channel,
+				request: closing.context.request,
+				stream_request: closing.context.stream_request,
+			}));
+		}
+		if let Some(closing) = &mut self.closing
+			&& !closing.unsent
+		{
 			if !closing.timed_out && closing.started.elapsed() >= SIGNAL_TIMEOUT {
 				closing.timed_out = true;
 				self.status = "Discord did not acknowledge stopping screen share; leave the call before sharing again".into();
@@ -635,10 +799,13 @@ impl Screen {
 				ctx.request_repaint_after(SIGNAL_TIMEOUT.saturating_sub(closing.started.elapsed()));
 			}
 		}
-		ui.screen.busy = self.pending.is_some()
-			|| self.live.is_some()
-			|| self.closing.is_some()
-			|| self.retiring.is_some();
+		if self.retiring_report.is_some() {
+			ctx.request_repaint_after(Duration::from_millis(50));
+		}
+		// Retiring only blocks new shares; after Discord confirms deletion the old
+		// share must no longer present as active.
+		ui.screen.busy = self.pending.is_some() || self.live.is_some() || self.closing.is_some();
+		ui.screen.restarting = self.retiring.is_some();
 		if let Some((level, message)) = self.toast.take() {
 			ui.toasts.push(level, message);
 		}
@@ -668,11 +835,13 @@ impl Screen {
 		let (token, endpoint) = pending.server.take().ok_or("Missing screen server")?;
 		let session = voice::Secret::new(pending.session.to_string())
 			.map_err(|_| "Invalid screen voice session")?;
+		let stage = pending.stage && pending.peer.is_none();
 		let credentials = voice::VoiceConnection {
 			channel: rtc_channel,
 			guild: Some(rtc_server),
 			user: pending.user,
 			peer: pending.peer,
+			stage,
 			session,
 			token,
 			endpoint,
@@ -685,13 +854,22 @@ impl Screen {
 		let identity = pending.identity;
 		let task = runtime.spawn(async move {
 			let (status_send, status_wake) = (send.clone(), wake.clone());
+			let status_failure = Arc::new(OnceLock::new());
+			let transport_failure = status_failure.clone();
 			let result = discord_voice::run_stream(credentials, identity, video, move |event| {
 				let status = match event {
 					Status::Connecting => "Connecting screen-share transport…",
 					Status::Discovering => "Checking screen-share network…",
 					Status::TransportReady | Status::Securing => "Securing screen video…",
 					Status::WaitingForPeer => "Screen preview · waiting for others",
-					Status::Ready { .. } => "Sharing your screen",
+					Status::Ready { privacy_code } => {
+						if !stage && privacy_code.is_none() {
+							let _ = status_failure
+								.set("Discord did not negotiate encrypted stream media");
+							return Err(());
+						}
+						"Sharing your screen"
+					}
 					Status::RemoteAudio
 					| Status::Speaking(_)
 					| Status::CameraAvailable(_)
@@ -707,6 +885,7 @@ impl Screen {
 			match result {
 				Ok(()) => note("stream_transport_stopped", "ok"),
 				Err(error) => {
+					let error = transport_failure.get().copied().unwrap_or(error);
 					note("stream_transport_stopped", error);
 					send.send_replace(Some(Notice::Failed(error)));
 				}
@@ -719,6 +898,9 @@ impl Screen {
 			worker,
 			task,
 			events,
+			change: None,
+			task_finished_at: None,
+			stop_sent: false,
 		});
 		Ok(())
 	}
@@ -767,6 +949,7 @@ mod tests {
 				request,
 				user: Id(1),
 				peer: (channel == Id(22)).then_some(Id(2)),
+				stage: false,
 				session: "synthetic-session",
 				identity: Identity::generate(),
 			};
@@ -777,6 +960,30 @@ mod tests {
 			));
 			assert!(screen.pending.is_some());
 			assert!(screen.live.is_none());
+
+			// A routine Gateway reconnect must not read as a revoked share permission.
+			for event in [Event::Disconnected, Event::Resumed] {
+				state.apply(client_core::Envelope {
+					generation: state.generation,
+					event,
+				});
+				let call = Call {
+					generation: state.generation,
+					channel,
+					request,
+					user: Id(1),
+					peer: (channel == Id(22)).then_some(Id(2)),
+					stage: false,
+					session: "synthetic-session",
+					identity: Identity::generate(),
+				};
+				assert!(
+					screen
+						.poll(&runtime, &state, &mut ui, &ctx, Some(call))
+						.is_none()
+				);
+				assert!(screen.pending.is_some() && screen.closing.is_none());
+			}
 		}
 	}
 
@@ -786,6 +993,7 @@ mod tests {
 			settings,
 			user: Id(1),
 			peer: None,
+			stage: false,
 			session: Zeroizing::new("synthetic-session".into()),
 			identity: Identity::generate(),
 			rtc: Some((Id(30), Id(31))),
@@ -798,6 +1006,18 @@ mod tests {
 	}
 
 	#[test]
+	fn discovery_failure_warns_only_during_a_share() {
+		let mut screen = Screen::default();
+		screen.discovery_failed(false, "Synthetic discovery failure");
+		assert!(screen.toast.is_none());
+		screen.discovery_failed(true, "Synthetic discovery failure");
+		assert!(matches!(
+			screen.toast,
+			Some((ui::design::Level::Warning, ref message)) if message == "Synthetic discovery failure"
+		));
+	}
+
+	#[test]
 	fn startup_failure_and_permission_revocation_request_stream_cleanup() {
 		let runtime = tokio::runtime::Builder::new_current_thread()
 			.enable_all()
@@ -805,7 +1025,7 @@ mod tests {
 			.unwrap();
 		let ctx = egui::Context::default();
 		let context = Context {
-			generation: 0,
+			generation: State::default().generation,
 			channel: Id(20),
 			request: 7,
 			stream_request: 8,
@@ -850,7 +1070,9 @@ mod tests {
 			error: None,
 			reconnecting: None,
 			camera: false,
-			watching: None,
+			watching: [None; client_core::voice::MAX_WATCHED_STREAMS],
+			suppressed: false,
+			request_to_speak: false,
 		});
 		let mut screen = Screen {
 			pending: Some(Pending {
@@ -872,11 +1094,12 @@ mod tests {
 		};
 		let mut ui = ui::MessagingUi::default();
 		let call = Call {
-			generation: 0,
+			generation: state.generation,
 			channel: Id(20),
 			request: 7,
 			user: Id(1),
 			peer: None,
+			stage: false,
 			session: "synthetic-session",
 			identity: Identity::generate(),
 		};
@@ -889,5 +1112,318 @@ mod tests {
 		));
 		assert!(ui.screen.busy);
 		assert!(ui.screen.status.contains("permission"));
+
+		// Signaling refused that stop: it must go out again after reconnecting, or Discord keeps
+		// the stream LIVE and the share button stays stuck.
+		let call = || Call {
+			generation: state.generation,
+			channel: Id(20),
+			request: 7,
+			user: Id(1),
+			peer: None,
+			stage: false,
+			session: "synthetic-session",
+			identity: Identity::generate(),
+		};
+		let mut refused = Event::Voice(voice::Event::Stream {
+			channel: Id(20),
+			request: 7,
+			stream_request: 8,
+			event: screen::Event::Failed(
+				"Voice signaling is disconnected; screen-share action was not sent",
+			),
+		});
+		screen.observe(&state, &mut refused);
+		assert!(!state.gateway_connected);
+		assert!(
+			screen
+				.poll(&runtime, &state, &mut ui, &ctx, Some(call()))
+				.is_none()
+		);
+		assert!(ui.screen.busy);
+		state.gateway_connected = true;
+		assert!(matches!(
+			screen.poll(&runtime, &state, &mut ui, &ctx, Some(call())),
+			Some(Command::Voice(voice::Command::StopStream {
+				stream_request: 8,
+				..
+			}))
+		));
+		assert!(
+			screen
+				.poll(&runtime, &state, &mut ui, &ctx, Some(call()))
+				.is_none()
+		);
+	}
+
+	#[test]
+	fn stage_screen_share_propagates_stage_flag_without_opening_capture() {
+		let runtime = tokio::runtime::Builder::new_current_thread()
+			.enable_all()
+			.build()
+			.unwrap();
+		let ctx = egui::Context::default();
+		let mut state = test_support::demo_state();
+		state.demo = false;
+		state.channels.push(model::Channel {
+			user_limit: None,
+			bitrate: None,
+			slowmode: 0,
+			id: Id(38),
+			guild: Some(Id(10)),
+			kind: 13,
+			name: "town-hall".into(),
+			last_message: None,
+			parent_id: None,
+			position: 2,
+			recipients: vec![],
+			icon: None,
+			member_list_id: None,
+			tags: None,
+			message_count: None,
+			owner: None,
+		});
+		state.invalidate_navigation();
+		state
+			.permissions
+			.replace(test_support::permission_snapshot(&state))
+			.unwrap();
+		let mut role = state.permissions.guilds[&Id(10)].roles.as_ref().unwrap()[0].clone();
+		role.bits |= model::permissions::STREAM;
+		state.apply(client_core::Envelope {
+			generation: state.generation,
+			event: Event::Permissions(client_core::permissions::Event::Role {
+				guild: Id(10),
+				role,
+			}),
+		});
+		state.start_call(Id(38), false).unwrap();
+		let active = state.voice.active.as_mut().unwrap();
+		active.phase = voice::Phase::Connected;
+		active.suppressed = false;
+		let request = active.request;
+		let mut ui = ui::MessagingUi::default();
+		ui.screen.context = Some((state.generation, Id(38), request));
+		ui.screen.request = Some(ui::screen::Request::Start(Settings {
+			source: screen::SourceId::Display(1),
+			width: 1280,
+			height: 720,
+			fps: 30,
+			cursor: true,
+			audio: false,
+		}));
+		let call = Call {
+			generation: state.generation,
+			channel: Id(38),
+			request,
+			user: Id(1),
+			peer: None,
+			stage: state.is_stage_channel(Id(38)),
+			session: "synthetic-session",
+			identity: Identity::generate(),
+		};
+		let mut screen = Screen::default();
+		assert!(matches!(
+			screen.poll(&runtime, &state, &mut ui, &ctx, Some(call)),
+			Some(Command::Voice(voice::Command::StartStream { .. }))
+		));
+		assert!(screen.pending.as_ref().unwrap().stage);
+		assert!(screen.live.is_none());
+	}
+	fn live_screen(
+		runtime: &Runtime,
+		result: mpsc::Receiver<Result<(), Cow<'static, str>>>,
+	) -> (
+		Screen,
+		State,
+		ui::MessagingUi,
+		egui::Context,
+		Call<'static>,
+		Context,
+	) {
+		let channel = Id(22);
+		let mut state = test_support::demo_state();
+		state.demo = false;
+		let mut role = state.permissions.guilds[&Id(10)].roles.as_ref().unwrap()[0].clone();
+		role.bits |= model::permissions::STREAM;
+		state.apply(client_core::Envelope {
+			generation: state.generation,
+			event: Event::Permissions(client_core::permissions::Event::Role {
+				guild: Id(10),
+				role,
+			}),
+		});
+		state.start_call(channel, false).unwrap();
+		let active = state.voice.active.as_mut().unwrap();
+		active.phase = voice::Phase::Connected;
+		let request = active.request;
+		let mut ui = ui::MessagingUi::default();
+		ui.screen.context = Some((state.generation, channel, request));
+		let call = Call {
+			generation: state.generation,
+			channel,
+			request,
+			user: Id(1),
+			peer: Some(Id(2)),
+			stage: false,
+			session: "synthetic-session",
+			identity: Identity::generate(),
+		};
+		let context = Context {
+			generation: state.generation,
+			channel,
+			request,
+			stream_request: 9,
+		};
+		let (_, events) = watch::channel(None);
+		let mut task = runtime.spawn(async {});
+		runtime.block_on(async { (&mut task).await.unwrap() });
+		let live = Live {
+			context,
+			worker: Worker::synthetic(result),
+			task,
+			events,
+			change: None,
+			task_finished_at: None,
+			stop_sent: false,
+		};
+		(
+			Screen {
+				live: Some(live),
+				..Screen::default()
+			},
+			state,
+			ui,
+			egui::Context::default(),
+			call,
+			context,
+		)
+	}
+
+	#[test]
+	fn early_transport_stop_waits_for_delayed_capture_outcome_after_deletion() {
+		let runtime = tokio::runtime::Builder::new_current_thread()
+			.enable_all()
+			.build()
+			.unwrap();
+		let (done, result) = mpsc::sync_channel(1);
+		let (mut desktop, state, mut ui, ctx, call, context) = live_screen(&runtime, result);
+
+		assert!(matches!(
+			desktop.poll(&runtime, &state, &mut ui, &ctx, Some(call.clone())),
+			Some(Command::Voice(voice::Command::StopStream {
+				stream_request,
+				..
+			})) if stream_request == context.stream_request
+		));
+		assert!(desktop.live.is_some() && desktop.closing.is_some());
+		assert!(
+			desktop
+				.poll(&runtime, &state, &mut ui, &ctx, Some(call.clone()))
+				.is_none()
+		);
+
+		let mut deleted = Event::Voice(voice::Event::Stream {
+			channel: context.channel,
+			request: context.request,
+			stream_request: context.stream_request,
+			event: screen::Event::Deleted { reason: None },
+		});
+		desktop.observe(&state, &mut deleted);
+		assert!(desktop.live.is_none());
+		assert!(desktop.closing.is_none());
+		assert!(desktop.retiring_report.is_some());
+		assert_eq!(desktop.status, "Screen sharing stopped");
+		assert!(
+			desktop
+				.poll(&runtime, &state, &mut ui, &ctx, Some(call.clone()))
+				.is_none()
+		);
+		assert_eq!(desktop.status, "Screen sharing stopped");
+		assert!(!ui.screen.busy && !ui.screen.sharing);
+		assert!(ui.screen.restarting);
+		assert!(ui.screen.preview.is_none());
+
+		// A new share stays blocked until the retiring worker finishes.
+		ui.screen.request = Some(ui::screen::Request::Start(Settings {
+			source: screen::SourceId::Display(1),
+			width: 1280,
+			height: 720,
+			fps: 30,
+			cursor: true,
+			audio: false,
+		}));
+		assert!(
+			desktop
+				.poll(&runtime, &state, &mut ui, &ctx, Some(call.clone()))
+				.is_none()
+		);
+		assert!(desktop.pending.is_none() && desktop.retiring.is_some());
+		assert!(desktop.status.contains("still closing"));
+
+		done.send(Err(Cow::Borrowed("Synthetic capture failure")))
+			.unwrap();
+		assert!(
+			desktop
+				.poll(&runtime, &state, &mut ui, &ctx, Some(call))
+				.is_none()
+		);
+		assert!(desktop.retiring.is_none());
+		assert!(desktop.retiring_report.is_none());
+		assert!(!ui.screen.restarting);
+		assert_eq!(desktop.status, "Synthetic capture failure");
+	}
+
+	#[test]
+	fn early_stop_failure_is_retried_after_reconnect() {
+		let runtime = tokio::runtime::Builder::new_current_thread()
+			.enable_all()
+			.build()
+			.unwrap();
+		let (_done, result) = mpsc::sync_channel(1);
+		let (mut desktop, mut state, mut ui, ctx, call, context) = live_screen(&runtime, result);
+
+		assert!(matches!(
+			desktop.poll(&runtime, &state, &mut ui, &ctx, Some(call.clone())),
+			Some(Command::Voice(voice::Command::StopStream {
+				stream_request,
+				..
+			})) if stream_request == context.stream_request
+		));
+		state.gateway_connected = false;
+		let mut failed = Event::Voice(voice::Event::Stream {
+			channel: context.channel,
+			request: context.request,
+			stream_request: context.stream_request,
+			event: screen::Event::Failed(
+				"Voice signaling is disconnected; screen-share action was not sent",
+			),
+		});
+		desktop.observe(&state, &mut failed);
+		assert!(
+			desktop
+				.closing
+				.as_ref()
+				.is_some_and(|closing| closing.unsent)
+		);
+		assert!(
+			desktop
+				.poll(&runtime, &state, &mut ui, &ctx, Some(call.clone()))
+				.is_none()
+		);
+		state.gateway_connected = true;
+		assert!(matches!(
+			desktop.poll(&runtime, &state, &mut ui, &ctx, Some(call)),
+			Some(Command::Voice(voice::Command::StopStream {
+				stream_request,
+				..
+			})) if stream_request == context.stream_request
+		));
+		assert!(
+			desktop
+				.closing
+				.as_ref()
+				.is_some_and(|closing| !closing.unsent)
+		);
 	}
 }

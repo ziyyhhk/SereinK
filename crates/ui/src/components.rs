@@ -14,6 +14,7 @@ pub(crate) struct MediaUi<'a> {
 	pub download: &'a mut crate::attachments::DownloadUi,
 	pub audio: &'a mut crate::audio::AudioUi,
 	pub video: &'a mut crate::video::VideoUi,
+	pub blur_spoilers: bool,
 }
 
 #[derive(Default)]
@@ -297,8 +298,18 @@ impl Components {
 					let label = component_label(c);
 					let linked = c.style == Some(5);
 					let text = egui::RichText::new(label);
-					let text = if matches!(c.style, Some(1 | 3 | 4)) {
-						text.color(colors.accent_text)
+					let text = if let Some(surface) = match c.style {
+						Some(1) => Some(colors.accent),
+						Some(3) => Some(colors.positive),
+						Some(4) => Some(colors.danger),
+						_ => None,
+					} {
+						text.color(colors.accent_text).family(design::ink_family(
+							ui,
+							design::Weight::Medium,
+							colors.accent_text,
+							surface,
+						))
 					} else {
 						text
 					};
@@ -615,9 +626,12 @@ fn component_label(c: &Component) -> String {
 		.filter(|emoji| emoji.id.is_none())
 		.and_then(|emoji| emoji.name.as_deref())
 		.unwrap_or_default();
-	let label = c.label.as_deref().unwrap_or("Button");
+	let label = c
+		.label
+		.clone()
+		.unwrap_or_else(|| crate::i18n::translate("components-button-fallback"));
 	if emoji.is_empty() {
-		label.to_owned()
+		label
 	} else {
 		format!("{emoji} {label}")
 	}
@@ -747,7 +761,6 @@ fn select(
 				&& ui
 					.add(
 						egui::TextEdit::singleline(query)
-							.align(egui::Align2::LEFT_CENTER)
 							.hint_text(crate::i18n::translate("components-select-search-options"))
 							.char_limit(64),
 					)
@@ -853,7 +866,8 @@ fn select(
 				if ui
 					.add_enabled(
 						c.max_values.unwrap_or(1) == 1
-							|| selected || values.len() < usize::from(c.max_values.unwrap_or(1)),
+							|| selected
+							|| values.len() < usize::from(c.max_values.unwrap_or(1)),
 						button
 							.selected(selected)
 							.min_size(egui::vec2(ui.available_width(), 40.0)),
@@ -952,7 +966,7 @@ fn field(
 				let edit = if c.style == Some(2) {
 					egui::TextEdit::multiline(value).desired_rows(5)
 				} else {
-					egui::TextEdit::singleline(value).align(egui::Align2::LEFT_CENTER)
+					egui::TextEdit::singleline(value)
 				};
 				ui.add(
 					edit.char_limit(usize::from(c.max_length.unwrap_or(4000)).min(4000))
@@ -1135,6 +1149,34 @@ fn show_media(
 		))
 		.value();
 		if attachment.spoiler && !revealed.contains(&reveal_id) {
+			if media_ui.blur_spoilers && (attachment.is_image() || attachment.is_video()) {
+				let mut comp_revealed = Vec::new();
+				let mut surface =
+					crate::select::Surface::new(ui, ("component-attachment", attachment.id));
+				crate::attachments::show_subset(
+					ui,
+					message,
+					std::slice::from_ref(attachment),
+					avatars,
+					media_ui.viewing,
+					opening,
+					media_ui.download,
+					media_ui.audio,
+					media_ui.video,
+					demo,
+					&mut surface,
+					card_surface,
+					Some(&mut comp_revealed),
+				);
+				surface.finish(ui);
+				if comp_revealed.contains(&attachment.id) {
+					if revealed.len() >= 256 {
+						revealed.clear();
+					}
+					revealed.insert(reveal_id);
+				}
+				return;
+			}
 			if ui
 				.button(crate::i18n::translate(
 					"components-show-media-reveal-spoiler-attachment",
@@ -1163,6 +1205,7 @@ fn show_media(
 			demo,
 			&mut surface,
 			card_surface,
+			None,
 		);
 		surface.finish(ui);
 		if *media_ui.viewing != previous_view

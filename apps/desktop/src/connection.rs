@@ -303,8 +303,9 @@ impl Connection {
 		secret: Arc<SessionSecret>,
 		generation: u64,
 		expected_user: Option<model::Id>,
+		// The account the token names; only selects a remembered status, never checks READY.
+		token_account: Option<model::Id>,
 		cached_presence: BTreeMap<model::Id, model::OwnPresence>,
-		api_proxy: watch::Receiver<Option<discord_api::proxy::ApiProxy>>,
 		ctx: egui::Context,
 	) -> Self {
 		let (commands, mut receive) = mpsc::channel(COMMAND_SLOTS);
@@ -331,7 +332,7 @@ impl Connection {
 		let (account_presence_send, account_presence) = watch::channel(None);
 		let (presence_error_send, presence_error) = watch::channel(None);
 		let presence_send = own_presence.clone();
-		let (game_report, game_activity) = watch::channel(Ok(None));
+		let (game_report, game_activity) = watch::channel(Ok(Vec::new()));
 		let (registered_games, registered_receive) = watch::channel(Vec::new());
 		let (running_send, running_game) = watch::channel(None);
 		let (spotify_send, spotify_activity) = watch::channel(None);
@@ -365,8 +366,8 @@ impl Connection {
             let result=async {
                 // As the desktop client loads its page before anything else, so the identity
                 // names the current web build from the first request on.
-                discord_api::ensure_build_number(&api_proxy).await;
-                let api=DiscordApi::with_proxy(secret.clone(), api_proxy)?.reporting_expiry(api_expiry);
+                discord_api::ensure_build_number().await;
+                let api=DiscordApi::new(secret.clone())?.reporting_expiry(api_expiry);
                 // The Gateway identify below carries the installation ID once Discord has issued one.
                 api.ensure_installation().await;
                 // Like the web client (unofficial), nothing asks REST who this is or where the
@@ -375,7 +376,7 @@ impl Connection {
                 let (identity_send,identity)=watch::channel(None::<model::User>);
                 let api=Arc::new(api);
 				// Only a saved login knows its account before READY.
-				let cached = expected_user.and_then(|id| cached_presence.get(&id)).cloned().filter(|presence| presence.valid());
+				let cached = expected_user.or(token_account).and_then(|id| cached_presence.get(&id)).cloned().filter(|presence| presence.valid());
 				let account_presence_send = Arc::new(account_presence_send);
 				let presence_sync = PresenceSync {
                     identity: identity.clone(),
@@ -442,8 +443,8 @@ impl Connection {
                 let emit=Arc::new(emit);
                 let (member_send,member_receive)=watch::channel(None);
                 let (voice_send,voice_receive)=mpsc::channel(8);
-				let (activity_send,activity_receive)=watch::channel(None);
-				let (member_query_send, member_query_receive) = watch::channel([None, None]);
+				let (activity_send,activity_receive)=watch::channel(Vec::new());
+				let (member_query_send, member_query_receive) = watch::channel(client_core::member_search::Queries::default());
 				let (sharing_api, sharing_identity, sharing_enabled, sharing_finished, sharing_wake) = (api.clone(), identity.clone(), share_receive.clone(), finished.clone(), wake.clone());
                 let _sharing_task=AbortTask(tokio::spawn(async move {
                     if identified(sharing_identity).await.is_none() { return; }
@@ -527,7 +528,7 @@ impl Connection {
                     while let Some((command,typing))=write_receive.recv().await {
                         let Some(_order)=writer_order.begin(typing).await else {continue;};
                         let event=write_api.execute_write(command,|nonce|{let _=write_emit(Event::SendThrottled{nonce:nonce.to_owned()});write_wake.request_repaint();}).await;
-                        let failure=match &event {Event::TypingSent(Err(f)) if f.ends_session() && *f!=Failure::Capacity=>Some(*f),Event::Interaction(client_core::interactions::Event::Submitted{result:Err(f),..})=>Some(*f),Event::MessagingPermissions{result:Err(f),..}=>Some(*f),Event::ChannelAction(client_core::channel_actions::Event::Finished{result:Err(f),..})=>Some(*f),Event::ServerAdmin(client_core::server_admin::Event{result:Err(f),..})=>Some(*f),Event::SoundboardPlay{result:Err(f),..}=>Some(*f),Event::ServerSettings(client_core::server_settings::Event{result:Err(f),..})=>Some(*f),Event::Onboarding(client_core::onboarding::Event::Loaded{result:Err(f),..}|client_core::onboarding::Event::Submitted{result:Err(f),..})=>Some(*f),Event::Failure(f)=>Some(*f),Event::ProfileEdited{result:Err(f),..} if *f != Failure::Capacity =>Some(*f),Event::Edited{result:Err(f),..}|Event::Pinned{result:Err(f),..}=>Some(*f),Event::GuildFolders(Err(f))=>Some(*f),Event::JoinInvite{result:Err(f),..}|Event::GuildCreated{result:Err(f),..}=>Some(*f),Event::SendResult{result:Err(f),..}=>Some(*f),Event::UserAction(client_core::user_actions::Event::Written{result:Err(f),..})=>Some(*f),Event::UserAction(client_core::user_actions::Event::DmOpened{result:Err(f),..})=>Some(*f),Event::ServerAction(client_core::server_actions::Event::Written{result:Err(f),..})=>Some(*f),Event::ServerAction(client_core::server_actions::Event::InviteSent{result:Err(f),..})=>Some(*f),Event::GroupAction(client_core::group_actions::Event::Written{result:Err(f),..})=>Some(*f),Event::Reactions(client_core::reactions::Event::Written{result:Err(f),..})=>Some(*f),Event::ReadState(client_core::read_state::Event::Result{result:Err(f),..})=>Some(*f),_=>None};
+                        let failure=match &event {Event::TypingSent(Err(f)) if f.ends_session() && *f!=Failure::Capacity=>Some(*f),Event::Interaction(client_core::interactions::Event::Submitted{result:Err(f),..})=>Some(*f),Event::MessagingPermissions{result:Err(f),..}=>Some(*f),Event::ChannelAction(client_core::channel_actions::Event::Finished{result:Err(f),..})=>Some(*f),Event::ServerAdmin(client_core::server_admin::Event{result:Err(f),..})=>Some(*f),Event::SoundboardPlay{result:Err(f),..}=>Some(*f),Event::ServerSettings(client_core::server_settings::Event{result:Err(f),..})=>Some(*f),Event::Onboarding(client_core::onboarding::Event::Loaded{result:Err(f),..}|client_core::onboarding::Event::Submitted{result:Err(f),..}|client_core::onboarding::Event::Guide{result:Err(f),..})=>Some(*f),Event::Failure(f)=>Some(*f),Event::ProfileEdited{result:Err(f),..}|Event::ServerProfileEdited{result:Err(f),..} if *f != Failure::Capacity =>Some(*f),Event::Edited{result:Err(f),..}|Event::Pinned{result:Err(f),..}=>Some(*f),Event::GuildFolders(Err(f))=>Some(*f),Event::JoinInvite{result:Err(f),..}|Event::GuildCreated{result:Err(f),..}=>Some(*f),Event::SendResult{result:Err(f),..}=>Some(*f),Event::UserAction(client_core::user_actions::Event::Written{result:Err(f),..})=>Some(*f),Event::UserAction(client_core::user_actions::Event::DmOpened{result:Err(f),..})=>Some(*f),Event::ServerAction(client_core::server_actions::Event::Written{result:Err(f),..})=>Some(*f),Event::ServerAction(client_core::server_actions::Event::InviteSent{result:Err(f),..})=>Some(*f),Event::GroupAction(client_core::group_actions::Event::Written{result:Err(f),..})=>Some(*f),Event::Reactions(client_core::reactions::Event::Written{result:Err(f),..})=>Some(*f),Event::ReadState(client_core::read_state::Event::Result{result:Err(f),..})=>Some(*f),_=>None};
                         let error=write_emit(event).err().or(failure.filter(|f|f.ends_session()));
                         if let Some(error)=error {write_api.stop_with(error);publish_terminal(&write_finished, write_api.stop_reason().unwrap_or(error));write_wake.request_repaint();break;}
                     }
@@ -539,6 +540,7 @@ impl Connection {
                 // keeps at most one in flight, so this list stays tiny.
                 let mut prefetches:Vec<AbortTask>=Vec::new();
                 let mut profile:Option<AbortTask>=None;
+                let mut guild_tag:Option<AbortTask>=None;
                 let mut profile_note:Option<AbortTask>=None;
 				let mut stream_preview:Option<AbortTask>=None;
                 let mut invite:Option<AbortTask>=None;
@@ -952,8 +954,20 @@ impl Connection {
                                 })));
                                 continue;
                             }
+                            if matches!(command,Command::GuildTagProfile{..}) {
+                                drop(guild_tag.take());
+                                let api=api.clone();let emit=emit.clone();let finished=finished.clone();let wake=wake.clone();
+                                guild_tag=Some(AbortTask(tokio::spawn(async move {
+                                    let event=api.execute(command).await;
+                                    let failure=match &event {Event::GuildTagProfile{result:Err(failure),..} if failure.ends_session() && *failure!=Failure::Capacity=>Some(*failure),_=>None};
+                                    let error=emit(event).err().or(failure);
+                                    if let Some(error)=error {api.stop_with(error);publish_terminal(&finished, api.stop_reason().unwrap_or(error));}
+                                    wake.request_repaint();
+                                })));
+                                continue;
+                            }
                             if let Command::MemberSearch(request) = command {
-                                if request.valid() {
+                                if request.pending_dispatch() {
                                     member_query_send.send_modify(|queries| { let slot=request.slot; queries[slot]=Some(request); });
                                 }
                                 continue;
@@ -1010,11 +1024,17 @@ impl Connection {
                                 })),channel,request));
                             } else {
                                 if matches!(command,Command::Send{..}) {write_order.invalidate_typing();}
-                                if let Err(mpsc::error::TrySendError::Full((command, _))) = write_send.try_send((command,None)) {
-                                    // A full bounded write lane rejects this command only; it
-                                    // must never end the connection or strand history reads.
-                                    let _ = emit(reject_write_at_capacity(command));
-                                    wake.request_repaint();
+                                // A full write queue (e.g. a burst of rate-limited sends) turns away only
+                                // this command; it is local backpressure, not a dead session.
+                                match write_send.try_send((command,None)) {
+                                    Ok(())=>{}
+                                    Err(mpsc::error::TrySendError::Full((command,_)))=>{
+                                        // A full bounded write lane rejects this command only; it
+                                        // must never end the connection or strand history reads.
+                                        let _=emit(reject_write_at_capacity(command));
+                                        wake.request_repaint();
+                                    }
+                                    Err(mpsc::error::TrySendError::Closed(_))=>return Err(Failure::Capacity),
                                 }
                             }
                         }
@@ -1575,7 +1595,8 @@ impl RecipientCalls {
 			channel,
 			unavailable: false,
 			..
-		}) = event && channels.contains_key(channel)
+		}) = event
+			&& channels.contains_key(channel)
 			&& !self
 				.observed
 				.iter()
@@ -1682,9 +1703,10 @@ impl RecipientCall {
 			channel,
 			unavailable: false,
 			..
-		}) = event && channels
-			.get(channel)
-			.is_some_and(|members| Self::valid_call(event, owner, members))
+		}) = event
+			&& channels
+				.get(channel)
+				.is_some_and(|members| Self::valid_call(event, owner, members))
 			&& active.is_none()
 		{
 			let mut call = Self::new(*channel, 0);
@@ -2947,6 +2969,7 @@ mod tests {
 			generation: 1,
 			event: client_core::Event::ChannelCreated(model::Channel {
 				user_limit: None,
+				bitrate: None,
 				slowmode: 0,
 				id: model::Id(id),
 				guild: Some(model::Id(1)),
@@ -2960,6 +2983,7 @@ mod tests {
 				tags: None,
 				message_count: None,
 				last_message: None,
+				owner: None,
 			}),
 		}
 	}
@@ -3257,6 +3281,7 @@ mod tests {
 				.enumerate()
 				.map(|(index, kind)| Channel {
 					user_limit: None,
+					bitrate: None,
 					slowmode: 0,
 					id: Id(11 + index as u64),
 					guild: None,
@@ -3270,6 +3295,7 @@ mod tests {
 					tags: None,
 					message_count: None,
 					last_message: None,
+					owner: None,
 				})
 				.collect(),
 			..State::default()
@@ -3473,6 +3499,8 @@ mod tests {
 			deafened: false,
 			video: false,
 			streaming: false,
+			suppressed: false,
+			request_to_speak: false,
 		});
 		for event in [
 			unrelated_state,
@@ -3550,6 +3578,8 @@ mod tests {
 				deafened: muted,
 				video,
 				streaming: false,
+				suppressed: false,
+				request_to_speak: false,
 			})
 		};
 		let calls = Arc::new(Mutex::new(RecipientCalls::default()));
@@ -3841,6 +3871,8 @@ mod tests {
 				deafened: false,
 				video: false,
 				streaming: false,
+				suppressed: false,
+				request_to_speak: false,
 			}),
 			owner,
 			&channels,
@@ -3962,6 +3994,8 @@ mod tests {
 				deafened: false,
 				video: false,
 				streaming: false,
+				suppressed: false,
+				request_to_speak: false,
 			})
 		};
 		// Peer joined before dequeue: same request and membership are insufficient.
@@ -4157,6 +4191,8 @@ mod tests {
 				deafened: muted,
 				video,
 				streaming: false,
+				suppressed: false,
+				request_to_speak: false,
 			});
 			{
 				let channels = channels.lock().unwrap();
@@ -4190,6 +4226,8 @@ mod tests {
 			deafened: false,
 			video: false,
 			streaming: false,
+			suppressed: false,
+			request_to_speak: false,
 		});
 		{
 			let channels = channels.lock().unwrap();

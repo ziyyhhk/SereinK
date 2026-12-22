@@ -148,31 +148,46 @@ impl State {
 		self.direct_presence_epoch
 	}
 
-	pub fn local_game_activity(&self) -> Option<&RichActivity> {
-		(self.user.is_some()
+	fn can_preview_activities(&self) -> bool {
+		self.user.is_some()
 			&& (self.demo
-				|| (self.gateway_connected && self.auth == crate::auth::AuthState::Authenticated)))
-			.then_some(self.local_game_activity.as_ref())
-			.flatten()
+				|| (self.gateway_connected && self.auth == crate::auth::AuthState::Authenticated))
 	}
 
-	/// Updates only local presentation, never the remote presence caches or timeline revision.
+	pub fn local_activities(&self) -> &[RichActivity] {
+		if self.can_preview_activities() {
+			&self.local_activities
+		} else {
+			&[]
+		}
+	}
+
+	pub fn local_game_activity(&self) -> Option<&RichActivity> {
+		self.local_activities().first()
+	}
+
 	pub fn set_local_game_activity(&mut self, activity: Option<RichActivity>) -> bool {
-		if activity.as_ref().is_some_and(|activity| {
-			!activity.valid() || activity.heap_bytes() > MAX_LOCAL_GAME_ACTIVITY_BYTES
-		}) {
+		self.set_local_activities(activity.into_iter().collect())
+	}
+
+	/// Only the primary activity and an optional listening row belong in the preview.
+	pub fn set_local_activities(&mut self, mut rows: Vec<RichActivity>) -> bool {
+		if rows.len() > 2
+			|| matches!(rows.as_slice(), [first, second] if first.kind == 2 || second.kind != 2)
+			|| rows
+				.iter()
+				.any(|row| !row.valid() || row.heap_bytes() > MAX_LOCAL_GAME_ACTIVITY_BYTES)
+		{
 			return false;
 		}
-		let next = activity.filter(|_| {
-			self.user.is_some()
-				&& (self.demo
-					|| (self.gateway_connected
-						&& self.auth == crate::auth::AuthState::Authenticated))
-		});
-		if self.local_game_activity == next {
+		if !self.can_preview_activities() {
+			rows.clear();
+		}
+		if self.local_activities == rows {
 			return false;
 		}
-		self.local_game_activity = next;
+		rows.shrink_to_fit();
+		self.local_activities = rows;
 		true
 	}
 
@@ -192,7 +207,8 @@ impl State {
 		})
 	}
 	pub fn presence_for(&self, user: Id) -> Option<&MemberPresence> {
-		if !self.gateway_connected || !self.known_presence_user(user) {
+		// A saved startup copy shows last known statuses until READY replaces them.
+		if !(self.gateway_connected || self.cached_startup) || !self.known_presence_user(user) {
 			return None;
 		}
 		self.direct_presences.iter().find(|p| p.user == user)
@@ -224,6 +240,16 @@ impl State {
 	fn apply_presence(&mut self, updates: &[Update], shared: bool) {
 		if !self.gateway_connected {
 			return;
+		}
+		// A live presence replaces a saved status whole, rather than merging into it.
+		if !self.saved_presences.is_empty() {
+			for update in updates {
+				if self.saved_presences.remove(&update.user) {
+					self.direct_presences
+						.retain(|presence| presence.user != update.user);
+					self.direct_presence_bytes = None;
+				}
+			}
 		}
 		if updates.len() > 100 {
 			self.direct_presence_lossy = true;
@@ -422,6 +448,7 @@ impl State {
 		}
 	}
 	pub(crate) fn clear_direct_presences(&mut self) {
+		self.saved_presences.clear();
 		if self.direct_presences.iter().any(online) {
 			self.direct_presence_epoch = self.direct_presence_epoch.wrapping_add(1);
 		}
@@ -441,7 +468,8 @@ impl State {
 			|| !self.can_view(channel)
 			|| !self.channels.iter().any(|known| {
 				known.id == channel && known.guild == Some(guild) && known.supports_text()
-			}) || updates.len() > 100
+			})
+			|| updates.len() > 100
 			|| updates.iter().enumerate().any(|(index, update)| {
 				!update.valid()
 					|| updates[..index]
@@ -537,9 +565,13 @@ mod tests {
 				name: "Synthetic".into(),
 				icon: None,
 				emojis: None,
+				premium_tier: None,
+				premium_subscription_count: None,
+				premium_progress_bar_enabled: None,
 			}],
 			channels: vec![Channel {
 				user_limit: None,
+				bitrate: None,
 				slowmode: 0,
 				id: Id(1),
 				guild: Some(Id(10)),
@@ -553,6 +585,7 @@ mod tests {
 				tags: None,
 				message_count: None,
 				last_message: None,
+				owner: None,
 			}],
 			members: Some(MemberList {
 				guild: Some(Id(10)),
@@ -634,6 +667,7 @@ mod tests {
 			name: "osu!".into(),
 			details: Some("Playing a map".into()),
 			state: None,
+			large_text: None,
 			image: None,
 			small_image: None,
 			ends_at: None,
@@ -666,7 +700,7 @@ mod tests {
 			state.gateway_connected = true;
 			state.set_local_game_activity(Some(game.clone()));
 			apply(&mut state, event);
-			assert!(state.local_game_activity.is_none());
+			assert!(state.local_activities.is_empty());
 		}
 		state.auth = AuthState::Authenticated;
 		state.gateway_connected = false;
@@ -700,11 +734,11 @@ mod tests {
 				channels: vec![],
 			},
 		);
-		assert!(state.local_game_activity.is_none());
+		assert!(state.local_activities.is_empty());
 		state = self::state();
 		state.set_local_game_activity(Some(game));
 		state.logout();
-		assert!(state.local_game_activity.is_none());
+		assert!(state.local_activities.is_empty());
 	}
 
 	#[test]
@@ -1034,7 +1068,8 @@ mod tests {
 						_ => None,
 					})
 					.map(Member::bytes)
-					.sum::<usize>() <= 128 * 1024
+					.sum::<usize>()
+					<= 128 * 1024
 			);
 		}
 		{
@@ -1381,6 +1416,7 @@ mod tests {
 			name: "Synthetic game".into(),
 			details: Some("In a match".into()),
 			state: None,
+			large_text: None,
 			image: None,
 			small_image: None,
 			ends_at: None,
@@ -1466,7 +1502,8 @@ mod tests {
 					.direct_presences
 					.iter()
 					.map(MemberPresence::heap_bytes)
-					.sum::<usize>() + state.direct_presences.capacity() * size_of::<MemberPresence>()
+					.sum::<usize>()
+					+ state.direct_presences.capacity() * size_of::<MemberPresence>()
 					<= MAX_DIRECT_PRESENCE_BYTES
 			);
 			assert!(state.presence_for(Id(2)).is_none());
@@ -1504,6 +1541,7 @@ mod tests {
 			name: "\u{1f642}".repeat(128),
 			details: Some("\u{1f642}".repeat(128)),
 			state: Some("\u{1f642}".repeat(128)),
+			large_text: None,
 			..activity()
 		};
 		let large = direct_update(

@@ -11,7 +11,7 @@ use std::{
 	time::{Duration, Instant},
 };
 
-pub(crate) use media::{Quality, Surface};
+pub(crate) use media::{Quality, Surface, blur_for_spoiler};
 
 pub type GifFrames = Vec<(Duration, std::sync::Arc<ColorImage>)>;
 const ANIMATIONS: usize = 128;
@@ -31,6 +31,10 @@ struct Animation {
 	started: Instant,
 	played: Instant,
 	next_upload: Instant,
+	/// Pass on which `texture` was first created; later same-size frames update in place.
+	created_pass: u64,
+	/// Most recent UI pass on which `advance` painted this animation.
+	painted_pass: u64,
 	frame: usize,
 	bytes: usize,
 }
@@ -64,6 +68,8 @@ const ATTEMPTS: usize = 2048;
 struct Fit {
 	edge: u32,
 	frame: Option<usize>,
+	created_pass: u64,
+	painted_pass: u64,
 	texture: TextureHandle,
 }
 
@@ -111,23 +117,31 @@ pub(crate) struct Avatars {
 	/// Keys whose last load failed. Their fallback art stays up through retries instead of
 	/// flickering back to the loading placeholder; a successful load clears the mark.
 	failed: HashSet<String>,
+	/// Sharper avatars whose load failed while on screen, with the frame they were last painted.
+	/// They keep the usual picture until they leave the screen, then may be asked for again.
+	sharp_held: HashMap<String, u64>,
 	requests: Vec<String>,
+	paint_only: bool,
+	last_pass: Option<u64>,
+	next_paint_only: Option<Duration>,
+	active_animations: Vec<String>,
+	freed_bytes: usize,
+	frame_id: u64,
+	viewport_pending: HashMap<String, u64>,
+	cancelled_requests: Vec<String>,
 	media: media::MediaLibrary,
 }
 
 impl Animation {
-	fn advance(&mut self, ctx: &egui::Context) -> Option<TextureHandle> {
+	fn elapsed_at(&self, now: Instant) -> Option<Duration> {
 		let total_nanos = self.total.as_nanos();
-		if total_nanos == 0 {
-			return None;
-		}
-		let elapsed_nanos = (self.started.elapsed().as_nanos() % total_nanos) as u64;
-		self.seek(ctx, Duration::from_nanos(elapsed_nanos))
+		(total_nanos > 0).then(|| {
+			let elapsed =
+				(now.saturating_duration_since(self.started).as_nanos() % total_nanos) as u64;
+			Duration::from_nanos(elapsed)
+		})
 	}
-	/// Shows the frame at `elapsed` into the clip, which must be shorter than `total`.
-	fn seek(&mut self, ctx: &egui::Context, mut elapsed: Duration) -> Option<TextureHandle> {
-		let now = Instant::now();
-		self.played = now;
+	fn frame_at(&self, mut elapsed: Duration) -> (usize, Duration) {
 		let mut target_index = self.frames.len().saturating_sub(1);
 		let mut frame_remaining = Duration::ZERO;
 		for (index, (delay, _)) in self.frames.iter().enumerate() {
@@ -138,28 +152,93 @@ impl Animation {
 			}
 			elapsed -= *delay;
 		}
-
+		(target_index, frame_remaining.max(Duration::from_millis(1)))
+	}
+	/// Advances during a normal UI pass. When `paint_only` is enabled and the GPU texture
+	/// already exists from an earlier pass, returns the next frame delay instead of requesting
+	/// a full UI repaint.
+	fn advance(
+		&mut self,
+		ctx: &egui::Context,
+		paint_only: bool,
+	) -> (Option<TextureHandle>, Option<Duration>) {
+		let now = Instant::now();
+		let Some(elapsed) = self.elapsed_at(now) else {
+			return (None, None);
+		};
+		self.painted_pass = ctx.cumulative_pass_nr();
+		self.seek_at(ctx, now, elapsed, paint_only)
+	}
+	/// Shows the frame at `elapsed` into the clip, which must be shorter than `total`.
+	fn seek(&mut self, ctx: &egui::Context, elapsed: Duration) -> Option<TextureHandle> {
+		self.seek_at(ctx, Instant::now(), elapsed, false).0
+	}
+	fn seek_at(
+		&mut self,
+		ctx: &egui::Context,
+		now: Instant,
+		elapsed: Duration,
+		paint_only: bool,
+	) -> (Option<TextureHandle>, Option<Duration>) {
+		let pass = ctx.cumulative_pass_nr();
+		self.played = now;
+		let (target_index, mut next_delay) = self.frame_at(elapsed);
 		if self.frame != target_index {
 			if now < self.next_upload {
-				ctx.request_repaint_after(self.next_upload - now);
-				return self.texture.clone();
-			}
-			let image = &self.frames[target_index].1;
-			if let Some(texture) = &mut self.texture {
-				texture.set(image.clone(), egui::TextureOptions::LINEAR);
+				next_delay = (self.next_upload - now).max(Duration::from_millis(1));
 			} else {
-				self.texture = Some(ctx.load_texture(
-					"service-animation",
-					image.clone(),
-					egui::TextureOptions::LINEAR,
-				));
+				let image = &self.frames[target_index].1;
+				if let Some(texture) = &mut self.texture {
+					// Reuse the allocated GPU texture and bind group when dimensions match.
+					if texture.resolution() == image.resolution() && pass > self.created_pass {
+						texture.set_partial([0, 0], image.clone(), egui::TextureOptions::LINEAR);
+					} else {
+						texture.set(image.clone(), egui::TextureOptions::LINEAR);
+						self.created_pass = pass;
+					}
+				} else {
+					self.texture = Some(ctx.load_texture(
+						"service-animation",
+						image.clone(),
+						egui::TextureOptions::LINEAR,
+					));
+					self.created_pass = pass;
+				}
+				self.frame = target_index;
+				self.next_upload = now + ANIMATION_INTERVAL;
+			}
+		}
+
+		if paint_only && self.texture.is_some() && pass > self.created_pass {
+			(self.texture.clone(), Some(next_delay))
+		} else {
+			ctx.request_repaint_after(next_delay);
+			(self.texture.clone(), None)
+		}
+	}
+	/// Updates the existing GPU texture in place without running a UI pass.
+	/// Returns `None` if a full pass is required (e.g. texture not yet created or size changed).
+	fn paint_only(
+		&mut self,
+		now: Instant,
+		update: &mut impl FnMut(egui::TextureId, &ColorImage) -> bool,
+	) -> Option<Duration> {
+		let elapsed = self.elapsed_at(now)?;
+		self.played = now;
+		let (target_index, next_delay) = self.frame_at(elapsed);
+		if self.frame != target_index {
+			if now < self.next_upload {
+				return Some((self.next_upload - now).max(Duration::from_millis(1)));
+			}
+			let texture = self.texture.as_ref()?;
+			let image = &self.frames[target_index].1;
+			if texture.resolution() != image.resolution() || !update(texture.id(), image) {
+				return None;
 			}
 			self.frame = target_index;
 			self.next_upload = now + ANIMATION_INTERVAL;
 		}
-
-		ctx.request_repaint_after(frame_remaining.max(Duration::from_millis(1)));
-		self.texture.clone()
+		Some(next_delay)
 	}
 }
 
@@ -206,7 +285,13 @@ fn animated_emoji_key(id: model::Id, play: bool) -> Option<String> {
 	(play && id.0 != 0).then(|| format!("anim:emoji-{id}"))
 }
 
-fn is_animated_profile_or_avatar_key(key: &str) -> bool {
+/// Full-width server artwork: the Server Guide header and the discovery splash.
+pub fn is_wide_art_key(key: &str) -> bool {
+	key.starts_with("home-header-") || key.starts_with("discovery-splash-")
+}
+
+/// Whether `key` names hover-gated animated profile or avatar artwork.
+pub fn is_hover_animated_key(key: &str) -> bool {
 	// Decorations and nameplates animate while hovered, like the avatar beside them.
 	if let Some(asset) = key.strip_prefix("decoration-") {
 		return asset.starts_with("a_");
@@ -233,6 +318,43 @@ fn is_animated_profile_or_avatar_key(key: &str) -> bool {
 		return hash.starts_with("a_");
 	}
 	false
+}
+
+/// Whether `key` names a user or server avatar picture that does not move.
+fn is_still_avatar_key(key: &str) -> bool {
+	let avatar = key.starts_with("member-avatar-")
+		|| key
+			.split_once('-')
+			.is_some_and(|(id, _)| id.parse::<model::Id>().is_ok());
+	avatar
+		&& key
+			.rsplit_once('-')
+			.is_some_and(|(_, hash)| !hash.starts_with("a_"))
+}
+
+/// Edge of the sharper avatar picture worth loading for `physical` drawn pixels, in the power of
+/// two sizes Discord serves. `None` while the usual 128 px picture already covers them.
+fn sharp_edge(physical: f32) -> Option<u32> {
+	let edge = (physical.ceil() as u32)
+		.min(EMBED_EDGE)
+		.next_power_of_two()
+		.clamp(16, EMBED_EDGE);
+	(edge as usize > SOURCE_EDGE).then_some(edge)
+}
+
+fn sharp_key(key: &str, edge: u32) -> String {
+	format!("sharp-avatar-{edge}-{key}")
+}
+
+/// The edge and plain avatar key inside the key of a sharper avatar picture.
+pub fn sharp_avatar_parts(key: &str) -> Option<(u32, &str)> {
+	let (edge, avatar) = key.strip_prefix("sharp-avatar-")?.split_once('-')?;
+	let size: u32 = edge.parse().ok()?;
+	(size.to_string() == edge
+		&& size.is_power_of_two()
+		&& (16..=EMBED_EDGE).contains(&size)
+		&& is_still_avatar_key(avatar))
+	.then_some((size, avatar))
 }
 
 impl Avatars {
@@ -265,12 +387,19 @@ impl Avatars {
 		self.wanted.clear();
 		self.effect_decoding.clear();
 		self.effect_reloaded.clear();
-		self.media.set_animation(enabled);
+		let mut freed = self.media.set_animation(enabled);
 		if !enabled {
+			self.active_animations.clear();
+			self.next_paint_only = None;
+			for animation in self.animations.values() {
+				freed = freed.saturating_add(animation.bytes);
+			}
 			self.animations.clear();
 			self.textures.retain(|key, (_, texture)| {
 				if key.starts_with("anim:") {
-					self.bytes -= texture.byte_size();
+					let tex_bytes = texture.byte_size();
+					self.bytes -= tex_bytes;
+					freed = freed.saturating_add(tex_bytes);
 					false
 				} else {
 					true
@@ -279,13 +408,15 @@ impl Avatars {
 			self.attempts.retain(|key, _| !key.starts_with("anim:"));
 			self.requests.retain(|key| !key.starts_with("anim:"));
 		}
+		self.freed_bytes = self.freed_bytes.saturating_add(freed);
 	}
 	pub fn accept_animation(&mut self, key: String, frames: GifFrames) {
 		self.effect_decoding.remove(&key);
+		self.viewport_pending.remove(&key);
 		if key.starts_with("media:") {
-			if self.animate_gifs
-				&& let Some(rendition) = media::Rendition::parse(&key)
-			{
+			// Only a rendition still pending as animated takes frames, which with Animate GIFs
+			// off means one a hover or the viewer asked for.
+			if let Some(rendition) = media::Rendition::parse(&key) {
 				self.media.accept_frames(rendition, frames);
 			}
 			return;
@@ -307,7 +438,7 @@ impl Avatars {
 		self.no_animations.remove(&key);
 		// The worker decodes an animated avatar's frames with its still. Hover-only artwork keeps
 		// them only when it is about to play; otherwise they would sit unused in the pool.
-		if is_animated_profile_or_avatar_key(&key) && !self.wanted.remove(&key) {
+		if is_hover_animated_key(&key) && !self.wanted.remove(&key) {
 			self.release(key);
 			return;
 		}
@@ -354,6 +485,8 @@ impl Avatars {
 				started: Instant::now(),
 				played: Instant::now(),
 				next_upload: Instant::now(),
+				created_pass: u64::MAX,
+				painted_pass: u64::MAX,
 				frame: usize::MAX,
 				bytes,
 			},
@@ -365,10 +498,99 @@ impl Avatars {
 		}
 		self.released.insert(key);
 	}
+	/// Whether the worker should decode animation frames for `key` on this request. Chat media
+	/// asks for an animated rendition only when it means to play it, including on hover with
+	/// Animate GIFs off.
+	pub fn wants_animation(&self, key: &str) -> bool {
+		if key.starts_with("media:")
+			&& let Some(rendition) = media::Rendition::parse(key)
+		{
+			return self.animate_gifs || rendition.motion == media::Motion::Animated;
+		}
+		self.animate_gifs && (!is_hover_animated_key(key) || self.wanted.contains(key))
+	}
+	/// Marks a hover-only animated key as deferred (still-only) without marking it non-animated.
+	pub fn defer_animation(&mut self, key: String) {
+		self.viewport_pending.remove(&key);
+		if is_hover_animated_key(&key) && self.textures.contains_key(&key) {
+			self.release(key);
+		}
+	}
+	pub fn take_cancelled_requests(&mut self) -> Vec<String> {
+		std::mem::take(&mut self.cancelled_requests)
+	}
+	pub fn cancel_pending(&mut self, key: &str) {
+		self.viewport_pending.remove(key);
+		self.wanted.remove(key);
+		self.effect_decoding.remove(key);
+		if key.starts_with("media:") {
+			if let Some(rendition) = media::Rendition::parse(key) {
+				self.media.cancel_pending(rendition);
+			}
+			return;
+		}
+		if self.attempts.get(key).is_some_and(|(_, failed)| !*failed) {
+			self.attempts.remove(key);
+		}
+		if self.textures.contains_key(key)
+			&& !self.animations.contains_key(key)
+			&& !self.no_animations.contains(key)
+		{
+			self.release(key.to_owned());
+		}
+	}
+	fn want_animation(&mut self, key: &str) {
+		if self.wanted.len() >= REQUESTS {
+			self.wanted.clear();
+		}
+		self.wanted.insert(key.to_owned());
+	}
+	fn touch_viewport_pending(&mut self, key: &str) {
+		if let Some(last_seen) = self.viewport_pending.get_mut(key) {
+			*last_seen = self.frame_id;
+		}
+	}
+	fn track_viewport_pending(&mut self, key: String) {
+		if self.viewport_pending.len() >= ATTEMPTS {
+			self.viewport_pending.clear();
+		}
+		self.viewport_pending.insert(key, self.frame_id);
+	}
+	fn request_viewport_key(&mut self, key: String) {
+		self.track_viewport_pending(key.clone());
+		self.requests.push(key);
+	}
+	fn request_viewport(&mut self, key: String) {
+		let had = self.requests.len();
+		self.request(key.clone());
+		if self.requests.len() > had {
+			self.track_viewport_pending(key);
+		} else {
+			self.touch_viewport_pending(&key);
+		}
+	}
 	/// Drained once per frame after the UI pass.
 	pub fn take_requests(&mut self) -> Vec<String> {
-		self.media.end_frame();
+		let viewer_freed = self.media.end_frame();
+		self.freed_bytes = self.freed_bytes.saturating_add(viewer_freed);
 		self.release_idle(Instant::now());
+		let current = self.frame_id;
+		let mut stale = Vec::new();
+		self.viewport_pending.retain(|key, last_seen| {
+			if current.saturating_sub(*last_seen) >= 3 {
+				stale.push(key.clone());
+				false
+			} else {
+				true
+			}
+		});
+		self.sharp_held
+			.retain(|_, last_seen| current.saturating_sub(*last_seen) < 3);
+		self.frame_id = self.frame_id.saturating_add(1);
+		if self.cancelled_requests.len() + stale.len() > ATTEMPTS {
+			self.cancelled_requests.clear();
+		}
+		self.cancelled_requests.extend(stale);
 		std::mem::take(&mut self.requests)
 	}
 	/// Entries and bytes each working set charges against its own budget.
@@ -398,7 +620,8 @@ impl Avatars {
 		]
 	}
 	/// Releases idle decoded frames and artwork textures; visible artwork refreshes its deadline.
-	fn release_idle(&mut self, now: Instant) {
+	pub(super) fn release_idle(&mut self, now: Instant) {
+		let mut freed = 0usize;
 		let idle: Vec<String> = self
 			.animations
 			.iter()
@@ -406,7 +629,9 @@ impl Avatars {
 			.map(|(key, _)| key.clone())
 			.collect();
 		for key in idle {
-			self.animations.remove(&key);
+			if let Some(animation) = self.animations.remove(&key) {
+				freed = freed.saturating_add(animation.bytes);
+			}
 			self.release(key);
 		}
 		if self.wanted.len() > REQUESTS {
@@ -420,28 +645,126 @@ impl Avatars {
 				if now.saturating_duration_since(*used) < IDLE_TEXTURES {
 					return true;
 				}
-				*bytes -= texture.byte_size();
+				let tex_bytes = texture.byte_size();
+				*bytes -= tex_bytes;
+				freed = freed.saturating_add(tex_bytes);
 				self.revision += 1;
-				self.animations.remove(key);
+				if let Some(animation) = self.animations.remove(key) {
+					freed = freed.saturating_add(animation.bytes);
+				}
 				self.released.remove(key);
 				self.wanted.remove(key);
 				if let Some(image) = self.sources.remove(key) {
-					self.source_bytes = self.source_bytes.saturating_sub(image.pixels().len() * 4);
+					let src_bytes = image.pixels().len() * 4;
+					self.source_bytes = self.source_bytes.saturating_sub(src_bytes);
+					freed = freed.saturating_add(src_bytes);
 				}
 				if let Some(fits) = self.fits.remove(key) {
 					for fit in fits {
-						self.fit_bytes = self.fit_bytes.saturating_sub(fit.texture.byte_size());
+						let fit_bytes = fit.texture.byte_size();
+						self.fit_bytes = self.fit_bytes.saturating_sub(fit_bytes);
+						freed = freed.saturating_add(fit_bytes);
 					}
 				}
 				false
 			});
 		}
-		self.media.release_idle(now);
+		freed = freed.saturating_add(self.media.release_idle(now));
+		self.freed_bytes = self.freed_bytes.saturating_add(freed);
 	}
-	/// Next idle frame/artwork release or request stall; the host wakes then to trim an idle
-	/// window, or to swap a stalled image's loading placeholder for its fallback art.
-	pub fn next_release(&self) -> Option<Instant> {
+	pub(crate) fn sync_pass(&mut self, pass: u64) {
+		if self.last_pass != Some(pass) {
+			self.last_pass = Some(pass);
+			self.next_paint_only = None;
+			self.active_animations.clear();
+			self.media.clear_active();
+		}
+	}
+	pub(crate) fn begin_pass(&mut self, pass: u64, paint_only: bool) {
+		self.paint_only = paint_only;
+		self.sync_pass(pass);
+	}
+	pub(crate) fn record_paint_only_delay(&mut self, delay: Option<Duration>) {
+		if let Some(delay) = delay {
+			self.next_paint_only = Some(self.next_paint_only.map_or(delay, |cur| cur.min(delay)));
+		}
+	}
+	pub(crate) fn take_paint_only_delay(&mut self) -> Option<Duration> {
+		self.next_paint_only.take()
+	}
+	pub(crate) fn take_freed_bytes(&mut self) -> usize {
+		std::mem::take(&mut self.freed_bytes)
+	}
+	/// Both lists fill only from actual playback, which includes a hovered GIF while
+	/// Animate GIFs is off.
+	pub(crate) fn has_active_animations(&self) -> bool {
+		self.paint_only
+			&& (!self.active_animations.is_empty() || self.media.has_active_animations())
+	}
+	pub(crate) fn paint_only_animations(
+		&mut self,
+		ctx: &egui::Context,
+		mut update: impl FnMut(egui::TextureId, &ColorImage) -> bool,
+	) -> (bool, Option<Duration>) {
+		let Some(completed_pass) = ctx.cumulative_pass_nr().checked_sub(1) else {
+			return (true, None);
+		};
+		if self.last_pass != Some(completed_pass) {
+			self.sync_pass(completed_pass);
+			return (true, None);
+		}
+		if !self.has_active_animations() {
+			return (true, None);
+		}
+		if !ctx.input(|input| input.focused) {
+			return (false, None);
+		}
 		let now = Instant::now();
+		let mut next: Option<Duration> = None;
+		for key in &self.active_animations {
+			let Some(animation) = self.animations.get_mut(key) else {
+				continue;
+			};
+			if animation.painted_pass != completed_pass {
+				continue;
+			}
+			let prev_frame = animation.frame;
+			let Some(delay) = animation.paint_only(now, &mut update) else {
+				return (false, None);
+			};
+			if let Some((used, _)) = self.textures.get_mut(key) {
+				*used = now;
+			}
+			if animation.frame != prev_frame
+				&& let Some(fits) = self.fits.get_mut(key)
+			{
+				let image = &animation.frames[animation.frame].1;
+				for fit in fits {
+					if fit.frame.is_some() && fit.painted_pass == completed_pass {
+						let scaled = crate::resample::downscale(image, fit.edge);
+						if fit.texture.resolution() != scaled.resolution()
+							|| !update(fit.texture.id(), &scaled)
+						{
+							return (false, None);
+						}
+						fit.frame = Some(animation.frame);
+					}
+				}
+			}
+			next = Some(next.map_or(delay, |cur| cur.min(delay)));
+		}
+		let (media_ok, media_next) =
+			self.media
+				.paint_only_animations(completed_pass, now, &mut update);
+		if !media_ok {
+			return (false, None);
+		}
+		if let Some(delay) = media_next {
+			next = Some(next.map_or(delay, |cur| cur.min(delay)));
+		}
+		(true, next)
+	}
+	pub(super) fn next_idle_release(&self) -> Option<Instant> {
 		self.animations
 			.values()
 			.map(|animation| animation.played + IDLE_FRAMES)
@@ -452,6 +775,14 @@ impl Avatars {
 					.chain(self.emoji_textures.values())
 					.map(|(used, _)| *used + IDLE_TEXTURES),
 			)
+			.min()
+	}
+	/// Next idle frame/artwork release or request stall; the host wakes then to trim an idle
+	/// window, or to swap a stalled image's loading placeholder for its fallback art.
+	pub fn next_release(&self) -> Option<Instant> {
+		let now = Instant::now();
+		self.next_idle_release()
+			.into_iter()
 			.chain(
 				self.attempts
 					.values()
@@ -528,7 +859,11 @@ impl Avatars {
 	}
 	fn remember_source(&mut self, key: &str, image: &ColorImage) {
 		let edge = image.resolution()[0].max(image.resolution()[1]);
-		if key.starts_with("emoji-") || edge == 0 || edge > SOURCE_EDGE {
+		// A sharper avatar keeps its source too, so `coverage` can still shrink it for small views.
+		if key.starts_with("emoji-")
+			|| edge == 0
+			|| (edge > SOURCE_EDGE && sharp_avatar_parts(key).is_none())
+		{
 			return;
 		}
 		let bytes = image.pixels().len() * 4;
@@ -573,15 +908,16 @@ impl Avatars {
 		let Some(edge) = crate::resample::fitted_edge(source, physical) else {
 			return full.clone();
 		};
+		let pass = ctx.cumulative_pass_nr();
 		let frame = animated
 			.then(|| self.animations.get(key).map(|animation| animation.frame))
 			.flatten();
-		if let Some(texture) = self.fits.get(key).and_then(|fits| {
-			fits.iter()
+		if let Some(fit) = self.fits.get_mut(key).and_then(|fits| {
+			fits.iter_mut()
 				.find(|fit| fit.edge == edge && fit.frame == frame)
-				.map(|fit| fit.texture.clone())
 		}) {
-			return texture;
+			fit.painted_pass = pass;
+			return fit.texture.clone();
 		}
 		let Some(pixels) = self.raster_pixels(key, animated) else {
 			return full.clone();
@@ -597,6 +933,7 @@ impl Avatars {
 		frame: Option<usize>,
 		image: ColorImage,
 	) -> TextureHandle {
+		let pass = ctx.cumulative_pass_nr();
 		if self.fit_bytes > FIT_BYTES {
 			self.fits.clear();
 			self.fit_bytes = 0;
@@ -606,18 +943,37 @@ impl Avatars {
 				.any(|fit| fit.edge == edge && fit.frame.is_some() == frame.is_some())
 		});
 		if has_slot {
-			let (texture, before, after) = {
+			let (texture, before, after, recreated) = {
 				let fits = self.fits.get_mut(key).expect("fit slot");
 				let slot = fits
 					.iter_mut()
 					.find(|fit| fit.edge == edge && fit.frame.is_some() == frame.is_some())
 					.expect("fit slot");
 				let before = slot.texture.byte_size();
-				slot.texture.set(image, egui::TextureOptions::LINEAR);
+				let recreated = if slot.texture.resolution() == image.resolution()
+					&& pass > slot.created_pass
+				{
+					slot.texture
+						.set_partial([0, 0], image, egui::TextureOptions::LINEAR);
+					false
+				} else {
+					slot.texture.set(image, egui::TextureOptions::LINEAR);
+					slot.created_pass = pass;
+					true
+				};
 				slot.frame = frame;
-				(slot.texture.clone(), before, slot.texture.byte_size())
+				slot.painted_pass = pass;
+				(
+					slot.texture.clone(),
+					before,
+					slot.texture.byte_size(),
+					recreated,
+				)
 			};
 			self.fit_bytes = self.fit_bytes.saturating_sub(before) + after;
+			if frame.is_some() && recreated {
+				ctx.request_repaint_after(self.next_paint_only.unwrap_or(ANIMATION_INTERVAL));
+			}
 			return texture;
 		}
 		let dropped = {
@@ -636,23 +992,38 @@ impl Avatars {
 		self.fits.entry(key.to_owned()).or_default().push(Fit {
 			edge,
 			frame,
+			created_pass: pass,
+			painted_pass: pass,
 			texture: texture.clone(),
 		});
+		if frame.is_some() {
+			ctx.request_repaint_after(self.next_paint_only.unwrap_or(ANIMATION_INTERVAL));
+		}
 		texture
 	}
 	pub fn accept(&mut self, ctx: &egui::Context, key: String, image: Option<ColorImage>) {
 		if key.starts_with("media:") {
-			if let Some(rendition) = media::Rendition::parse(&key)
-				&& self.media.accept_still(ctx, rendition, image)
-			{
-				self.revision += 1;
+			if let Some(rendition) = media::Rendition::parse(&key) {
+				let animated_still = rendition.motion == media::Motion::Animated && image.is_some();
+				if self.media.accept_still(ctx, rendition, image) {
+					self.revision += 1;
+				}
+				if !animated_still {
+					self.viewport_pending.remove(&key);
+				}
 			}
 			return;
 		}
 		if !self.attempts.contains_key(&key) {
 			return;
 		}
-		let limit = if key.starts_with("frame-") {
+		// The frame the key was last painted, kept for the hold on a failed sharper avatar.
+		let last_painted = if !is_hover_animated_key(&key) && !key.starts_with("anim:") {
+			self.viewport_pending.remove(&key)
+		} else {
+			self.viewport_pending.get(&key).copied()
+		};
+		let limit = if key.starts_with("frame-") || is_wide_art_key(&key) {
 			FRAME_EDGE as usize
 		} else if key.starts_with("effect-") {
 			EFFECT_EDGE as usize
@@ -664,11 +1035,14 @@ impl Avatars {
 			|| key.starts_with("gif:")
 			|| key.starts_with("spotify-")
 			|| key.starts_with("banner-")
+			|| key.starts_with("splash-")
 			|| key.starts_with("member-banner-")
 		{
 			EMBED_EDGE as usize
 		} else if key.starts_with("emoji-unicode-") {
 			256
+		} else if let Some((edge, _)) = sharp_avatar_parts(&key) {
+			edge as usize
 		} else {
 			128
 		};
@@ -680,6 +1054,7 @@ impl Avatars {
 				&& image.pixels().len() == image.resolution()[0] * image.resolution()[1]
 		}) else {
 			// A failed or rejected load ends any decode an effect layer was waiting for.
+			self.viewport_pending.remove(&key);
 			self.effect_decoding.remove(&key);
 			if let Some(attempt) = self.attempts.get_mut(&key) {
 				*attempt = (Instant::now(), true);
@@ -688,6 +1063,16 @@ impl Avatars {
 				self.failed.clear();
 			}
 			self.failed.insert(key.clone());
+			// The hold starts at the frame the sharper avatar was last painted, not the frame
+			// the failure arrived, so a card that was closed by then retries when reopened.
+			if key.starts_with("sharp-avatar-")
+				&& let Some(last_painted) = last_painted
+			{
+				if self.sharp_held.len() >= ATTEMPTS {
+					self.sharp_held.clear();
+				}
+				self.sharp_held.insert(key.clone(), last_painted);
+			}
 			if self.no_animations.len() >= 2048 {
 				self.no_animations.clear();
 			}
@@ -696,6 +1081,7 @@ impl Avatars {
 		};
 		self.attempts.remove(&key);
 		self.failed.remove(&key);
+		self.sharp_held.remove(&key);
 		self.forget_raster(&key);
 		self.remember_source(&key, &image);
 		let (textures, bytes, limit, byte_limit) = if key.starts_with("emoji-") {
@@ -817,6 +1203,7 @@ impl Avatars {
 		if let Some(key) = animated_emoji_key(id, animated && self.animate_gifs && !demo)
 			&& !self.no_animations.contains(&key)
 		{
+			self.touch_viewport_pending(&key);
 			let frame = self.advance_animation(ctx, &key, false);
 			// Frames evicted from the shared pool come back while the emoji is visible.
 			if frame.is_none()
@@ -824,7 +1211,7 @@ impl Avatars {
 				&& !self.animations.contains_key(&key)
 				&& !self.released.contains(&key)
 			{
-				self.request(key.clone());
+				self.request_viewport(key.clone());
 			}
 			if let Some(entry) = self.textures.get_mut(&key) {
 				entry.0 = Instant::now();
@@ -833,7 +1220,7 @@ impl Avatars {
 						.fit_to_exact_size(egui::Vec2::splat(size)),
 				);
 			}
-			self.request(key);
+			self.request_viewport(key);
 			// A still cached earlier bridges the download without fetching it as well.
 			return self
 				.emoji_textures
@@ -903,6 +1290,7 @@ impl Avatars {
 			}
 			model::ImageShare::Sticker { id, format_type } => {
 				let key = self.sticker_key(ctx, id, format_type, demo);
+				self.touch_viewport_pending(&key);
 				let animated = self.advance_animation(ctx, &key, false);
 				if let Some(entry) = self.textures.get_mut(&key) {
 					entry.0 = Instant::now();
@@ -919,7 +1307,7 @@ impl Avatars {
 									.max(Duration::from_secs(1)),
 							);
 						}
-						self.request(key);
+						self.request_viewport(key);
 					}
 					None
 				}
@@ -1000,6 +1388,7 @@ impl Avatars {
 			return response;
 		}
 		let key = self.sticker_key(ui.ctx(), sticker.id, sticker.format_type, demo);
+		self.touch_viewport_pending(&key);
 		if !self.paint(ui, &key, rect, 0) {
 			let failed = self.attempts.get(&key).is_some_and(|(_, failed)| *failed);
 			let supported = sticker.id.0 != 0 && matches!(sticker.format_type, 1..=4);
@@ -1020,12 +1409,13 @@ impl Avatars {
 							.max(Duration::from_secs(1)),
 					);
 				}
-				self.request(key);
+				self.request_viewport(key);
 			}
 		}
 		response
 	}
-	/// Whether GIFs animate right now: animation is on and the window has focus.
+	/// Whether GIFs play by themselves right now: Animate GIFs is on and the window has focus.
+	/// With it off, a GIF still plays while hovered or opened.
 	pub(crate) fn gifs_playing(&self, ctx: &egui::Context) -> bool {
 		self.animate_gifs && ctx.input(|input| input.focused)
 	}
@@ -1161,15 +1551,19 @@ impl Avatars {
 	) -> Option<TextureHandle> {
 		#[cfg(not(any(test, feature = "demo")))]
 		let _ = color;
-		let is_animated = is_animated_profile_or_avatar_key(&key);
-		if self.animate_gifs
+		let is_animated = is_hover_animated_key(&key);
+		if play || !self.textures.contains_key(&key) {
+			self.touch_viewport_pending(&key);
+		}
+		if play
+			&& self.animate_gifs
 			&& is_animated
 			&& !self.animations.contains_key(&key)
 			&& !self.no_animations.contains(&key)
 			&& !self.released.contains(&key)
 			&& !demo
 		{
-			self.request(key.clone());
+			self.request_viewport(key.clone());
 		}
 		let animated_texture = self.advance_animation(ctx, &key, play);
 		#[cfg(any(test, feature = "demo"))]
@@ -1332,11 +1726,43 @@ impl Avatars {
 		size: f32,
 		demo: bool,
 	) -> egui::Response {
+		self.profile_avatar(ui, profile, size, demo, true)
+	}
+	pub fn show_profile_avatar_plain(
+		&mut self,
+		ui: &mut egui::Ui,
+		profile: &model::UserProfile,
+		size: f32,
+		demo: bool,
+	) -> egui::Response {
+		self.profile_avatar(ui, profile, size, demo, false)
+	}
+	fn profile_avatar(
+		&mut self,
+		ui: &mut egui::Ui,
+		profile: &model::UserProfile,
+		size: f32,
+		demo: bool,
+		clickable: bool,
+	) -> egui::Response {
 		if profile.guild.as_ref().is_none_or(|g| g.avatar.is_none()) {
-			return self.show(ui, &profile.user, size, demo);
+			return if clickable {
+				self.show(ui, &profile.user, size, demo)
+			} else {
+				self.show_plain(ui, &profile.user, size, demo)
+			};
 		}
-		let (_, response) = ui.allocate_exact_size(egui::Vec2::splat(size), egui::Sense::click());
-		let response = response.on_hover_text(&profile.user.name);
+		let sense = if clickable {
+			egui::Sense::click()
+		} else {
+			egui::Sense::hover()
+		};
+		let (_, response) = ui.allocate_exact_size(egui::Vec2::splat(size), sense);
+		let response = if clickable {
+			response.on_hover_text(&profile.user.name)
+		} else {
+			response
+		};
 		if ui.is_rect_visible(response.rect) {
 			let key = profile.avatar_key();
 			#[cfg(any(test, feature = "demo"))]
@@ -1348,7 +1774,7 @@ impl Avatars {
 			let rect = ui
 				.layout()
 				.align_size_within_rect(egui::Vec2::splat(size), response.rect);
-			if !self.paint(ui, &key, rect, (size * 0.5) as u8) {
+			if !self.paint_avatar(ui, &key, rect, (size * 0.5) as u8, demo) {
 				if !self.paint_loading(ui, &key, demo, rect, size * 0.5) {
 					crate::design::paint_avatar(ui, &profile.user.name, size, response.rect);
 				}
@@ -1375,29 +1801,88 @@ impl Avatars {
 	) -> Option<TextureHandle> {
 		if !self.animate_gifs
 			|| !ctx.input(|input| input.focused)
-			|| !(hovered || self.avatar_animation || !is_animated_profile_or_avatar_key(key))
+			|| !(hovered || self.avatar_animation || !is_hover_animated_key(key))
 		{
 			return None;
 		}
+		let pass = ctx.cumulative_pass_nr();
+		self.sync_pass(pass);
 		if let Some(animation) = self.animations.get_mut(key) {
-			return animation.advance(ctx);
-		}
-		if is_animated_profile_or_avatar_key(key) {
-			if self.wanted.len() >= REQUESTS {
-				self.wanted.clear();
+			let (texture, delay) = animation.advance(ctx, self.paint_only);
+			if delay.is_some() && !self.active_animations.iter().any(|k| k == key) {
+				self.active_animations.push(key.to_owned());
 			}
-			self.wanted.insert(key.to_owned());
+			self.record_paint_only_delay(delay);
+			return texture;
+		}
+		if is_hover_animated_key(key) {
+			self.want_animation(key);
 		}
 		if self.released.contains(key)
 			&& self.textures.contains_key(key)
 			&& !self.no_animations.contains(key)
 		{
-			self.request(key.to_owned());
+			self.request_viewport(key.to_owned());
 		}
 		None
 	}
 	fn paint(&mut self, ui: &mut egui::Ui, key: &str, rect: egui::Rect, radius: u8) -> bool {
 		self.paint_fitted(ui, key, rect, radius, false)
+	}
+	/// Paints an avatar. One drawn larger than its 128 px picture, such as on a profile card,
+	/// asks for a sharper one once the usual picture has loaded, and the usual picture stays up
+	/// until that arrives. Animated avatars keep the usual picture so their frames stay within
+	/// the frame budget.
+	fn paint_avatar(
+		&mut self,
+		ui: &mut egui::Ui,
+		key: &str,
+		rect: egui::Rect,
+		radius: u8,
+		demo: bool,
+	) -> bool {
+		if !demo
+			&& is_still_avatar_key(key)
+			&& let Some(edge) =
+				sharp_edge(rect.width().max(rect.height()) * ui.ctx().pixels_per_point())
+		{
+			let sharp = sharp_key(key, edge);
+			if self.paint(ui, &sharp, rect, radius) {
+				// Keep the usual picture in memory as the fallback, as painting it did before,
+				// so a scale change that needs another sharper size still has a picture to show.
+				if let Some(entry) = self.textures.get_mut(key) {
+					entry.0 = Instant::now();
+				}
+				return true;
+			}
+			// The usual picture claims a request slot first; the sharper one is only an upgrade.
+			if !self.textures.contains_key(key) {
+				return self.paint(ui, key, rect, radius);
+			}
+			// A sharper load that failed while on screen is not asked for again while it stays
+			// there. A frame without it means the card closed, so opening it again retries.
+			let frame = self.frame_id;
+			let held = self
+				.sharp_held
+				.get_mut(&sharp)
+				.filter(|last_seen| last_seen.saturating_add(1) >= frame);
+			if let Some(last_seen) = held {
+				*last_seen = frame;
+			} else {
+				self.sharp_held.remove(&sharp);
+				// A retry inside the cooldown is refused; wake up when it ends, or the card
+				// keeps the usual picture until something else repaints.
+				if let Some((attempted, true)) = self.attempts.get(&sharp) {
+					ui.ctx().request_repaint_after(
+						RETRY
+							.saturating_sub(attempted.elapsed())
+							.max(Duration::from_secs(1)),
+					);
+				}
+				self.request_viewport(sharp);
+			}
+		}
+		self.paint(ui, key, rect, radius)
 	}
 	/// Paints a decoded ThumbHash placeholder into `rect`; decoding happens once per hash.
 	fn paint_placeholder(
@@ -1436,17 +1921,21 @@ impl Avatars {
 	) -> bool {
 		let mut animated_texture = None;
 		if ui.is_rect_visible(rect) {
-			let is_animated = key.starts_with("anim:") || is_animated_profile_or_avatar_key(key);
-			if is_animated
-				&& self.animate_gifs
+			self.touch_viewport_pending(key);
+			let hovered = ui.rect_contains_pointer(rect);
+			let hover_only = is_hover_animated_key(key);
+			let want_frames = !hover_only || hovered || self.avatar_animation;
+			let need_initial_still = hover_only && !self.textures.contains_key(key);
+			let want_animation_request = key.starts_with("anim:") || (hover_only && want_frames);
+			if self.animate_gifs
+				&& (need_initial_still || want_animation_request)
 				&& !self.animations.contains_key(key)
 				&& !self.no_animations.contains(key)
 				&& !self.released.contains(key)
 			{
-				self.request(key.to_string());
+				self.request_viewport(key.to_string());
 			}
-			animated_texture =
-				self.advance_animation(ui.ctx(), key, ui.rect_contains_pointer(rect));
+			animated_texture = self.advance_animation(ui.ctx(), key, hovered);
 		}
 		let animated = animated_texture.is_some();
 		let full = {
@@ -1543,7 +2032,7 @@ impl Avatars {
 			egui::WidgetInfo::labeled(
 				egui::Role::Button,
 				ui.is_enabled(),
-				format!("Group {}", channel.name),
+				crate::i18n::translate_args("avatars-group-label", &[("name", &channel.name)]),
 			)
 		});
 		if hover_name {
@@ -1665,7 +2154,7 @@ impl Avatars {
 				egui::Role::Button,
 				ui.is_enabled(),
 				selected,
-				format!("Server {}", guild.name),
+				crate::i18n::translate_args("avatars-server-label", &[("name", &guild.name)]),
 			)
 		});
 		if hover_name {
@@ -1752,49 +2241,46 @@ impl Avatars {
 		demo: bool,
 	) -> egui::Response {
 		let poster = embed.image.as_ref().or(embed.thumbnail.as_ref());
-		let video = self
-			.animate_gifs
-			.then_some(embed.video.as_ref())
-			.flatten()
-			.and_then(|video| {
-				let url = video
-					.url
+		let video = embed.video.as_ref().and_then(|video| {
+			let url = video
+				.url
+				.as_deref()
+				.filter(|url| media::is_motion_video(url))
+				.or(video
+					.proxy_url
 					.as_deref()
-					.filter(|url| media::is_motion_video(url))
-					.or(video
-						.proxy_url
-						.as_deref()
-						.filter(|url| media::is_motion_video(url)))
-					.filter(|url| self.media.playable(url))?;
-				Some(model::EmbedMedia {
-					url: Some(url.to_owned()),
-					proxy_url: video
-						.proxy_url
-						.clone()
-						.filter(|proxy| media::is_motion_video(proxy)),
-					width: if video.width > 0 {
-						video.width
-					} else {
-						poster.map(|poster| poster.width).unwrap_or(0)
-					},
-					height: if video.height > 0 {
-						video.height
-					} else {
-						poster.map(|poster| poster.height).unwrap_or(0)
-					},
-					placeholder: if video.placeholder.is_empty() {
-						poster
-							.map(|poster| poster.placeholder.clone())
-							.unwrap_or_default()
-					} else {
-						video.placeholder.clone()
-					},
-				})
-			});
+					.filter(|url| media::is_motion_video(url)))
+				.filter(|url| self.media.playable(url))?;
+			Some(model::EmbedMedia {
+				url: Some(url.to_owned()),
+				proxy_url: video
+					.proxy_url
+					.clone()
+					.filter(|proxy| media::is_motion_video(proxy)),
+				width: if video.width > 0 {
+					video.width
+				} else {
+					poster.map(|poster| poster.width).unwrap_or(0)
+				},
+				height: if video.height > 0 {
+					video.height
+				} else {
+					poster.map(|poster| poster.height).unwrap_or(0)
+				},
+				placeholder: if video.placeholder.is_empty() {
+					poster
+						.map(|poster| poster.placeholder.clone())
+						.unwrap_or_default()
+				} else {
+					video.placeholder.clone()
+				},
+				animated: false,
+			})
+		});
 		// A favorite's saved Discord attachment link lacks the expiring signature and is
 		// refused; the embed's own media is the same GIF, freshly signed, and plays as is.
 		let original = gif
-			.filter(|gif| self.animate_gifs && !model::valid_discord_media_url(&gif.url))
+			.filter(|gif| !model::valid_discord_media_url(&gif.url))
 			.and_then(|gif| {
 				let play_url = [Some(gif.url.as_str()), Some(gif.preview.as_str())]
 					.into_iter()
@@ -1812,17 +2298,25 @@ impl Avatars {
 					placeholder: poster
 						.map(|poster| poster.placeholder.clone())
 						.unwrap_or_default(),
+					animated: false,
 				})
 			});
-		let media = video
+		let moving = video.as_ref().or(original.as_ref());
+		let still = embed
+			.image
 			.as_ref()
-			.or(original.as_ref())
-			.or(embed.image.as_ref())
 			.or(embed.thumbnail.as_ref())
 			.or(embed.video.as_ref());
-		self.show_media(
+		// With Animate GIFs off the poster shows, and the clip plays while it is hovered.
+		let (media, motion) = if self.animate_gifs {
+			(moving.or(still), None)
+		} else {
+			(still.or(moving), moving)
+		};
+		self.show_media_with(
 			ui,
 			media.unwrap_or(&model::EmbedMedia::default()),
+			motion,
 			size,
 			demo,
 			Surface::Inline,
@@ -1900,13 +2394,14 @@ impl Avatars {
 					.insert(key.to_string(), (Instant::now(), false));
 				self.accept(ui.ctx(), key.to_string(), Some(image));
 			}
-			if !self.paint(ui, &key, rect, (size * 0.5) as u8) {
+			self.touch_viewport_pending(&key);
+			if !self.paint_avatar(ui, &key, rect, (size * 0.5) as u8, demo) {
 				// Initials stand in only once the picture (custom or default) failed or stalled.
 				if !self.paint_loading(ui, &key, demo, rect, size * 0.5) {
 					crate::design::paint_avatar(ui, &user.name, size, rect);
 				}
 				if !demo {
-					self.request(key.to_string());
+					self.request_viewport(key.to_string());
 				}
 			}
 			self.paint_decoration(ui, user, size, rect, demo);
@@ -1981,7 +2476,7 @@ impl Avatars {
 				egui::WidgetInfo::labeled(
 					egui::Role::Button,
 					ui.is_enabled(),
-					format!("View profile for {}", user.name),
+					crate::i18n::translate_args("avatars-view-profile", &[("name", &user.name)]),
 				)
 			} else {
 				egui::WidgetInfo::labeled(egui::Role::Image, ui.is_enabled(), &user.name)
@@ -2033,7 +2528,8 @@ mod tests {
 	#[test]
 	fn idle_artwork_expires_without_evicting_visible_images_and_reloads() {
 		let ctx = egui::Context::default();
-		let mut avatars = Avatars::default();
+		let mut messaging = crate::MessagingUi::default();
+		let avatars = &mut messaging.avatars;
 		for key in ["visible", "hidden", "emoji-1", "emoji-2"] {
 			avatars.request(key.into());
 			avatars.take_requests();
@@ -2052,7 +2548,11 @@ mod tests {
 			*used = now - IDLE_TEXTURES;
 		}
 		assert_eq!(avatars.next_release(), Some(now));
-		avatars.release_idle(now - Duration::from_millis(1));
+		assert_eq!(
+			messaging.release_hidden_artwork(now - Duration::from_millis(1)),
+			Some(now)
+		);
+		let avatars = &mut messaging.avatars;
 		assert_eq!(avatars.textures.len() + avatars.emoji_textures.len(), 4);
 		ctx.run_ui(Default::default(), |ui| {
 			let visible = egui::Rect::from_min_size(ui.min_rect().min, egui::vec2(64.0, 64.0));
@@ -2066,14 +2566,18 @@ mod tests {
 				.custom_image(&ctx, model::Id(1), 20.0, false)
 				.is_some()
 		);
-		avatars.release_idle(now);
+		// The window stops rendering here. A logic-only wake must still retire the
+		// unpainted textures and leave a deadline for the ones painted just before it hid.
+		let next = messaging.release_hidden_artwork(now);
+		let avatars = &mut messaging.avatars;
 		assert!(avatars.texture_id("visible").is_some());
 		assert!(avatars.texture_id("emoji-1").is_some());
 		assert!(avatars.texture_id("hidden").is_none());
 		assert!(avatars.texture_id("emoji-2").is_none());
 		assert_eq!(avatars.bytes, 64 * 64 * 4);
 		assert_eq!(avatars.emoji_bytes, 64 * 64 * 4);
-		assert!(avatars.next_release().unwrap() > now);
+		assert!(avatars.take_freed_bytes() >= 2 * 64 * 64 * 4);
+		assert!(next.is_some_and(|at| at > now));
 		avatars.request("hidden".into());
 		assert_eq!(avatars.take_requests(), vec!["hidden"]);
 		avatars.accept(
@@ -2275,6 +2779,7 @@ mod tests {
 					ui.add_space(100.0);
 					crate::markdown::Formatted::parse(text).show_with_images(
 						ui,
+						&mut None,
 						&mut None,
 						&[],
 						None,
@@ -2547,6 +3052,9 @@ mod tests {
 			id: model::Id(10),
 			name: "Synthetic server".into(),
 			icon: Some(hash.into()),
+			premium_tier: None,
+			premium_subscription_count: None,
+			premium_progress_bar_enabled: None,
 		};
 		let initials = |images: &mut Avatars, paint: &dyn Fn(&mut Avatars, &mut egui::Ui)| {
 			let output = ctx.run_ui(Default::default(), |ui| paint(images, ui));
@@ -2614,6 +3122,122 @@ mod tests {
 		assert!(initials(&mut images, &person(&newcomer)));
 		assert!(!images.take_requests().contains(&newcomer.avatar_key()));
 	}
+	#[test]
+	fn large_still_avatars_request_a_picture_that_covers_their_pixels() {
+		let user = |avatar: &str| User {
+			id: model::Id(1),
+			name: "Synthetic Person".into(),
+			avatar: Some(avatar.into()),
+			webhook: false,
+			kind: Default::default(),
+			discriminator: 0,
+			username: None,
+			primary_guild: None,
+			cosmetics: None,
+		};
+		// The edge of the extra picture requested after the usual 128 px one is already loaded.
+		let requested = |user: &User, points: f32, scale: f32| {
+			let ctx = egui::Context::default();
+			ctx.set_pixels_per_point(scale);
+			let mut images = Avatars::default();
+			let key = user.avatar_key();
+			images.request(key.clone());
+			images.take_requests();
+			images.accept(
+				&ctx,
+				key.clone(),
+				Some(ColorImage::filled([128, 128], egui::Color32::WHITE)),
+			);
+			ctx.run_ui(Default::default(), |ui| {
+				images.show(ui, user, points, false);
+			})
+			.drop_without_applying_deltas();
+			let requests = images.take_requests();
+			assert!(requests.len() <= 1, "{requests:?}");
+			requests.first().map(|request| {
+				let edge = request.strip_suffix(&key).expect("rendition of the avatar");
+				edge.trim_end_matches('-')
+					.rsplit('-')
+					.next()
+					.and_then(|edge| edge.parse::<u32>().ok())
+					.expect("rendition names its edge")
+			})
+		};
+		let still = user("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+		// 128 px is enough for an 80 pt card on a standard display.
+		assert_eq!(requested(&still, 80.0, 1.0), None);
+		// On a 2x display the same card spans 160 px, which 128 px would only stretch.
+		let edge = requested(&still, 80.0, 2.0).expect("a sharper picture is requested");
+		assert!(edge.is_power_of_two() && edge >= 160, "{edge}");
+		// The request stays within what embeds already load.
+		let huge = requested(&still, 120.0, 5.0).expect("a sharper picture is requested");
+		assert!(huge <= EMBED_EDGE, "{huge}");
+		// Animated avatars keep the usual picture, which fits their frame budget.
+		assert_eq!(
+			requested(&user("a_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"), 80.0, 2.0),
+			None
+		);
+	}
+
+	#[test]
+	fn sharp_avatar_loads_within_its_edge_and_is_requested_once() {
+		let ctx = egui::Context::default();
+		ctx.set_pixels_per_point(2.0);
+		let mut images = Avatars::default();
+		let user = User {
+			id: model::Id(1),
+			name: "Synthetic Person".into(),
+			avatar: Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into()),
+			webhook: false,
+			kind: Default::default(),
+			discriminator: 0,
+			username: None,
+			primary_guild: None,
+			cosmetics: None,
+		};
+		let key = user.avatar_key();
+		let sharp = sharp_key(&key, 256);
+		let draw = |images: &mut Avatars| {
+			ctx.run_ui(Default::default(), |ui| {
+				images.show(ui, &user, 80.0, false);
+			})
+			.drop_without_applying_deltas();
+			images.take_requests()
+		};
+		// The usual picture is asked for first, and only once.
+		assert_eq!(draw(&mut images), std::slice::from_ref(&key));
+		assert!(draw(&mut images).is_empty());
+		let image = |edge| Some(ColorImage::filled([edge, edge], egui::Color32::WHITE));
+		images.accept(&ctx, key, image(128));
+		// Once it has loaded, the sharper picture is asked for, and only once.
+		assert_eq!(draw(&mut images), std::slice::from_ref(&sharp));
+		assert!(draw(&mut images).is_empty());
+		// An answer larger than the edge asked for is refused.
+		images.accept(&ctx, sharp.clone(), image(257));
+		assert!(!images.textures.contains_key(&sharp));
+		// Even after the retry cooldown, an open card does not ask again for a failed picture.
+		images.attempts.clear();
+		assert!(draw(&mut images).is_empty());
+		// Closing the card for a single frame is enough for opening it again to retry.
+		images.take_requests();
+		assert_eq!(draw(&mut images), std::slice::from_ref(&sharp));
+		images.accept(&ctx, sharp.clone(), image(256));
+		assert!(images.textures.contains_key(&sharp));
+		// Its source is kept, so small views can still shrink it from the sharper picture.
+		assert!(images.sources.contains_key(&sharp));
+		assert!(draw(&mut images).is_empty());
+
+		// A sharper load that fails after the card closed does not hold it: reopening retries.
+		let mut images = Avatars::default();
+		assert_eq!(draw(&mut images), [user.avatar_key()]);
+		images.accept(&ctx, user.avatar_key(), image(128));
+		assert_eq!(draw(&mut images), std::slice::from_ref(&sharp));
+		images.take_requests();
+		images.accept(&ctx, sharp.clone(), image(257));
+		images.attempts.clear();
+		assert_eq!(draw(&mut images), std::slice::from_ref(&sharp));
+	}
+
 	#[test]
 	fn favorited_attachment_gif_plays_from_the_embeds_signed_link() {
 		let ctx = egui::Context::default();
@@ -2779,9 +3403,14 @@ mod tests {
 				media_requests(&media, true, Surface::Viewer),
 				[format!("media:va:128x64:{original}")]
 			);
+			// With Animate GIFs off the viewer keeps the proxy still and, because it was
+			// opened, also asks for the original to play over it.
 			assert_eq!(
 				media_requests(&media, false, Surface::Viewer),
-				[format!("media:vs:128x64:{proxy}")]
+				[
+					format!("media:vs:128x64:{proxy}"),
+					format!("media:va:128x64:{original}")
+				]
 			);
 			// A non-provider original never overrides the service proxy.
 			media.url = Some("https://example.test/clip.gif".into());
@@ -3031,6 +3660,73 @@ mod tests {
 		assert_eq!(images.take_requests(), vec![key.clone()]);
 		deliver(&mut images, &key);
 		assert!(images.media.animation(&rendition).is_some());
+
+		// Animate GIFs off: the proxy still shows, and hovering plays the original over it.
+		images.set_animation(false);
+		let gif = model::EmbedMedia {
+			url: Some("https://cdn.discordapp.com/attachments/1/3/b.gif?hm=signed".into()),
+			proxy_url: Some("https://media.discordapp.net/attachments/1/3/b.gif?hm=signed".into()),
+			width: 64,
+			height: 32,
+			..Default::default()
+		};
+		let rect = std::cell::Cell::new(egui::Rect::NOTHING);
+		let hover = |images: &mut Avatars, at: Option<egui::Pos2>, focused: bool| {
+			ctx.run_ui(
+				egui::RawInput {
+					focused,
+					events: at.map(egui::Event::PointerMoved).into_iter().collect(),
+					..Default::default()
+				},
+				|ui| {
+					// Paint-only passes, so playback is visible as an active animation.
+					images.begin_pass(ui.ctx().cumulative_pass_nr(), true);
+					rect.set(
+						images
+							.show_media(ui, &gif, egui::vec2(64.0, 32.0), false, Surface::Inline)
+							.response
+							.rect,
+					);
+				},
+			)
+			.drop_without_applying_deltas();
+		};
+		let away = Some(egui::pos2(500.0, 500.0));
+		hover(&mut images, away, true);
+		let still = images.take_requests().pop().unwrap();
+		assert!(still.starts_with("media:is:") && still.contains("media.discordapp.net"));
+		assert!(!images.wants_animation(&still));
+		images.accept(
+			&ctx,
+			still.clone(),
+			Some(ColorImage::filled([2, 1], egui::Color32::GREEN)),
+		);
+		hover(&mut images, Some(rect.get().center()), false);
+		assert!(
+			images.take_requests().is_empty(),
+			"An unfocused window does not play on hover"
+		);
+		hover(&mut images, Some(rect.get().center()), true);
+		let moving = images.take_requests().pop().unwrap();
+		assert!(moving.starts_with("media:ia:") && moving.contains("cdn.discordapp.com"));
+		assert!(images.wants_animation(&moving));
+		deliver(&mut images, &moving);
+		let moving_rendition = media::Rendition::parse(&moving).unwrap();
+		assert!(images.media.animation(&moving_rendition).is_some());
+		// The first hovered pass uploads the frame; from the next one it plays in place.
+		for _ in 0..2 {
+			hover(&mut images, Some(rect.get().center()), true);
+		}
+		assert!(images.has_active_animations(), "The hovered GIF plays");
+		// Moving away shows the still again; unplayed frames are freed and the still stays.
+		for _ in 0..3 {
+			hover(&mut images, away, true);
+			assert!(images.take_requests().is_empty());
+		}
+		assert!(!images.has_active_animations());
+		images.release_idle(Instant::now() + IDLE_FRAMES);
+		assert!(images.media.animation(&moving_rendition).is_none());
+		assert!(images.texture_id(&still).is_some());
 	}
 
 	#[test]
@@ -3074,7 +3770,16 @@ mod tests {
 		};
 		paint(&mut images, false);
 		assert_eq!(images.take_requests(), vec![key.clone()]);
-		deliver(&mut images);
+		assert!(
+			!images.wants_animation(&key),
+			"Un-hovered avatar requests still-only decode"
+		);
+		images.accept(
+			&ctx,
+			key.clone(),
+			Some(ColorImage::filled([2, 2], egui::Color32::RED)),
+		);
+		images.defer_animation(key.clone());
 		assert!(
 			images.animations.is_empty(),
 			"An avatar that is not hovered keeps only its still"
@@ -3083,9 +3788,10 @@ mod tests {
 		paint(&mut images, false);
 		assert!(
 			images.take_requests().is_empty(),
-			"Declined frames are not decoded again until they would play"
+			"Deferred frames are not decoded again until they would play"
 		);
 		paint(&mut images, true);
+		assert!(images.wants_animation(&key));
 		assert_eq!(images.take_requests(), vec![key.clone()]);
 		deliver(&mut images);
 		assert!(images.animations.contains_key(&key));
@@ -3093,6 +3799,108 @@ mod tests {
 		assert!(images.animations.is_empty());
 		paint(&mut images, false);
 		assert!(images.take_requests().is_empty());
+	}
+
+	#[test]
+	fn offscreen_pending_inline_requests_cancel_and_reload_when_visible() {
+		let ctx = egui::Context::default();
+		let mut images = Avatars::default();
+		images.set_animation(true);
+		let media = model::EmbedMedia {
+			url: Some(
+				"https://cdn.discordapp.com/attachments/1/2/fast-scroll.gif?hm=signed".into(),
+			),
+			width: 64,
+			height: 32,
+			..Default::default()
+		};
+		let paint = |images: &mut Avatars, visible: bool| {
+			ctx.run_ui(
+				egui::RawInput {
+					focused: true,
+					..Default::default()
+				},
+				|ui| {
+					if !visible {
+						ui.set_clip_rect(egui::Rect::NOTHING);
+					}
+					images.show_media(ui, &media, egui::vec2(64.0, 32.0), false, Surface::Inline);
+				},
+			)
+			.drop_without_applying_deltas();
+		};
+		paint(&mut images, true);
+		let key = images.take_requests().pop().expect("inline media request");
+		assert!(images.take_cancelled_requests().is_empty());
+		// Survives two off-screen frames and cancels on the third without marking it failed.
+		for _ in 0..2 {
+			paint(&mut images, false);
+			assert!(images.take_requests().is_empty());
+			assert!(images.take_cancelled_requests().is_empty());
+		}
+		paint(&mut images, false);
+		assert!(images.take_requests().is_empty());
+		assert_eq!(images.take_cancelled_requests(), vec![key.clone()]);
+		images.cancel_pending(&key);
+		// Returning to the viewport re-requests the cancelled item cleanly.
+		paint(&mut images, true);
+		assert_eq!(images.take_requests(), vec![key]);
+	}
+
+	#[test]
+	fn banner_initial_load_survives_unhover_while_cached_banner_gates_frames_on_play() {
+		let ctx = egui::Context::default();
+		let mut images = Avatars::default();
+		images.set_animation(true);
+		let key = "banner-123-a_0123456789abcdef0123456789abcdef".to_owned();
+		let paint = |images: &mut Avatars, hovered: bool| {
+			ctx.run_ui(
+				egui::RawInput {
+					focused: true,
+					..Default::default()
+				},
+				|ui| {
+					let _ = images.guild_banner(
+						ui.ctx(),
+						key.clone(),
+						hovered,
+						egui::Color32::GRAY,
+						false,
+					);
+				},
+			)
+			.drop_without_applying_deltas();
+		};
+		// Hovering starts initial load with viewport tracking.
+		paint(&mut images, true);
+		assert_eq!(images.take_requests(), vec![key.clone()]);
+		// Leaving hover while still visible must not cancel the initial still load.
+		for _ in 0..4 {
+			paint(&mut images, false);
+			assert!(images.take_requests().is_empty());
+			assert!(images.take_cancelled_requests().is_empty());
+		}
+		// Once the still is cached and deferred, unhovered paints do not request frames.
+		images.accept(
+			&ctx,
+			key.clone(),
+			Some(ColorImage::filled([8, 4], egui::Color32::BLUE)),
+		);
+		images.defer_animation(key.clone());
+		paint(&mut images, false);
+		assert!(images.take_requests().is_empty());
+		// Hovering queues animation frames; leaving hover for 3 frames cancels the frame decode.
+		paint(&mut images, true);
+		assert_eq!(images.take_requests(), vec![key.clone()]);
+		assert!(images.wants_animation(&key));
+		for _ in 0..2 {
+			paint(&mut images, false);
+			assert!(images.take_requests().is_empty());
+			assert!(images.take_cancelled_requests().is_empty());
+		}
+		paint(&mut images, false);
+		assert!(images.take_requests().is_empty());
+		assert_eq!(images.take_cancelled_requests(), vec![key]);
 	}
 
 	#[test]
@@ -3202,6 +4010,31 @@ mod tests {
 		assert_eq!(fallback, [format!("media:is:64x32:{poster}")]);
 		// The rejected clip is never requested again.
 		assert!(!frame(&mut images).iter().any(|key| key.ends_with(".mp4")));
+
+		// Animate GIFs off: the poster shows, and the clip plays only while hovered.
+		let mut images = Avatars::default();
+		images.set_animation(false);
+		let at = |images: &mut Avatars, pointer: egui::Pos2| {
+			ctx.run_ui(
+				egui::RawInput {
+					events: vec![egui::Event::PointerMoved(pointer)],
+					..Default::default()
+				},
+				|ui| {
+					images.show_gif_embed(ui, &embed, None, egui::vec2(320.0, 320.0), false);
+				},
+			)
+			.drop_without_applying_deltas();
+			images.take_requests()
+		};
+		assert_eq!(
+			at(&mut images, egui::pos2(900.0, 900.0)),
+			[format!("media:is:64x32:{poster}")]
+		);
+		assert_eq!(
+			at(&mut images, egui::pos2(20.0, 20.0)),
+			["media:ia:64x32:https://static.klipy.com/clip.mp4".to_owned()]
+		);
 	}
 
 	#[test]
@@ -3249,7 +4082,8 @@ mod tests {
 			String::from_utf8_lossy(&output.stdout)
 				.trim()
 				.parse::<f64>()
-				.unwrap() / 1024.0
+				.unwrap()
+				/ 1024.0
 		};
 		let ctx = egui::Context::default();
 		let mut images = Avatars::default();
@@ -3323,7 +4157,8 @@ mod tests {
 		};
 		let retained = |images: &Avatars| {
 			(images.media.bytes() + images.animations.values().map(|a| a.bytes).sum::<usize>())
-				as f64 / (1024.0 * 1024.0)
+				as f64
+				/ (1024.0 * 1024.0)
 		};
 		let start = rss();
 		let mut peak = (0.0f64, 0.0f64);
@@ -3474,6 +4309,9 @@ mod tests {
 			id: model::Id(10),
 			name: "Synthetic server".into(),
 			icon: Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into()),
+			premium_tier: None,
+			premium_subscription_count: None,
+			premium_progress_bar_enabled: None,
 		};
 		let mut output = ctx.run_ui(Default::default(), |ui| {
 			preview.show_guild_sized(ui, &guild, true, true, 48.0);
@@ -3511,5 +4349,174 @@ mod tests {
 			.collect();
 		avatars.accept_animation("effect-c-test".into(), frames);
 		assert!(avatars.animations.contains_key("effect-c-test"));
+	}
+
+	#[test]
+	fn paint_only_animations_update_existing_texture_in_place_and_fallback_when_unfocused() {
+		let ctx = egui::Context::default();
+		let mut avatars = Avatars::default();
+		avatars.set_animation(true);
+		avatars.begin_pass(0, true);
+		let key = "anim:emoji-42".to_owned();
+		avatars.request(key.clone());
+		avatars.take_requests();
+		avatars.accept(
+			&ctx,
+			key.clone(),
+			Some(ColorImage::filled([32, 32], egui::Color32::WHITE)),
+		);
+		let frames: crate::avatars::GifFrames = vec![
+			(
+				Duration::from_millis(40),
+				Arc::new(ColorImage::filled([32, 32], egui::Color32::RED)),
+			),
+			(
+				Duration::from_millis(40),
+				Arc::new(ColorImage::filled([32, 32], egui::Color32::BLUE)),
+			),
+		];
+		avatars.accept_animation(key.clone(), frames);
+
+		let focused = egui::RawInput {
+			focused: true,
+			..Default::default()
+		};
+		// Pass 1 creates the GPU texture, so it schedules a normal pass rather than paint-only.
+		ctx.run_ui(focused.clone(), |ui| {
+			let _ = avatars.advance_animation(ui.ctx(), &key, false);
+		})
+		.drop_without_applying_deltas();
+		assert!(avatars.take_paint_only_delay().is_none());
+		assert!(!avatars.has_active_animations());
+
+		// Pass 2 reuses the allocated texture and schedules paint-only instead of a full UI pass.
+		ctx.run_ui(focused.clone(), |ui| {
+			let _ = avatars.advance_animation(ui.ctx(), &key, false);
+		})
+		.drop_without_applying_deltas();
+		assert!(avatars.take_paint_only_delay().is_some());
+		assert!(avatars.has_active_animations());
+
+		// Force the animation onto frame 1 and advance in place via paint_only_animations.
+		{
+			let anim = avatars.animations.get_mut(&key).unwrap();
+			anim.started = Instant::now() - Duration::from_millis(50);
+			anim.next_upload = Instant::now() - Duration::from_millis(1);
+			anim.frame = 0;
+		}
+		let expected_id = avatars.animations[&key].texture.as_ref().unwrap().id();
+		let mut updated = Vec::new();
+		let (ok, next) = avatars.paint_only_animations(&ctx, |id, image| {
+			updated.push((id, image.pixels()[0]));
+			true
+		});
+		assert!(ok);
+		assert!(next.is_some());
+		assert_eq!(updated, vec![(expected_id, egui::Color32::BLUE)]);
+
+		// Declining an in-place upload (e.g., renderer missing texture) falls back to a full pass.
+		{
+			let anim = avatars.animations.get_mut(&key).unwrap();
+			anim.started = Instant::now() - Duration::from_millis(10);
+			anim.next_upload = Instant::now() - Duration::from_millis(1);
+			anim.frame = 1;
+		}
+		assert_eq!(
+			avatars.paint_only_animations(&ctx, |_, _| false),
+			(false, None)
+		);
+
+		// Unfocused windows fall back to a full pass so animations pause cleanly.
+		ctx.run_ui(
+			egui::RawInput {
+				focused: false,
+				..Default::default()
+			},
+			|ui| {
+				// The animation was painted on this pass; focus is lost before the next frame.
+				let pass = ui.ctx().cumulative_pass_nr();
+				avatars.begin_pass(pass, true);
+				avatars.active_animations.push(key.clone());
+				avatars.animations.get_mut(&key).unwrap().painted_pass = pass;
+			},
+		)
+		.drop_without_applying_deltas();
+		assert_eq!(
+			avatars.paint_only_animations(&ctx, |_, _| true),
+			(false, None)
+		);
+
+		// A subsequent UI pass without the animation stops paint-only updates and frees kept state.
+		ctx.run_ui(focused.clone(), |ui| {
+			avatars.begin_pass(ui.ctx().cumulative_pass_nr(), true);
+		})
+		.drop_without_applying_deltas();
+		assert!(!avatars.has_active_animations());
+		let mut stale_updates = 0;
+		assert_eq!(
+			avatars.paint_only_animations(&ctx, |_, _| {
+				stale_updates += 1;
+				true
+			}),
+			(true, None)
+		);
+		assert_eq!(stale_updates, 0);
+
+		// Downscaled (`coverage` / `Fit`) animations also update their fitted texture in place.
+		let sticker_key = "anim:sticker-99-4".to_owned();
+		avatars.request(sticker_key.clone());
+		avatars.take_requests();
+		avatars.accept(
+			&ctx,
+			sticker_key.clone(),
+			Some(ColorImage::filled([256, 256], egui::Color32::WHITE)),
+		);
+		avatars.accept_animation(
+			sticker_key.clone(),
+			vec![
+				(
+					Duration::from_millis(40),
+					Arc::new(ColorImage::filled([256, 256], egui::Color32::RED)),
+				),
+				(
+					Duration::from_millis(40),
+					Arc::new(ColorImage::filled([256, 256], egui::Color32::GREEN)),
+				),
+			],
+		);
+		let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(48.0, 48.0));
+		for _ in 0..2 {
+			ctx.run_ui(focused.clone(), |ui| {
+				avatars.begin_pass(ui.ctx().cumulative_pass_nr(), true);
+				assert!(avatars.paint(ui, &sticker_key, rect, 0));
+			})
+			.drop_without_applying_deltas();
+		}
+		assert!(avatars.take_paint_only_delay().is_some());
+		let fit_id = avatars.fits[&sticker_key][0].texture.id();
+		let full_id = avatars.animations[&sticker_key]
+			.texture
+			.as_ref()
+			.unwrap()
+			.id();
+		{
+			let anim = avatars.animations.get_mut(&sticker_key).unwrap();
+			anim.started = Instant::now() - Duration::from_millis(50);
+			anim.next_upload = Instant::now() - Duration::from_millis(1);
+			anim.frame = 0;
+		}
+		let mut fitted_updates = Vec::new();
+		let (ok, _) = avatars.paint_only_animations(&ctx, |id, image| {
+			fitted_updates.push((id, image.resolution(), image.pixels()[0]));
+			true
+		});
+		assert!(ok);
+		assert!(fitted_updates.contains(&(full_id, [256, 256], egui::Color32::GREEN)));
+		assert!(fitted_updates.contains(&(fit_id, [48, 48], egui::Color32::GREEN)));
+
+		// Disabling animations reports freed animation bytes for prompt allocator trimming.
+		let _ = avatars.take_freed_bytes();
+		avatars.set_animation(false);
+		assert!(avatars.take_freed_bytes() > 256 * 256 * 4);
 	}
 }

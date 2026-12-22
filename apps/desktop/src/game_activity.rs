@@ -38,7 +38,7 @@ use tokio_tungstenite::{
 
 mod custom;
 
-pub type Detection = Result<Option<model::RichActivity>, &'static str>;
+pub type Detection = Result<Vec<model::RichActivity>, &'static str>;
 const MAX_CLIENTS: usize = 8;
 /// Two images per activity, and a client normally repeats the same pair.
 const MAX_EXTERNAL_CACHE: usize = 8;
@@ -147,7 +147,7 @@ pub async fn run(
 		watch::Receiver<Option<extensions::CustomRichPresence>>,
 		Registered,
 	),
-	activity: watch::Sender<Option<Activity>>,
+	activity: watch::Sender<Vec<Activity>>,
 	report: watch::Sender<Detection>,
 	invites: watch::Sender<Option<(u64, String)>>,
 	ctx: egui::Context,
@@ -162,8 +162,8 @@ pub async fn run(
 			cooldown: Arc::new(tokio::sync::Mutex::new(Instant::now())),
 			api: api.clone(),
 		};
-		let (detected_send, mut detected) = watch::channel(None);
-		let (detected_report_send, mut detected_report) = watch::channel(Ok(None));
+		let (detected_send, mut detected) = watch::channel(Vec::new());
+		let (detected_report_send, mut detected_report) = watch::channel(Ok(Vec::new()));
 		let (custom_send, mut custom_report) = watch::channel(Ok(None));
 		let _custom = Abort(tokio::spawn(custom::run(
 			custom_requests.clone(),
@@ -185,8 +185,8 @@ pub async fn run(
 			tokio::select! {
 				result = &mut listener, if listening => {
 					listening = false;
-					detected_send.send_replace(None);
-					let _ = detected_report_send.send_replace(result.map(|()| None));
+					detected_send.send_replace(Vec::new());
+					let _ = detected_report_send.send_replace(result.map(|()| Vec::new()));
 				}
 				result = detected.changed() => { if result.is_err() { return Ok(()); } }
 				result = detected_report.changed() => { if result.is_err() { return Ok(()); } }
@@ -196,13 +196,13 @@ pub async fn run(
 			let (latest, display) = match custom {
 				Ok(Some(value)) => {
 					let display = display_activity(&value);
-					(Some(value), Ok(Some(display)))
+					(vec![value], Ok(vec![display]))
 				}
 				Ok(None) => (
 					detected.borrow_and_update().clone(),
 					detected_report.borrow_and_update().clone(),
 				),
-				Err(error) => (None, Err(error)),
+				Err(error) => (Vec::new(), Err(error)),
 			};
 			activity.send_if_modified(|current| {
 				if *current == latest {
@@ -220,7 +220,7 @@ pub async fn run(
 }
 async fn run_enabled<F, Fut>(
 	mut enabled: watch::Receiver<bool>,
-	activity: &watch::Sender<Option<Activity>>,
+	activity: &watch::Sender<Vec<Activity>>,
 	report: &watch::Sender<Detection>,
 	ctx: &egui::Context,
 	start: F,
@@ -229,8 +229,8 @@ async fn run_enabled<F, Fut>(
 	Fut: std::future::Future<Output = Result<(), &'static str>>,
 {
 	loop {
-		activity.send_replace(None);
-		let _ = report.send_replace(Ok(None));
+		activity.send_replace(Vec::new());
+		let _ = report.send_replace(Ok(Vec::new()));
 		ctx.request_repaint();
 		while !*enabled.borrow_and_update() {
 			if enabled.changed().await.is_err() {
@@ -242,7 +242,7 @@ async fn run_enabled<F, Fut>(
 			_ = enabled.changed() => {},
 			result = start() => {
 				if let Err(error) = result {
-					activity.send_replace(None);
+					activity.send_replace(Vec::new());
 					let _ = report.send_replace(Err(error));
 					ctx.request_repaint();
 				}
@@ -251,8 +251,8 @@ async fn run_enabled<F, Fut>(
 			}
 		}
 		if enabled.has_changed().is_err() {
-			activity.send_replace(None);
-			let _ = report.send_replace(Ok(None));
+			activity.send_replace(Vec::new());
+			let _ = report.send_replace(Ok(Vec::new()));
 			return;
 		}
 	}
@@ -275,7 +275,7 @@ impl Drop for Abort {
 }
 
 async fn listen<A: Applications>(
-	activity: &watch::Sender<Option<Activity>>,
+	activity: &watch::Sender<Vec<Activity>>,
 	report: &watch::Sender<Detection>,
 	invites: &watch::Sender<Option<(u64, String)>>,
 	ctx: &egui::Context,
@@ -381,7 +381,7 @@ async fn listen<A: Applications>(
 				slots[slot] = false;
 				values[slot] = None;
 				publish(&values, &scanned, activity, report, ctx);
-				if let Err(error) = result && activity.borrow().is_none() {
+				if let Err(error) = result && activity.borrow().is_empty() {
 					let _ = report.send_replace(Err(error)); ctx.request_repaint();
 				}
 			}
@@ -443,21 +443,37 @@ async fn bind_web() -> Option<WebListeners> {
 	None
 }
 
-/// A connected client always outranks detection: it knows what the game is actually doing.
+/// Keep the newest RPC source per category. A listening client must not hide a
+/// scanned game, but an RPC game has richer information than process detection.
+fn selected_activities(
+	values: &[Option<(Instant, Activity)>; MAX_CLIENTS],
+	scanned: Option<&Activity>,
+) -> Vec<Activity> {
+	let newest = |listening: bool| {
+		values
+			.iter()
+			.flatten()
+			.filter(|(_, activity)| (activity.kind == 2) == listening)
+			.max_by_key(|(at, _)| *at)
+			.map(|(_, activity)| activity)
+	};
+	newest(false)
+		.or(scanned)
+		.into_iter()
+		.chain(newest(true))
+		.cloned()
+		.collect()
+}
+
 fn publish(
 	values: &[Option<(Instant, Activity)>; MAX_CLIENTS],
 	scanned: &Option<Activity>,
-	activity: &watch::Sender<Option<Activity>>,
+	activity: &watch::Sender<Vec<Activity>>,
 	report: &watch::Sender<Detection>,
 	ctx: &egui::Context,
 ) {
-	let latest = values
-		.iter()
-		.flatten()
-		.max_by_key(|(at, _)| *at)
-		.map(|(_, value)| value.clone())
-		.or_else(|| scanned.clone());
-	let display = latest.as_ref().map(display_activity);
+	let latest = selected_activities(values, scanned.as_ref());
+	let display = latest.iter().map(display_activity).collect::<Vec<_>>();
 	activity.send_if_modified(|current| {
 		if *current == latest {
 			return false;
@@ -516,6 +532,7 @@ fn display_activity(activity: &Activity) -> model::RichActivity {
 		name: activity.name.trim().to_owned(),
 		details: text(&activity.details),
 		state: text(&activity.state),
+		large_text: assets.and_then(|assets| text(&assets.large_text)),
 		image: primary,
 		small_image,
 		ends_at: activity.timestamps.as_ref().and_then(|timestamps| {
@@ -538,6 +555,7 @@ pub fn demo_activity() -> model::RichActivity {
 		name: "osu!".into(),
 		details: Some("Playing a synthetic beatmap".into()),
 		state: Some("Solo".into()),
+		large_text: None,
 		image: None,
 		small_image: None,
 		ends_at: None,
@@ -1848,8 +1866,8 @@ mod tests {
 		let found = choose(&nested, &readded, &[r"D:\Games\Mine.exe".to_owned()], None);
 		assert_eq!(found.unwrap().name, "Mine again");
 
-		let (activity, _) = watch::channel(None);
-		let (report, _) = watch::channel(Ok(None));
+		let (activity, _) = watch::channel(Vec::new());
+		let (report, _) = watch::channel(Ok(Vec::new()));
 		let scanned = rpc::ActivityFields::default()
 			.into_activity(model::Id(7), "Scanned game".into())
 			.unwrap();
@@ -1861,7 +1879,7 @@ mod tests {
 			&report,
 			&egui::Context::default(),
 		);
-		assert_eq!(*activity.borrow(), Some(scanned.clone()));
+		assert_eq!(*activity.borrow(), vec![scanned.clone()]);
 		// A connected client knows more than a process name and always wins.
 		let connected = rpc::ActivityFields {
 			details: Some("Ranked match".into()),
@@ -1877,8 +1895,25 @@ mod tests {
 			&report,
 			&egui::Context::default(),
 		);
-		assert_eq!(*activity.borrow(), Some(connected));
+		assert_eq!(*activity.borrow(), vec![connected.clone()]);
+		let music = rpc::ActivityFields {
+			kind: 2,
+			..Default::default()
+		}
+		.into_activity(model::Id(10), "Music".into())
+		.unwrap();
+		values[1] = Some((Instant::now(), music.clone()));
+		assert_eq!(
+			selected_activities(&values, Some(&scanned)),
+			vec![connected, music.clone()]
+		);
 		values[0] = None;
+		assert_eq!(
+			selected_activities(&values, Some(&scanned)),
+			vec![scanned.clone(), music.clone()]
+		);
+		assert_eq!(selected_activities(&values, None), vec![music]);
+		values[1] = None;
 		publish(
 			&values,
 			&Some(scanned.clone()),
@@ -1886,11 +1921,11 @@ mod tests {
 			&report,
 			&egui::Context::default(),
 		);
-		assert_eq!(*activity.borrow(), Some(scanned));
+		assert_eq!(*activity.borrow(), vec![scanned]);
 
 		{
-			let (activity, _) = watch::channel(None);
-			let (report, _) = watch::channel(Ok(None));
+			let (activity, _) = watch::channel(Vec::new());
+			let (report, _) = watch::channel(Ok(Vec::new()));
 			let mut values = std::array::from_fn(|_| None);
 			let first = rpc::ActivityFields::default()
 				.into_activity(model::Id(7), "First game".into())
@@ -1907,7 +1942,7 @@ mod tests {
 				&report,
 				&egui::Context::default(),
 			);
-			assert_eq!(*activity.borrow(), Some(second));
+			assert_eq!(*activity.borrow(), vec![second]);
 			values[1] = None;
 			publish(
 				&values,
@@ -1916,7 +1951,7 @@ mod tests {
 				&report,
 				&egui::Context::default(),
 			);
-			assert_eq!(*activity.borrow(), Some(first));
+			assert_eq!(*activity.borrow(), vec![first]);
 			let first = values[0].as_mut().unwrap();
 			first.1.details = Some("  Next beatmap  ".into());
 			first.1.state = Some(" ".into());
@@ -1931,7 +1966,7 @@ mod tests {
 				&report,
 				&egui::Context::default(),
 			);
-			let display = report.borrow().as_ref().unwrap().clone().unwrap();
+			let display = report.borrow().as_ref().unwrap()[0].clone();
 			assert!(display.valid());
 			assert_eq!(display.summary(), "Playing First game");
 			assert_eq!(display.details.as_deref(), Some("Next beatmap"));
@@ -1951,8 +1986,8 @@ mod tests {
 				&report,
 				&egui::Context::default(),
 			);
-			assert!(activity.borrow().is_none());
-			assert_eq!(*report.borrow(), Ok(None));
+			assert!(activity.borrow().is_empty());
+			assert_eq!(*report.borrow(), Ok(Vec::new()));
 		}
 	}
 
@@ -1966,8 +2001,8 @@ mod tests {
 			}
 		}
 		let (enabled, receiver) = watch::channel(false);
-		let (activity, mut changes) = watch::channel(None);
-		let (report, _) = watch::channel(Ok(None));
+		let (activity, mut changes) = watch::channel(Vec::new());
+		let (report, _) = watch::channel(Ok(Vec::new()));
 		let running = Arc::new(AtomicUsize::new(0));
 		let count = running.clone();
 		let worker = tokio::spawn(async move {
@@ -1979,11 +2014,11 @@ mod tests {
 				|| async {
 					count.fetch_add(1, Ordering::SeqCst);
 					let _running = Running(count.clone());
-					activity.send_replace(Some(
+					activity.send_replace(vec![
 						rpc::ActivityFields::default()
 							.into_activity(model::Id(7), "Synthetic game".into())
 							.unwrap(),
-					));
+					]);
 					std::future::pending().await
 				},
 			)
@@ -1996,7 +2031,7 @@ mod tests {
 			timeout(Duration::from_secs(2), async {
 				loop {
 					changes.changed().await.unwrap();
-					if changes.borrow_and_update().is_some() {
+					if !changes.borrow_and_update().is_empty() {
 						break;
 					}
 				}
@@ -2011,7 +2046,7 @@ mod tests {
 			timeout(Duration::from_secs(2), async {
 				loop {
 					changes.changed().await.unwrap();
-					if changes.borrow_and_update().is_none() {
+					if changes.borrow_and_update().is_empty() {
 						break;
 					}
 				}
@@ -2025,7 +2060,7 @@ mod tests {
 			.await
 			.unwrap()
 			.unwrap();
-		assert!(changes.borrow().is_none());
+		assert!(changes.borrow().is_empty());
 		assert_eq!(running.load(Ordering::SeqCst), 0);
 	}
 

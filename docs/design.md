@@ -30,7 +30,8 @@ settings menu (swatch row) and persist in the application-wide SQLite `theme_var
 to the light/dark appearance; unknown keys fall back to Serein. The keys written by earlier
 builds (`onyx`, `ash`, `midnight-blurple`, `crimson-moon`, `forest`, `sunset`) still resolve to
 their renamed presets, so a stored preference survives the rename. `--demo --demo-theme=<key>` and
-`--demo-light` open fixtures in a preset for screenshots.
+`--demo-light` open fixtures in a preset for screenshots; `--demo-accent=rrggbb` previews a custom
+primary colour.
 
 Message cards use a thin tint only on the conversation surface when chat is translucent.
 Search previews, profile code blocks, component modals and opaque component containers keep
@@ -71,6 +72,13 @@ binning on. Dark mode remaps coverage with `FontColorTransferFunction::Gamma(0.5
 mode leaves the transfer function off. Inter faces set `FontTweak.hinting` to `Some(false)`.
 The bundled faces remain upstream's hinted TrueType builds. See `assets/README.md`.
 
+Each ramp suits text that contrasts with its appearance: light on dark in dark mode, dark on
+light in light mode. While a theme's accent text falls on the far side of its accent, such as
+black on a light purple, `design::ink_family` lays out text on that fill in twin faces that
+carry the other ramp, so labels keep the designed weight instead of the ramp for the wrong
+polarity. The twins share their sources' bytes, lay out exactly like them and are published
+only while such a palette is active.
+
 ## Layout
 
 - 36px title strip (`base`): hidden native title bar on macOS with traffic lights inline, centred
@@ -82,12 +90,16 @@ The bundled faces remain upstream's hinted TrueType builds. See `assets/README.m
   and use native window decorations instead. Linux always omits the app strip and defaults to system
   decorations, with the Adwaita Wayland fallback on GNOME. General → Window can hide Linux decorations
   immediately for tiling window managers; the device preference also applies at startup.
-- 72px server rail (`base`): 48px home button and server icons (circle, rounded square when
+- 64px server rail (`base`): 40px home button and server icons (circle, rounded square when
   hovered/selected), white edge pill (8px unread, 20px hover, 40px selected), red mention badges.
+  The Show server list setting and the Toggle Server List shortcut hide it. The column keeps
+  its width and the lists take the rail's 64px, so the account card below keeps its width. A
+  28px home button sits beside the server name, and the lists' left corners are square.
 - The lists and conversation share one rounded surface beside the rail. Channel sidebar
   (240px default, resizable): 48px header with the server name, category eyebrows with chevrons,
   32px rows with `#`/speaker/forum/thread glyphs, `selected`/`hover` fills, unread edge pill,
   mention badge; DM rows are 44px with 32px avatars. Forum rows open their post archive.
+  Private channel settings group direct grants and inherited access above Advanced permissions.
   Account card at the bottom (`raised`, avatar with presence dot, name, status, settings gear).
 - Conversation header (48px): channel glyph or DM avatar, semibold name, then icon buttons
   (reload, threads/archive, pins, member list toggle), a 144px search field and DM call/voice
@@ -124,6 +136,8 @@ The bundled faces remain upstream's hinted TrueType builds. See `assets/README.m
   draft; Cancel/Escape preserves it. Conversation, account or edit-target changes close
   the dialog. The shortcut also works while editing a message; `@silent` remains literal
   in edits and is not suggested there.
+  Escape that nothing else claims (no overlay, popup, picker, edit, reply or other focused
+  field) marks the open channel read, clears the New Messages bar and returns to the present.
 - Member list (240px): ONLINE/OFFLINE eyebrows with counts; group DMs show a localized
   Members — N heading including the current account, updated with participant changes. 42px rows with
   presence dots, custom status and hover fill; opens a Members window on narrow layouts.
@@ -191,6 +205,12 @@ includes known ignored authors. It covers thread starters and removes the row fr
 measurement rather than leaving blank space. Unknown relationship state stays visible, retained
 messages are unchanged, and unread/read behavior is not rewritten. Both choices are device-local
 and survive restart; no new endpoint, account list, per-message ID store or server write exists.
+
+With the preference off, consecutive messages from known blocked (or ignored) authors fold into
+one Discord-style row: an eye-slash glyph in the avatar column, muted "N Blocked Messages" text,
+an em dash and a link-colored "Show messages" action that becomes "Hide messages" while the run
+is open above its messages. The bar keeps its place on screen when a run opens or closes, day and
+"New messages" dividers end a run, and opened runs reset when the channel changes.
 
 ## Verification notes
 

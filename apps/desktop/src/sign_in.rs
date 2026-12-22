@@ -16,6 +16,56 @@ const CARD_PADDING: f32 = 32.0;
 /// card's padding.
 const SIGN_IN_WIDE: f32 = 684.0 + CARD_PADDING * 2.0;
 
+/// The sign-in banner compares raw status values and diagnostics copy them verbatim.
+/// Translate only known local labels, after filtering and deduplication.
+fn sign_in_text(language: ui::i18n::Language, status: &str) -> String {
+	let key = match status {
+		"Reconnecting…" => "reconnecting",
+		"Connecting to Discord…" => "sign-in-status-connecting",
+		"Reconnecting to Discord…" => "sign-in-status-reconnecting",
+		"Waiting for Discord login" => "sign-in-status-waiting",
+		"The login window closed unexpectedly. Try again." => "sign-in-status-crashed",
+		"Login did not finish. Try again." => "sign-in-status-incomplete",
+		s if s == Failure::RateLimited.label() => "guild-tag-error-rate-limited",
+		s if s == Failure::Expired.label() => "sign-in-status-expired",
+		s if s == Failure::Challenged.label() => "sign-in-status-challenged",
+		s if s == Failure::Forbidden.label() => "sign-in-status-forbidden",
+		s if s == Failure::AccountRestricted.label() => "sign-in-status-restricted",
+		s if s == Failure::ServiceBlocked.label() => "sign-in-status-blocked",
+		s if s == Failure::Network.label() => "sign-in-status-network",
+		s if s == Failure::Ambiguous.label() => "sign-in-status-ambiguous",
+		s if s == Failure::Protocol.label() => "sign-in-status-protocol",
+		s if s == Failure::Capacity.label() => "sign-in-status-capacity",
+		s if s == Failure::InvalidCredential.label() => "sign-in-status-invalid",
+		"Removing saved login…" => "sign-in-status-removing",
+		"Could not reach the credential store. The saved login may remain." => {
+			"sign-in-status-store-unreachable"
+		}
+		"Reading the saved login for that account…" => "sign-in-status-reading",
+		"Could not read the saved login. Sign in again." => "sign-in-status-read-failed",
+		"Saved account removed from this device" => "sign-in-status-account-removed",
+		"No saved login for that account. Sign in again to refresh it." => "sign-in-status-missing",
+		"Could not save this account for switching. Sign in again to retry." => {
+			"sign-in-status-switch-failed"
+		}
+		"Login saved in the OS credential store" => "sign-in-status-stored",
+		"No OS keyring found. The login is saved in a private file in Serein's data folder." => {
+			"sign-in-status-file"
+		}
+		"Could not save the login. You will need to sign in again next time." => {
+			"sign-in-status-save-failed"
+		}
+		"Saved login removed" => "sign-in-status-removed",
+		"Could not remove the saved login from the OS credential store." => {
+			"sign-in-status-remove-failed"
+		}
+		"The saved login is no longer valid. Sign in again." => "sign-in-status-saved-invalid",
+		"The credential store did not respond. Sign in again." => "sign-in-status-store-timeout",
+		_ => return status.to_owned(),
+	};
+	language.text(key)
+}
+
 impl Desktop {
 	pub(super) fn connect(&mut self, secret: SessionSecret, save: bool, ctx: &egui::Context) {
 		if self.presence_load_pending {
@@ -64,11 +114,17 @@ impl Desktop {
 		self.messaging.channel_preferences_status = "";
 		self.presence_authoritative = false;
 		self.presence_saved = None;
-		let cached = self
-			.state
-			.user
-			.as_ref()
-			.and_then(|user| self.account_presences.get(&user.id).cloned());
+		// A restored login names its account in the token (unofficial layout), so its saved
+		// status and navigation can be used before READY confirms the account.
+		let known = self.state.user.as_ref().map(|user| user.id);
+		let hint = known
+			.is_none()
+			.then(|| secret.account_hint())
+			.flatten()
+			.filter(|_| !self.state.demo && !self.fixture_only);
+		let cached = known
+			.or(hint)
+			.and_then(|account| self.account_presences.get(&account).cloned());
 		if let Some(cached) = cached {
 			self.messaging.adopt_account_presence(cached);
 		} else {
@@ -87,11 +143,62 @@ impl Desktop {
 			self.runtime.handle(),
 			secret,
 			self.state.generation,
-			self.state.user.as_ref().map(|u| u.id),
+			known,
+			hint,
 			self.account_presences.clone(),
-			self.api_proxy.subscribe(),
 			ctx.clone(),
 		));
+		if let Some(account) = hint {
+			self.queue_cache_for(account, cache::Operation::LoadStartup);
+		}
+	}
+	/// Shows the account's last known navigation while the Gateway connects. Writable
+	/// account data (drafts, GIF favorites, saved login) still waits for the live READY.
+	pub(super) fn show_cached_startup(
+		&mut self,
+		startup: Box<client_core::startup_cache::CachedStartup>,
+	) {
+		if self.connection.is_none()
+			|| self.login.is_some()
+			|| self.state.demo
+			|| self.state.auth != AuthState::Authenticating
+			|| self.state.user.is_some()
+		{
+			return;
+		}
+		self.state.apply_cached_startup(*startup);
+		if self.state.cached_startup
+			&& !self.messaging.channel_preferences_loaded
+			&& !self.messaging.channel_preferences_load_pending
+		{
+			self.messaging.channel_preferences_reload = true;
+		}
+	}
+	/// Queues the account's current navigation for its next start, and the next periodic save.
+	pub(super) fn save_startup_snapshot(&mut self) {
+		self.startup_save_due = None;
+		if self.fixture_only || self.state.demo {
+			return;
+		}
+		let Some(snapshot) = self.state.startup_cache() else {
+			return;
+		};
+		let account = snapshot.account();
+		self.queue_cache_for(account, cache::Operation::SaveStartup(Box::new(snapshot)));
+		if self.state.gateway_connected {
+			self.startup_save_due =
+				Some(std::time::Instant::now() + std::time::Duration::from_secs(10 * 60));
+		}
+	}
+	/// READY named another account than the saved copy on screen: its channel preferences
+	/// must not be kept for, or saved over, the real account.
+	pub(super) fn forget_cached_account(&mut self) {
+		self.messaging.channel_preferences = model::ChannelPreferences::default();
+		self.messaging.channel_preferences_changed = false;
+		self.messaging.channel_preferences_loaded = false;
+		self.messaging.channel_preferences_load_pending = false;
+		self.messaging.channel_preferences_reload = false;
+		self.messaging.channel_preferences_save_pending = false;
 	}
 	fn logout(&mut self, ctx: &egui::Context) {
 		self.end_session(ctx, SessionEnd::Logout);
@@ -132,6 +239,11 @@ impl Desktop {
 		self.pending_save = None;
 		self.pending_account_save = None;
 		let old_account = self.state.user.as_ref().filter(|_| !was_demo).map(|u| u.id);
+		if !intent.forgets() {
+			// A switched-away account opens from where it was left when it returns.
+			self.save_startup_snapshot();
+		}
+		self.startup_save_due = None;
 		self.switching = None;
 		self.roster_pending = false;
 		self.state.logout();
@@ -152,7 +264,9 @@ impl Desktop {
 				.retain(|saved| Some(saved.id) != old_account);
 		}
 		if let Err(error) = extension_logout {
-			self.messaging.extensions.status = error;
+			self.messaging
+				.extensions
+				.notify(ui::design::Level::Error, error);
 			self.cache_error = true;
 			self.cache_status = "Extension account data removal could not be queued";
 		}
@@ -363,20 +477,16 @@ impl Desktop {
 		egui::CentralPanel::default()
 			.frame(egui::Frame::NONE.fill(ui::design::window_palette(ui).canvas))
 			.show(ui, |ui| {
-				ui::design::window_drag(ui, ui.max_rect());
+				if !self.messaging.uses_native_title_bar() {
+					ui::design::window_drag(ui, ui.max_rect());
+				}
+				let custom_windows_controls = ui::design::WINDOW_CONTROLS_WIDTH > 0.0
+					&& !self.messaging.uses_native_title_bar();
 				egui::Frame::NONE
 					.inner_margin(egui::Margin {
 						left: (16.0 + self.traffic_light_inset()) as i8,
-						right: if ui::design::WINDOW_CONTROLS_WIDTH > 0.0 {
-							0
-						} else {
-							16
-						},
-						top: if ui::design::WINDOW_CONTROLS_WIDTH > 0.0 {
-							0
-						} else {
-							16
-						},
+						right: if custom_windows_controls { 0 } else { 16 },
+						top: if custom_windows_controls { 0 } else { 16 },
 						bottom: 0,
 					})
 					.show(ui, |ui| {
@@ -392,7 +502,7 @@ impl Desktop {
 							ui.with_layout(
 								egui::Layout::right_to_left(egui::Align::Center),
 								|ui| {
-									if !self.messaging.hide_title_bar {
+									if !self.messaging.uses_native_title_bar() {
 										ui::design::window_controls(ui);
 									}
 								},
@@ -435,18 +545,15 @@ impl Desktop {
 						);
 					}
 					ui.add_space(24.0);
+					let label =
+						ui::i18n::translate("main-restoring-screen-use-a-different-account");
+					let width = ui::design::secondary_button_width(ui, &label, 220.0)
+						.min(ui.available_width());
 					ui.allocate_ui_with_layout(
-						egui::vec2(220.0, 0.0),
+						egui::vec2(width, 0.0),
 						egui::Layout::top_down(egui::Align::Center),
 						|ui| {
-							if ui::design::secondary_button(
-								ui,
-								&ui::i18n::translate(
-									"main-restoring-screen-use-a-different-account",
-								),
-							)
-							.clicked()
-							{
+							if ui::design::secondary_button(ui, &label).clicked() {
 								if let Some(store) = &mut self.store {
 									store.cancel_load();
 								}
@@ -465,7 +572,7 @@ impl Desktop {
 			});
 	}
 	pub(super) fn traffic_light_inset(&self) -> f32 {
-		if self.messaging.hide_title_bar {
+		if self.messaging.uses_native_title_bar() {
 			0.0
 		} else {
 			ui::design::TRAFFIC_LIGHT_INSET
@@ -482,7 +589,9 @@ impl Desktop {
 					.frame(egui::Frame::NONE)
 					.show(ui, |ui| {
 						// Drag first: later widgets win hit testing, so the header buttons stay clickable.
-						ui::design::window_drag(ui, ui.max_rect());
+						if !self.messaging.uses_native_title_bar() {
+							ui::design::window_drag(ui, ui.max_rect());
+						}
 						ui.horizontal_centered(|ui| {
 							ui.add_space(16.0 + self.traffic_light_inset());
 							app_mark(ui, 20.0);
@@ -499,7 +608,7 @@ impl Desktop {
 								egui::Layout::right_to_left(egui::Align::Center),
 								|ui| {
 									if (ui::design::WINDOW_CONTROLS_WIDTH > 0.0
-										&& !self.messaging.hide_title_bar)
+										&& !self.messaging.uses_native_title_bar())
 										|| self.messaging.uses_custom_title_bar()
 									{
 										ui::design::window_controls(ui);
@@ -555,8 +664,8 @@ impl Desktop {
 						ui.add_space(((ui.available_height() - form) * 0.42).max(16.0));
 						// The QR code sits beside the form when the window has room for both.
 						let wide = self.sign_in_shows_form()
-							&& self.native.wide() && ui.available_width()
-							>= SIGN_IN_WIDE + 32.0;
+							&& self.native.wide()
+							&& ui.available_width() >= SIGN_IN_WIDE + 32.0;
 						let width = if wide {
 							SIGN_IN_WIDE
 						} else if self.sign_in_shows_form() {
@@ -782,16 +891,16 @@ impl Desktop {
 			.is_some_and(|user| user.id == account);
 		let confirm = ui::dialog::Confirm::new(
 			"forget-account",
-			format!("Forget {label}?"),
+			ui::i18n::translate_args("sign-in-forget-title", &[("name", &label)]),
 			if signed_in {
-				"This is the account you are signed in with: you will be logged out, and its saved login, cached history and drafts on this device are removed."
+				"sign-in-forget-signed-in-message"
 			} else {
-				"Its saved login, cached history and drafts on this device are removed. The Discord account itself is untouched; you can sign in again any time."
+				"sign-in-forget-message"
 			},
 		)
 		.danger()
-		.confirm_label("Forget account")
-		.cancel_label("Keep");
+		.confirm_label("sign-in-forget-confirm")
+		.cancel_label("sign-in-forget-cancel");
 		match confirm.show(ctx) {
 			Some(ui::dialog::Choice::Confirmed) => {
 				self.confirming_forget = None;
@@ -876,6 +985,7 @@ impl Desktop {
 		}
 		// What the owner is waiting on or what went wrong comes first; a saved-login line follows
 		// unless it only repeats it.
+		let language = self.messaging.language;
 		let headline = (attention || connecting)
 			.then_some(self.state.status)
 			.filter(|status| *status != "Disconnected");
@@ -920,7 +1030,9 @@ impl Desktop {
 						if let Some(headline) = headline {
 							ui.add(
 								egui::Label::new(
-									egui::RichText::new(headline).size(13.0).color(color),
+									egui::RichText::new(sign_in_text(language, headline))
+										.size(13.0)
+										.color(color),
 								)
 								.wrap(),
 							);
@@ -936,7 +1048,9 @@ impl Desktop {
 							};
 							ui.add(
 								egui::Label::new(
-									egui::RichText::new(detail).size(size).color(tint),
+									egui::RichText::new(sign_in_text(language, detail))
+										.size(size)
+										.color(tint),
 								)
 								.wrap(),
 							);
@@ -945,9 +1059,11 @@ impl Desktop {
 						{
 							ui.add(
 								egui::Label::new(
-									egui::RichText::new(self.cache_status)
-										.size(12.0)
-										.color(p.muted),
+									egui::RichText::new(ui::i18n::translate_if_key(
+										self.cache_status,
+									))
+									.size(12.0)
+									.color(p.muted),
 								)
 								.wrap(),
 							);
@@ -1205,4 +1321,20 @@ fn app_mark(ui: &mut egui::Ui, size: f32) {
 		mark.shrink(size * 0.24),
 		p.accent_text,
 	);
+}
+
+#[test]
+fn sign_in_status_localizes_known_labels_and_preserves_diagnostics() {
+	use ui::i18n::Language;
+
+	let saved = credentials::loaded_status(&Err(platform::CredentialError::Invalid));
+	for raw in [Failure::Expired.label(), saved, "Connecting to Discord…"] {
+		assert_eq!(sign_in_text(Language::English, raw), raw);
+		let polish = sign_in_text(Language::Polish, raw);
+		assert_ne!(polish, raw);
+		assert!(!polish.is_empty() && !polish.contains("Unknown localization key"));
+	}
+	// A diagnostic stage can look like a real catalog key. It is still literal.
+	let stage = Failure::ProtocolAt("page-general").label();
+	assert_eq!(sign_in_text(Language::Polish, stage), stage);
 }

@@ -351,6 +351,9 @@ fn server_card(
 						id: guild,
 						name: title.to_owned(),
 						icon: preview.guild_icon.clone(),
+						premium_tier: None,
+						premium_subscription_count: None,
+						premium_progress_bar_enabled: None,
 					};
 					images.paint_guild(ui, &guild, icon, demo, 18);
 				}
@@ -730,7 +733,10 @@ fn action_button(ui: &mut egui::Ui, button: &Button) -> egui::Response {
 	}
 	let galley = painter.layout_no_wrap(
 		button.label.clone(),
-		egui::FontId::new(14.0, crate::design::medium_family(ui.ctx())),
+		egui::FontId::new(
+			14.0,
+			crate::design::ink_family(ui, crate::design::Weight::Medium, text, fill),
+		),
 		text,
 	);
 	let icon = if button.icon.is_some() {

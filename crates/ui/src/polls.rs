@@ -194,12 +194,13 @@ impl Cards {
 							*preview = false;
 						}
 					} else if !ended
-						&& !results && ui
-						.add_enabled_ui(enabled && !selected.is_empty(), |ui| {
-							design::button(ui, "polls-card-vote", design::ButtonKind::Primary)
-						})
-						.inner
-						.clicked()
+						&& !results
+						&& ui
+							.add_enabled_ui(enabled && !selected.is_empty(), |ui| {
+								design::button(ui, "polls-card-vote", design::ButtonKind::Primary)
+							})
+							.inner
+							.clicked()
 					{
 						action = Some(Action::Vote(selected.clone()));
 					}
@@ -501,11 +502,13 @@ impl Creator {
 		ctx: &egui::Context,
 		state: &mut State,
 		avatars: &mut Avatars,
+		hide_nitro_emojis: bool,
 	) -> Option<Action> {
 		let Self {
 			draft: slot,
 			picker,
 		} = self;
+		picker.hide_nitro_emojis = hide_nitro_emojis;
 		let draft = slot.as_mut()?;
 		if state.selected != Some(draft.channel) || state.polls.created != draft.created {
 			*slot = None;
@@ -679,7 +682,6 @@ fn answer_field(
 					let emoji = emoji_button(ui, answer.emoji.as_ref(), open, avatars, demo);
 					let text = ui.add(
 						egui::TextEdit::singleline(&mut answer.text)
-							.align(egui::Align2::LEFT_CENTER)
 							.hint_text(translate_args(
 								"polls-creator-answer-hint",
 								&[("number", &(index + 1).to_string())],

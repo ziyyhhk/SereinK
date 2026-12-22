@@ -149,7 +149,6 @@ impl MessagingUi {
 					let input = design::input(
 						ui,
 						egui::TextEdit::singleline(&mut self.friends.username)
-							.align(egui::Align2::LEFT_CENTER)
 							.hint_text(language.text("friends-enter-username"))
 							.char_limit(33),
 					);
@@ -453,7 +452,8 @@ impl MessagingUi {
 									)
 							});
 						if header_tab(ui, &title, count, self.friends.tab == tab, tab == Tab::Add)
-							.clicked() && self.friends.tab != tab
+							.clicked()
+							&& self.friends.tab != tab
 						{
 							self.friends.tab = tab;
 							self.friends.query.clear();
@@ -618,10 +618,8 @@ impl MessagingUi {
 									.then(|| {
 										state.channels.iter().find(|c| {
 											c.guild.is_none()
-												&& c.kind == 1 && c
-												.recipients
-												.iter()
-												.any(|u| u.id == user.id)
+												&& c.kind == 1
+												&& c.recipients.iter().any(|u| u.id == user.id)
 										})
 									})
 									.flatten();
@@ -920,7 +918,19 @@ fn header_tab(
 	accent: bool,
 ) -> egui::Response {
 	let colors = design::palette(ui);
-	let font = egui::FontId::new(14.0, design::medium_family(ui.ctx()));
+	let font = egui::FontId::new(
+		14.0,
+		if accent && !selected {
+			design::ink_family(
+				ui,
+				design::Weight::Medium,
+				colors.accent_text,
+				colors.accent,
+			)
+		} else {
+			design::medium_family(ui.ctx())
+		},
+	);
 	let galley = ui
 		.painter()
 		.layout_no_wrap(title.to_owned(), font, Color32::WHITE);
@@ -1001,7 +1011,6 @@ fn search(ui: &mut egui::Ui, query: &mut String, id: egui::Id, hint: &str) -> eg
 			ui.horizontal(|ui| {
 				let edit = ui.add(
 					egui::TextEdit::singleline(query)
-						.align(egui::Align2::LEFT_CENTER)
 						.id(id)
 						.hint_text(hint)
 						.char_limit(128)
@@ -1178,6 +1187,7 @@ mod tests {
 							name: "Synthetic game".into(),
 							details: None,
 							state: None,
+							large_text: None,
 							image: None,
 							small_image: None,
 							ends_at: None,

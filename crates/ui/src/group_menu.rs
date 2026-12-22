@@ -55,7 +55,19 @@ impl GroupMenu {
 		if channel.guild.is_some() || channel.kind != 3 {
 			return;
 		}
-		ui.set_width(224.0);
+		design::menu_scroll(ui, |ui| {
+			self.menu_inner(ui, state, channel, view);
+		});
+	}
+
+	fn menu_inner(
+		&mut self,
+		ui: &mut egui::Ui,
+		state: &State,
+		channel: &Channel,
+		view: ShortcutView<'_>,
+	) {
+		design::menu_ui(ui);
 		crate::extensions_ui::context_menu_items(
 			ui,
 			extensions::MenuTarget::Channel {
@@ -120,6 +132,20 @@ impl GroupMenu {
 				ui.close();
 			}
 		});
+		// Plugin entries are local, so they stay available while group actions are disabled.
+		crate::extensions_ui::context_menu_bottom(
+			ui,
+			&[extensions::MenuTarget::Channel {
+				channel_id: channel.id.to_string(),
+				guild_id: None,
+			}],
+		);
+		// Copying an ID is local, so it stays available while group actions are disabled.
+		ui.separator();
+		if row(ui, "channel-menu-context-copy-channel-id", colors.text).clicked() {
+			ui.ctx().copy_text(channel.id.to_string());
+			ui.close();
+		}
 		if !enabled {
 			ui.small(crate::i18n::translate(
 				"group-menu-menu-group-actions-unavailable-while-disconnected-or-busy",
@@ -150,6 +176,7 @@ impl GroupMenu {
 			&crate::i18n::translate("group-menu-dropdown-group-menu"),
 		);
 		egui::Popup::menu(&response)
+			.frame(design::menu_frame(ui))
 			.id(response.id.with((state.generation, channel.id)))
 			.show(|ui| self.menu(ui, state, channel, view));
 	}
@@ -172,7 +199,7 @@ impl GroupMenu {
 					|| image.resolution()[1] > 256
 					|| image.pixels().len() > 256 * 256
 				{
-					dialog.error = Some("Group icon exceeds the size limit");
+					dialog.error = Some("group-menu-error-icon-too-large");
 					return;
 				}
 				dialog.icon = Patch::Value(data);
@@ -332,7 +359,6 @@ impl GroupMenu {
 						let response = crate::dialog::input(
 							ui,
 							egui::TextEdit::singleline(&mut dialog.name)
-								.align(egui::Align2::LEFT_CENTER)
 								.char_limit(100)
 								.hint_text(crate::i18n::translate("group-menu-show-group-name"))
 								.id(egui::Id::unique(("group-name", self.revision))),
@@ -431,19 +457,25 @@ impl MessagingUi {
 }
 fn row(ui: &mut egui::Ui, label: &str, color: egui::Color32) -> egui::Response {
 	let label = crate::i18n::translate_if_key(label);
-	ui.add_sized(
-		[ui.available_width(), 40.0],
-		egui::Button::new(())
-			.left_text(design::medium(ui, label, 14.0).color(color))
-			.frame_when_inactive(false)
-			.corner_radius(4),
-	)
+	let atoms = design::menu_two_line(ui, &label, None, color);
+	let name = design::menu_button_name(&label, None);
+	let response = ui.add_sized(
+		[ui.available_width(), design::MENU_ROW_HEIGHT],
+		design::menu_finish(ui, egui::Button::new(()).left_text(atoms)),
+	);
+	let enabled = ui.is_enabled();
+	response
+		.widget_info(move || egui::WidgetInfo::labeled(egui::Role::Button, enabled, name.clone()));
+	response
 }
 
 #[cfg(test)]
 mod tests {
 	use super::*;
 	use egui::{Event, Pos2, Rect};
+	thread_local! {
+		static COPIED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+	}
 	fn fixture() -> (State, Id) {
 		let mut state = test_support::demo_state();
 		let channel = state.channels.iter_mut().find(|c| c.kind == 1).unwrap();
@@ -517,6 +549,11 @@ mod tests {
 		for shape in &output.shapes {
 			labels(&shape.shape, &mut text);
 		}
+		for command in &output.platform_output.commands {
+			if let egui::OutputCommand::CopyText(value) = command {
+				COPIED.with_borrow_mut(|copied| copied.push(value.clone()));
+			}
+		}
 		output.drop_without_applying_deltas();
 		text
 	}
@@ -564,7 +601,12 @@ mod tests {
 	#[test]
 	fn group_menu_edit_mute_leave_and_stale_picker() {
 		for (light, width) in [(false, 640.0), (true, 320.0)] {
-			for action in ["Edit Group", "Mute Conversation", "Leave Group"] {
+			for action in [
+				"Edit Group",
+				"Mute Conversation",
+				"Leave Group",
+				"Copy Channel ID",
+			] {
 				let ctx = egui::Context::default();
 				design::apply(&ctx);
 				ctx.set_visuals(if light {
@@ -604,7 +646,12 @@ mod tests {
 					vec![],
 					&mut commands,
 				);
-				for expected in ["Edit Group", "Mute Conversation", "Leave Group"] {
+				for expected in [
+					"Edit Group",
+					"Mute Conversation",
+					"Leave Group",
+					"Copy Channel ID",
+				] {
 					assert!(text.iter().any(|(s, _)| s == expected));
 				}
 				assert!(
@@ -613,6 +660,7 @@ mod tests {
 						.any(|(s, _)| matches!(s.as_str(), "Profile" | "Close DM" | "Block"))
 				);
 				assert!(commands.is_empty());
+				COPIED.with_borrow_mut(Vec::clear);
 				let position = text.iter().find(|(s, _)| s == action).unwrap().1.center();
 				for pressed in [true, false] {
 					frame(
@@ -637,6 +685,14 @@ mod tests {
 				if action == "Mute Conversation" {
 					assert_eq!(commands.len(), 1);
 					assert_eq!(state.dm_muted(channel), Some(true));
+					continue;
+				}
+				if action == "Copy Channel ID" {
+					assert!(commands.is_empty());
+					assert_eq!(
+						COPIED.with_borrow_mut(std::mem::take),
+						[channel.to_string()]
+					);
 					continue;
 				}
 				assert!(

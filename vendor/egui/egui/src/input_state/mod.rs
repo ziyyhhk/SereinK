@@ -2,7 +2,7 @@ mod touch_state;
 mod wheel_state;
 
 use crate::{
-    MouseWheelSource, SafeAreaInsets,
+    Id, MouseWheelSource, SafeAreaInsets,
     emath::{NumExt as _, Pos2, Rect, Vec2, vec2},
     util::History,
 };
@@ -96,6 +96,10 @@ pub struct InputOptions {
 
     /// When should we surrender focus from the focused widget?
     pub surrender_focus_on: SurrenderFocusOn,
+
+    /// On Mac, treat Control-click as a secondary (right) click,
+    /// like native Mac apps do. On by default.
+    pub ctrl_click_is_secondary_on_mac: bool,
 }
 
 impl Default for InputOptions {
@@ -118,6 +122,7 @@ impl Default for InputOptions {
             horizontal_scroll_modifier: Modifiers::SHIFT,
             vertical_scroll_modifier: Modifiers::ALT,
             surrender_focus_on: SurrenderFocusOn::default(),
+            ctrl_click_is_secondary_on_mac: true,
         }
     }
 }
@@ -135,10 +140,10 @@ impl InputOptions {
             horizontal_scroll_modifier,
             vertical_scroll_modifier,
             surrender_focus_on,
+            ctrl_click_is_secondary_on_mac,
         } = self;
         crate::Grid::new("InputOptions")
             .num_columns(2)
-            .striped(true)
             .show(ui, |ui| {
                 ui.label("Line scroll speed");
                 ui.add(crate::DragValue::new(line_scroll_speed).range(0.0..=f32::INFINITY))
@@ -199,6 +204,10 @@ impl InputOptions {
                 surrender_focus_on.ui(ui);
                 ui.end_row();
 
+                ui.label("ctrl_click_is_secondary_on_mac");
+                ui.checkbox(ctrl_click_is_secondary_on_mac, "")
+                    .on_hover_text("On Mac, treat Control-click as a secondary (right) click");
+                ui.end_row();
             });
     }
 }
@@ -240,6 +249,11 @@ pub struct InputState {
     /// [`crate::ScrollArea`] will both read and write to this field, so that
     /// at the end of the frame this will be zero if a scroll-area consumed the delta.
     pub smooth_scroll_delta: Vec2,
+
+    /// A scroll for the [`crate::ScrollArea`] under a fixed point rather than under the pointer,
+    /// such as middle-click autoscroll. Starts each pass empty; set it before the areas run.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub scroll_anchor: Option<ScrollAnchor>,
 
     /// Zoom scale factor this frame (e.g. from ctrl-scroll or pinch gesture).
     ///
@@ -341,6 +355,7 @@ impl Default for InputState {
 
             wheel: Default::default(),
             smooth_scroll_delta: Vec2::ZERO,
+            scroll_anchor: None,
             zoom_factor_delta: 1.0,
             rotation_radians: 0.0,
 
@@ -476,6 +491,7 @@ impl InputState {
 
             wheel: self.wheel,
             smooth_scroll_delta,
+            scroll_anchor: None,
             zoom_factor_delta,
             rotation_radians,
 
@@ -1065,6 +1081,10 @@ pub struct PointerState {
     /// `None` if no mouse button is down.
     press_start_time: Option<f64>,
 
+    /// Which modifiers were held when the current press started?
+    /// `None` if no mouse button is down.
+    press_modifiers: Option<Modifiers>,
+
     /// Set to `true` if the pointer has moved too much (since being pressed)
     /// for it to be registered as a click.
     pub(crate) has_moved_too_much_for_a_click: bool,
@@ -1105,11 +1125,6 @@ pub struct PointerState {
     ///
     /// This gets copied from `egui::Options` at the start of each frame for convenience.
     options: InputOptions,
-
-    /// Was the current primary press a Control-click, which on Mac is a secondary click?
-    /// Remembered so its release is secondary too, even if Control is let go first.
-    #[cfg_attr(feature = "serde", serde(skip))]
-    primary_is_ctrl_click: bool,
 }
 
 impl Default for PointerState {
@@ -1135,32 +1150,33 @@ impl Default for PointerState {
             last_move_time: f64::NEG_INFINITY,
             pointer_events: vec![],
             options: Default::default(),
-            primary_is_ctrl_click: false,
+            press_modifiers: None,
         }
     }
 }
 
 impl PointerState {
-
     /// On Mac, Control-click is the standard secondary click (e.g. with a one-button mouse),
     /// so this turns primary presses made with Control held, and their releases, into secondary ones.
-    pub(crate) fn ctrl_click_to_secondary(&mut self, events: &mut [Event]) {
+    pub(crate) fn ctrl_click_to_secondary(&self, events: &mut [Event]) {
+        // Start from a press still held from an earlier pass, if any.
+        let mut press_modifiers = self.press_modifiers;
         for event in events {
             if let Event::PointerButton {
-                button: button @ PointerButton::Primary,
+                button,
                 pressed,
                 modifiers,
                 ..
             } = event
             {
                 if *pressed {
-                    self.primary_is_ctrl_click = modifiers.ctrl;
+                    press_modifiers = Some(*modifiers);
                 }
-                if self.primary_is_ctrl_click {
+                if *button == PointerButton::Primary && press_modifiers.is_some_and(|m| m.ctrl) {
                     *button = PointerButton::Secondary;
                 }
                 if !*pressed {
-                    self.primary_is_ctrl_click = false;
+                    press_modifiers = None;
                 }
             }
         }
@@ -1221,6 +1237,7 @@ impl PointerState {
                     if pressed {
                         self.press_origin = Some(pos);
                         self.press_start_time = Some(time);
+                        self.press_modifiers = Some(modifiers);
                         self.has_moved_too_much_for_a_click = false;
 
                         // Would a click ending this press be a double- or triple-click?
@@ -1255,6 +1272,7 @@ impl PointerState {
 
                         self.press_origin = None;
                         self.press_start_time = None;
+                        self.press_modifiers = None;
                     }
 
                     self.down[button as usize] = pressed; // must be done after the above call to `could_any_button_be_click`
@@ -1361,6 +1379,13 @@ impl PointerState {
     #[inline(always)]
     pub fn press_start_time(&self) -> Option<f64> {
         self.press_start_time
+    }
+
+    /// Which modifiers were held when the current press started?
+    /// `None` if no mouse button is down.
+    #[inline(always)]
+    pub fn press_modifiers(&self) -> Option<Modifiers> {
+        self.press_modifiers
     }
 
     /// Latest reported pointer position.
@@ -1666,6 +1691,36 @@ impl PointerState {
     }
 }
 
+/// See [`InputState::scroll_anchor`].
+///
+/// With no `target`, the innermost enabled [`crate::ScrollArea`] that can scroll vertically and
+/// shows `pos` takes the anchor: it sets `claimed` and `target` to its id and moves its content
+/// by `delta`, so enclosing areas and areas under the pointer do not. Otherwise the closest such
+/// area on the same layer within [`ScrollAnchor::NEAREST`] points is reported in `nearest`, for
+/// a press in a margin beside a list. With a `target`, only that area takes it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ScrollAnchor {
+    /// Where the scroll applies, in points.
+    pub pos: Pos2,
+
+    /// How far to move the content, with the sign of [`InputState::smooth_scroll_delta`].
+    pub delta: Vec2,
+
+    /// The scroll area to move, by id. Set by the area that claims the anchor.
+    pub target: Option<Id>,
+
+    /// A scroll area took this anchor.
+    pub claimed: bool,
+
+    /// The closest scroll area near `pos` when none shows it, and its distance.
+    pub nearest: Option<(Id, f32)>,
+}
+
+impl ScrollAnchor {
+    /// How far from `pos` a scroll area may be to be reported in `nearest`.
+    pub const NEAREST: f32 = 64.0;
+}
+
 impl InputState {
     pub fn ui(&self, ui: &mut crate::Ui) {
         let Self {
@@ -1674,6 +1729,7 @@ impl InputState {
             touch_states,
             wheel,
             smooth_scroll_delta,
+            scroll_anchor: _,
             rotation_radians,
             zoom_factor_delta,
             viewport_rect,
@@ -1768,7 +1824,7 @@ impl PointerState {
             pointer_events,
             last_move_time,
             options: _,
-            primary_is_ctrl_click,
+            press_modifiers,
         } = self;
 
         ui.label(format!("latest_pos: {latest_pos:?}"));
@@ -1795,6 +1851,6 @@ impl PointerState {
         ui.label(format!("last_last_click_time: {last_last_click_time:#?}"));
         ui.label(format!("last_move_time: {last_move_time:#?}"));
         ui.label(format!("pointer_events: {pointer_events:?}"));
-        ui.label(format!("primary_is_ctrl_click: {primary_is_ctrl_click}"));
+        ui.label(format!("press_modifiers: {press_modifiers:?}"));
     }
 }

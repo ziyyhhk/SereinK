@@ -20,6 +20,30 @@ pub const MAX_TAG_BADGE: u8 = 30;
 pub const MAX_INCIDENT_STAMP: usize = 64;
 /// Community servers must keep a verification level of at least low and scan every member.
 pub const COMMUNITY: &str = "COMMUNITY";
+/// Members page in the channel list, for servers that are not Community servers.
+pub const MEMBER_LIST: &str = crate::server_admin::MEMBER_CHANNEL_FEATURE;
+pub const PRUNE_REQUIRES_ADMIN: &str = "PRUNE_REQUIRES_ADMIN";
+/// Activity alerts are opt-in on ordinary servers and opt-out on Community servers.
+pub const RAID_ALERTS: &str = "NON_COMMUNITY_RAID_ALERTS";
+pub const RAID_ALERTS_OFF: &str = "RAID_ALERTS_DISABLED";
+/// Features the settings pages may turn on and off; every other one is left alone.
+pub const TOGGLES: [&str; 5] = [
+	COMMUNITY,
+	MEMBER_LIST,
+	PRUNE_REQUIRES_ADMIN,
+	RAID_ALERTS,
+	RAID_ALERTS_OFF,
+];
+/// Sent instead of a channel to have the service create the rules or updates channel.
+pub const CREATE_CHANNEL: Id = Id(1);
+/// `owner_configured_content_level` of an age-restricted server.
+pub const AGE_RESTRICTED: u8 = 3;
+/// Guild profile visibility: anyone, or members and invited people only.
+pub const PROFILE_PUBLIC: u8 = 1;
+pub const PROFILE_PRIVATE: u8 = 2;
+/// Largest encoded banner or invite background, before base64.
+pub const MAX_ART_BYTES: usize = 1024 * 1024;
+pub const MAX_ART_DATA_URI: usize = 24 + 4 * MAX_ART_BYTES.div_ceil(3);
 /// Highest documented guild verification level ("very high": verified phone).
 pub const MAX_VERIFICATION_LEVEL: u8 = 4;
 /// Highest documented explicit content filter level ("all members").
@@ -172,10 +196,6 @@ pub struct Settings {
 	pub public_updates_channel_id: Option<Id>,
 	pub preferred_locale: String,
 	pub nsfw_level: u8,
-	/// Server tag assigned by Discord; absent when this server has none or the profile
-	/// endpoint does not expose it.
-	pub tag: Option<String>,
-	pub tag_badge: Option<u8>,
 	pub tag_badge_color_primary: Option<String>,
 	pub tag_badge_color_secondary: Option<String>,
 	pub onboarding: Option<Onboarding>,
@@ -190,6 +210,21 @@ pub struct Settings {
 	pub dms_disabled_until: Option<String>,
 	pub raid_detected_at: Option<String>,
 	pub dm_spam_detected_at: Option<String>,
+	pub moderator_mfa: bool,
+	pub boost_tier: u8,
+	pub boosts: u32,
+	pub progress_bar: bool,
+	pub banner: Option<String>,
+	pub splash: Option<String>,
+	pub content_level: u8,
+	pub updates_channel_id: Option<Id>,
+	pub safety_channel_id: Option<Id>,
+	pub locale: String,
+	pub visibility: Option<u8>,
+	pub tag: String,
+	pub tag_badge: u8,
+	pub tag_primary: Option<u32>,
+	pub tag_secondary: Option<u32>,
 }
 impl Default for Settings {
 	fn default() -> Self {
@@ -219,8 +254,6 @@ impl Default for Settings {
 			public_updates_channel_id: None,
 			preferred_locale: "en-US".into(),
 			nsfw_level: 0,
-			tag: None,
-			tag_badge: None,
 			tag_badge_color_primary: None,
 			tag_badge_color_secondary: None,
 			onboarding: None,
@@ -231,6 +264,21 @@ impl Default for Settings {
 			dms_disabled_until: None,
 			raid_detected_at: None,
 			dm_spam_detected_at: None,
+			moderator_mfa: false,
+			boost_tier: 0,
+			boosts: 0,
+			progress_bar: false,
+			banner: None,
+			splash: None,
+			content_level: 0,
+			updates_channel_id: None,
+			safety_channel_id: None,
+			locale: "en-US".into(),
+			visibility: None,
+			tag: String::new(),
+			tag_badge: 0,
+			tag_primary: None,
+			tag_secondary: None,
 		}
 	}
 }
@@ -244,7 +292,7 @@ impl Settings {
 			+ self.features.iter().map(String::capacity).sum::<usize>()
 			+ self.vanity_url_code.as_ref().map_or(0, String::capacity)
 			+ self.preferred_locale.capacity()
-			+ self.tag.as_ref().map_or(0, String::capacity)
+			+ self.tag.capacity()
 			+ self
 				.tag_badge_color_primary
 				.as_ref()
@@ -271,9 +319,51 @@ impl Settings {
 				.map(|slot| slot.cooldown_ends_at.as_ref().map_or(0, String::capacity))
 				.sum::<usize>()
 			+ self.boost_subscriptions.capacity() * size_of::<(Id, Id)>()
+			+ [&self.banner, &self.splash]
+				.into_iter()
+				.flatten()
+				.map(String::capacity)
+				.sum::<usize>()
+			+ self.locale.capacity()
+	}
+	pub fn has(&self, feature: &str) -> bool {
+		self.features.iter().any(|value| value == feature)
+	}
+	pub fn set(&mut self, feature: &str, enabled: bool) {
+		if self.has(feature) != enabled {
+			if enabled {
+				self.features.push(feature.into());
+			} else {
+				self.features.retain(|value| value != feature);
+			}
+		}
+	}
+	/// Alerts for unusual join and DM activity; which feature says so depends on Community.
+	pub fn activity_alerts(&self) -> bool {
+		if self.community() {
+			!self.has(RAID_ALERTS_OFF)
+		} else {
+			self.has(RAID_ALERTS)
+		}
+	}
+	pub fn set_activity_alerts(&mut self, enabled: bool) {
+		if self.community() {
+			self.set(RAID_ALERTS_OFF, !enabled);
+		} else {
+			self.set(RAID_ALERTS, enabled);
+		}
+	}
+	/// Turns the draft into a Community server with the service's minimum moderation settings.
+	pub fn enable_community(&mut self) {
+		self.set(COMMUNITY, true);
+		self.verification_level = self.verification_level.max(1);
+		self.explicit_content_filter = MAX_CONTENT_FILTER;
+		self.default_message_notifications = 1;
+		self.rules_channel_id.get_or_insert(CREATE_CHANNEL);
+		self.updates_channel_id.get_or_insert(CREATE_CHANNEL);
 	}
 	pub fn community(&self) -> bool {
-		self.features.iter().any(|feature| feature == COMMUNITY)
+		self.has(COMMUNITY)
 	}
 	pub fn valid(&self) -> bool {
 		self.guild.0 != 0
@@ -301,11 +391,7 @@ impl Settings {
 			&& self.public_updates_channel_id.is_none_or(|id| id.0 != 0)
 			&& valid_locale(&self.preferred_locale)
 			&& self.nsfw_level <= 3
-			&& self
-				.tag
-				.as_ref()
-				.is_none_or(|tag| !tag.is_empty() && text(tag, 32, false))
-			&& self.tag_badge.is_none_or(|badge| badge <= MAX_TAG_BADGE)
+			&& self.tag_badge <= MAX_TAG_BADGE
 			&& self
 				.tag_badge_color_primary
 				.as_ref()
@@ -347,6 +433,18 @@ impl Settings {
 			&& self.onboarding.as_ref().is_none_or(Onboarding::valid)
 			&& self.system_channel_id.is_none_or(|id| id.0 != 0)
 			&& self.afk_channel_id.is_none_or(|id| id.0 != 0)
+			&& [&self.banner, &self.splash]
+				.into_iter()
+				.flatten()
+				.all(|hash| crate::valid_avatar_hash(hash))
+			&& self.boost_tier <= 3
+			&& self.content_level <= AGE_RESTRICTED
+			&& valid_locale(&self.locale)
+			&& text(&self.tag, 4, false)
+			&& [self.tag_primary, self.tag_secondary]
+				.into_iter()
+				.flatten()
+				.all(|color| color <= 0xff_ffff)
 			&& self.features.len() <= 256
 			&& self.features.iter().all(|feature| {
 				!feature.is_empty()
@@ -390,24 +488,32 @@ pub struct Edit {
 	pub dms_disabled_until: Option<Option<String>>,
 	/// Claimed vanity code (non-empty); sent to the dedicated vanity route.
 	pub vanity_url_code: Option<String>,
-	pub tag: Option<Option<String>>,
-	pub tag_badge: Option<u8>,
 	pub tag_badge_color_primary: Option<Option<String>>,
 	pub tag_badge_color_secondary: Option<Option<String>>,
 	/// Subscription slots to apply to this server as boosts.
 	pub apply_boost_slots: Vec<Id>,
 	/// Boost subscriptions to remove from this server.
 	pub remove_boosts: Vec<Id>,
+	/// Changed [`TOGGLES`], applied to a fresh feature list when saving.
+	pub features: Vec<(&'static str, bool)>,
+	pub progress_bar: Option<bool>,
+	pub banner: Patch<String>,
+	pub splash: Patch<String>,
+	pub content_level: Option<u8>,
+	pub updates_channel_id: Patch<Id>,
+	pub safety_channel_id: Patch<Id>,
+	pub locale: Option<String>,
+	pub visibility: Option<u8>,
+	pub tag: Option<String>,
+	pub tag_badge: Option<u8>,
+	pub tag_primary: Option<u32>,
+	pub tag_secondary: Option<u32>,
 }
 impl Edit {
 	pub fn between(before: &Settings, after: &Settings) -> Self {
 		Self {
 			name: (before.name != after.name).then(|| after.name.clone()),
-			icon: if before.icon.is_some() && after.icon.is_none() {
-				Patch::Null
-			} else {
-				Patch::Absent
-			},
+			icon: removed(&before.icon, &after.icon),
 			banner_color: (before.banner_color != after.banner_color)
 				.then_some(after.banner_color)
 				.flatten(),
@@ -463,10 +569,6 @@ impl Edit {
 			vanity_url_code: (before.vanity_url_code != after.vanity_url_code)
 				.then(|| after.vanity_url_code.clone())
 				.flatten(),
-			tag: (before.tag != after.tag).then(|| after.tag.clone()),
-			tag_badge: (before.tag_badge != after.tag_badge)
-				.then_some(after.tag_badge)
-				.flatten(),
 			tag_badge_color_primary: (before.tag_badge_color_primary
 				!= after.tag_badge_color_primary)
 				.then(|| after.tag_badge_color_primary.clone()),
@@ -475,6 +577,30 @@ impl Edit {
 				.then(|| after.tag_badge_color_secondary.clone()),
 			apply_boost_slots: vec![],
 			remove_boosts: vec![],
+			features: TOGGLES
+				.into_iter()
+				.filter(|feature| before.has(feature) != after.has(feature))
+				.map(|feature| (feature, after.has(feature)))
+				.collect(),
+			progress_bar: (before.progress_bar != after.progress_bar).then_some(after.progress_bar),
+			banner: removed(&before.banner, &after.banner),
+			splash: removed(&before.splash, &after.splash),
+			content_level: (before.content_level != after.content_level)
+				.then_some(after.content_level),
+			updates_channel_id: changed_id(before.updates_channel_id, after.updates_channel_id),
+			safety_channel_id: changed_id(before.safety_channel_id, after.safety_channel_id),
+			locale: (before.locale != after.locale).then(|| after.locale.clone()),
+			visibility: (before.visibility != after.visibility)
+				.then_some(after.visibility)
+				.flatten(),
+			tag: (before.tag != after.tag).then(|| after.tag.clone()),
+			tag_badge: (before.tag_badge != after.tag_badge).then_some(after.tag_badge),
+			tag_primary: (before.tag_primary != after.tag_primary)
+				.then_some(after.tag_primary)
+				.flatten(),
+			tag_secondary: (before.tag_secondary != after.tag_secondary)
+				.then_some(after.tag_secondary)
+				.flatten(),
 		}
 	}
 	pub fn is_empty(&self) -> bool {
@@ -491,9 +617,10 @@ impl Edit {
 			&& self.banner_color.is_none_or(|value| value <= 0xff_ffff)
 			&& self.traits.as_ref().is_none_or(|values| {
 				values.len() <= 5 && trait_bytes(values) <= 4096 && values.iter().all(Trait::valid)
-			}) && self
-			.default_message_notifications
-			.is_none_or(|value| value <= 1)
+			})
+			&& self
+				.default_message_notifications
+				.is_none_or(|value| value <= 1)
 			&& self.afk_timeout.is_none_or(valid_timeout)
 			&& self
 				.verification_level
@@ -501,7 +628,6 @@ impl Edit {
 			&& self
 				.explicit_content_filter
 				.is_none_or(|value| value <= MAX_CONTENT_FILTER)
-			&& !matches!(self.rules_channel_id, Patch::Value(Id(0)))
 			&& !matches!(self.public_updates_channel_id, Patch::Value(Id(0)))
 			&& self
 				.preferred_locale
@@ -521,10 +647,7 @@ impl Edit {
 				!code.is_empty()
 					&& code.len() <= 32
 					&& code.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-			}) && self.tag.as_ref().is_none_or(|tag| {
-			tag.as_ref()
-				.is_none_or(|value| !value.is_empty() && text(value, 4, false))
-		}) && self.tag_badge.is_none_or(|badge| badge <= MAX_TAG_BADGE)
+			})
 			&& self
 				.tag_badge_color_primary
 				.as_ref()
@@ -537,6 +660,37 @@ impl Edit {
 			&& self.apply_boost_slots.iter().all(|id| id.0 != 0)
 			&& self.remove_boosts.len() <= 64
 			&& self.remove_boosts.iter().all(|id| id.0 != 0)
+			&& self.features.len() <= TOGGLES.len()
+			&& self
+				.features
+				.iter()
+				.all(|(feature, _)| TOGGLES.contains(feature))
+			&& self
+				.content_level
+				.is_none_or(|value| value <= AGE_RESTRICTED)
+			&& self.locale.as_ref().is_none_or(|value| valid_locale(value))
+			&& self
+				.visibility
+				.is_none_or(|value| matches!(value, PROFILE_PUBLIC | PROFILE_PRIVATE))
+			&& self.tag.as_ref().is_none_or(|value| valid_tag(value))
+			&& self.tag_badge.is_none_or(|value| value <= MAX_TAG_BADGE)
+			&& [self.tag_primary, self.tag_secondary]
+				.into_iter()
+				.flatten()
+				.all(|value| value <= 0xff_ffff)
+			&& [&self.banner, &self.splash]
+				.into_iter()
+				.all(|art| match art {
+					Patch::Value(uri) => valid_art(uri),
+					_ => true,
+				})
+			&& [
+				&self.rules_channel_id,
+				&self.updates_channel_id,
+				&self.safety_channel_id,
+			]
+			.into_iter()
+			.all(|id| !matches!(id, Patch::Value(Id(0))))
 			&& !matches!(self.system_channel_id, Patch::Value(Id(0)))
 			&& !matches!(self.afk_channel_id, Patch::Value(Id(0)))
 			&& match &self.icon {
@@ -639,11 +793,40 @@ impl Edit {
 		if let Some(value) = &self.vanity_url_code {
 			settings.vanity_url_code = Some(value.clone());
 		}
+		for &(feature, enabled) in &self.features {
+			settings.set(feature, enabled);
+		}
+		if let Some(value) = self.progress_bar {
+			settings.progress_bar = value;
+		}
+		if matches!(self.banner, Patch::Null) {
+			settings.banner = None;
+		}
+		if matches!(self.splash, Patch::Null) {
+			settings.splash = None;
+		}
+		if let Some(value) = self.content_level {
+			settings.content_level = value;
+		}
+		apply_id(&self.updates_channel_id, &mut settings.updates_channel_id);
+		apply_id(&self.safety_channel_id, &mut settings.safety_channel_id);
+		if let Some(value) = &self.locale {
+			settings.locale.clone_from(value);
+		}
+		if let Some(value) = self.visibility {
+			settings.visibility = Some(value);
+		}
 		if let Some(value) = &self.tag {
 			settings.tag.clone_from(value);
 		}
 		if let Some(value) = self.tag_badge {
-			settings.tag_badge = Some(value);
+			settings.tag_badge = value;
+		}
+		if let Some(value) = self.tag_primary {
+			settings.tag_primary = Some(value);
+		}
+		if let Some(value) = self.tag_secondary {
+			settings.tag_secondary = Some(value);
 		}
 		if let Some(value) = &self.tag_badge_color_primary {
 			settings.tag_badge_color_primary.clone_from(value);
@@ -654,11 +837,16 @@ impl Edit {
 	}
 	/// Community servers reject a verification level of none and partial content scanning.
 	pub fn keeps_community_requirements(&self, latest: &Settings) -> bool {
-		!latest.community()
-			|| self.verification_level.is_none_or(|value| value >= 1)
-				&& self
-					.explicit_content_filter
-					.is_none_or(|value| value == MAX_CONTENT_FILTER)
+		let mut result = latest.clone();
+		self.apply(&mut result);
+		// An edit that leaves both levels alone stays allowed whatever the service holds.
+		let touched = self.verification_level.is_some()
+			|| self.explicit_content_filter.is_some()
+			|| self.features.contains(&(COMMUNITY, true));
+		!result.community()
+			|| !touched
+			|| result.verification_level >= 1
+				&& result.explicit_content_filter == MAX_CONTENT_FILTER
 	}
 }
 /// Desired feature state when `after` differs from `before` on this one feature.
@@ -688,6 +876,31 @@ fn valid_hex_color(value: &str) -> bool {
 	(digits.len() == 6 || digits.len() == 3)
 		&& digits.bytes().all(|b| b.is_ascii_hexdigit())
 		&& text(value, 7, false)
+}
+fn removed(before: &Option<String>, after: &Option<String>) -> Patch<String> {
+	if before.is_some() && after.is_none() {
+		Patch::Null
+	} else {
+		Patch::Absent
+	}
+}
+/// A server tag is two to four letters or digits.
+pub fn valid_tag(value: &str) -> bool {
+	(2..=4).contains(&value.chars().count())
+		&& text(value, 4, false)
+		&& value.chars().all(char::is_alphanumeric)
+}
+fn valid_art(uri: &str) -> bool {
+	uri.len() <= MAX_ART_DATA_URI
+		&& ["data:image/png;base64,", "data:image/jpeg;base64,"]
+			.into_iter()
+			.find_map(|prefix| uri.strip_prefix(prefix))
+			.is_some_and(|data| {
+				!data.is_empty()
+					&& data
+						.bytes()
+						.all(|b| b.is_ascii_alphanumeric() || b"+/=".contains(&b))
+			})
 }
 fn changed_id(before: Option<Id>, after: Option<Id>) -> Patch<Id> {
 	if before == after {

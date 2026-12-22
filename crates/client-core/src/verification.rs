@@ -191,6 +191,7 @@ mod tests {
 		crate::State {
 			channels: vec![model::Channel {
 				user_limit: None,
+				bitrate: None,
 				slowmode: 0,
 				id: model::Id(1),
 				guild: None,
@@ -204,6 +205,7 @@ mod tests {
 				member_list_id: None,
 				tags: None,
 				message_count: None,
+				owner: None,
 			}],
 			selected: Some(model::Id(1)),
 			auth: AuthState::Authenticated,

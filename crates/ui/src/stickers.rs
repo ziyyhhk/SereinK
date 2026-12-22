@@ -18,33 +18,46 @@ pub(crate) struct Browser {
 
 struct Section<'a> {
 	id: Group,
-	name: &'a str,
+	name: std::borrow::Cow<'a, str>,
 	stickers: &'a [Sticker],
 }
 
-fn sections(state: &State) -> Vec<Section<'_>> {
+/// Sections in display order: recents, then the current server's stickers, then the
+/// other servers in `state.guilds` order, then standard packs.
+fn sections(state: &State, current: Option<Id>) -> Vec<Section<'_>> {
 	let mut sections = Vec::new();
 	if !state.stickers.recent.is_empty() {
 		sections.push(Section {
 			id: Group::Recent,
-			name: "Recently Used",
+			name: crate::i18n::translate("stickers-recently-used").into(),
 			stickers: &state.stickers.recent,
 		});
 	}
-	sections.extend(state.guilds.iter().filter_map(|guild| {
-		let stickers = guild
-			.stickers
-			.as_deref()
-			.filter(|items| !items.is_empty())?;
-		Some(Section {
-			id: Group::Guild(guild.id),
-			name: &guild.name,
-			stickers,
-		})
-	}));
+	let ordered = state
+		.guilds
+		.iter()
+		.filter(|guild| Some(guild.id) == current)
+		.chain(
+			state
+				.guilds
+				.iter()
+				.filter(|guild| Some(guild.id) != current),
+		)
+		.filter_map(|guild| {
+			let stickers = guild
+				.stickers
+				.as_deref()
+				.filter(|items| !items.is_empty())?;
+			Some(Section {
+				id: Group::Guild(guild.id),
+				name: guild.name.as_str().into(),
+				stickers,
+			})
+		});
+	sections.extend(ordered);
 	sections.extend(state.stickers.packs.iter().map(|pack| Section {
 		id: Group::Pack(pack.id),
-		name: &pack.name,
+		name: pack.name.as_str().into(),
 		stickers: &pack.stickers,
 	}));
 	sections
@@ -70,12 +83,13 @@ impl Browser {
 		&mut self,
 		ui: &mut egui::Ui,
 		state: &State,
+		current: Option<Id>,
 		avatars: &mut Avatars,
 		hovered: &mut Option<(Sticker, String)>,
 		image_fallback: bool,
 	) -> Option<Sticker> {
 		let colors = design::palette(ui);
-		let sections = sections(state);
+		let sections = sections(state, current);
 		let query = self.query.trim().to_lowercase();
 		let mut chosen = None;
 		ui.horizontal_top(|ui| {
@@ -101,10 +115,10 @@ impl Browser {
 											egui::Vec2::splat(32.0),
 											state.demo,
 										)
-										.on_hover_text(section.name),
+										.on_hover_text(section.name.as_ref()),
 									_ => ui
 										.add_sized([32.0, 32.0], egui::Button::new("◷"))
-										.on_hover_text(section.name),
+										.on_hover_text(section.name.as_ref()),
 								})
 								.inner;
 							if response.clicked() {
@@ -132,7 +146,7 @@ impl Browser {
 							let matching: Vec<_> = section
 								.stickers
 								.iter()
-								.filter(|s| matches(s, section.name, &query))
+								.filter(|s| matches(s, &section.name, &query))
 								.take(if query.is_empty() {
 									500
 								} else {
@@ -167,7 +181,7 @@ impl Browser {
 								}
 								toggle |= ui
 									.add(
-										egui::Label::new(design::semibold(ui, section.name, 14.0))
+										egui::Label::new(design::semibold(ui, section.name.as_ref(), 14.0))
 											.sense(egui::Sense::click()),
 									)
 									.clicked();
@@ -216,7 +230,7 @@ impl Browser {
 												{
 													*hovered = Some((
 														(*sticker).clone(),
-														section.name.to_owned(),
+														section.name.to_string(),
 													));
 												}
 												if response.clicked() {
@@ -359,7 +373,9 @@ pub(crate) fn message(
 	request: &mut Option<Id>,
 	browse: &mut Option<Sticker>,
 ) -> egui::Response {
-	let edge = ui.available_width().min(160.0);
+	let edge = ui
+		.available_width()
+		.min(crate::attachments::STICKER_DISPLAY_EDGE);
 	let mut response = avatars
 		.sticker_image(ui, sticker, egui::Vec2::splat(edge), state.demo)
 		.on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -400,7 +416,7 @@ pub(crate) fn message(
 				.as_ref()
 				.filter(|detail| detail.id == sticker.id)
 				.unwrap_or(sticker);
-			let sections = sections(state);
+			let sections = sections(state, None);
 			let section = sections
 				.iter()
 				.find(|section| match section.id {
@@ -415,14 +431,19 @@ pub(crate) fn message(
 					})
 				});
 			// A joined server names the source even when its catalog no longer lists the sticker.
-			let source = section.map(|section| section.name).or_else(|| {
+			let source = section.map(|section| section.name.clone()).or_else(|| {
 				detail
 					.guild_id
 					.and_then(|id| state.guild(id))
-					.map(|guild| guild.name.as_str())
+					.map(|guild| guild.name.as_str().into())
 			});
 			let loading = state.stickers.detail_loading == Some(sticker.id);
-			let provenance = provenance(source, detail, loading, state.stickers.detail_error);
+			let provenance = provenance(
+				source.as_deref(),
+				detail,
+				loading,
+				state.stickers.detail_error,
+			);
 			// A failed reload keeps the known source but still offers the retry.
 			let failed = !loading && state.stickers.detail_error.is_some();
 			ui.horizontal_top(|ui| {
@@ -645,6 +666,40 @@ mod tests {
 			assert!(avatars.take_requests().is_empty());
 		}
 	}
+	#[test]
+	fn sections_put_current_guild_first_after_recents_in_guild_order() {
+		let mut state = test_support::demo_state();
+		test_support::seed_stickers(&mut state);
+		let base = state.guilds[0].clone();
+		let guild_with = |id: u64, name: &str| {
+			let mut guild = base.clone();
+			guild.id = Id(id);
+			guild.name = name.into();
+			guild.stickers = Some(vec![sticker(id, 1)]);
+			guild
+		};
+		// Guild order is Other(11), current(10), Last(12).
+		state.guilds = vec![
+			guild_with(11, "Other"),
+			base.clone(),
+			guild_with(12, "Last"),
+		];
+		let ids: Vec<Group> = sections(&state, Some(Id(10)))
+			.iter()
+			.map(|section| section.id)
+			.collect();
+		assert_eq!(
+			ids,
+			vec![
+				Group::Recent,
+				Group::Guild(Id(10)),
+				Group::Guild(Id(11)),
+				Group::Guild(Id(12)),
+				Group::Pack(Id(9200)),
+			],
+		);
+	}
+
 	#[test]
 	fn provenance_names_known_sources_and_explains_other_servers() {
 		let mut item = sticker(7, 8);

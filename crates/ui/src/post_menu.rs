@@ -29,6 +29,8 @@ pub(super) struct PostMenu {
 	editor: Option<Editor>,
 	feedback: Option<Id>,
 	failure: Option<Id>,
+	/// A post whose tag change is in flight; its details reload if the change cleared them.
+	retagged: Option<Id>,
 	generation: u64,
 }
 
@@ -50,289 +52,320 @@ impl PostMenu {
 		let id = response.id.with(("post-menu", state.generation));
 		let colors = design::palette_for(&response.ctx);
 		let shown = user_menu::popup(response, id)
-			.frame(
-				egui::Frame::popup(&response.ctx.style_of(response.ctx.theme()))
-					.fill(colors.chat)
-					.inner_margin(8)
-					.corner_radius(8),
-			)
+			.frame(design::menu_frame_for(&response.ctx))
 			.show(|ui| {
 				if self.opened != Some(id) {
 					self.opened = Some(id);
 					self.load = Some(post.id);
 				}
-				ui.set_width(232.0);
-				// Forum posts and text-channel threads share this menu; only the noun differs.
-				let noun = noun(state, post.id);
-				let available =
-					(state.demo || state.gateway_connected) && !state.channel_action_pending();
-				let details = state.post_details(post.id);
-				let ready = available && details.is_some() && self.load.is_none();
-				let mut intent = None;
-				crate::extensions_ui::context_menu_items(
-					ui,
-					extensions::MenuTarget::Channel {
-						channel_id: post.id.to_string(),
-						guild_id: post.guild.map(|guild| guild.to_string()),
-					},
-				);
-				if row(
-					ui,
-					"post-menu-context-mark-as-read",
-					state.can_mark_channel_read(post.id),
-					false,
-				)
-				.clicked()
-				{
-					intent = Some(Intent::Read);
-				}
-				ui.separator();
-				if row(
-					ui,
-					if view.contains(Shortcut::Favorite, post.id) {
-						"post-menu-context-remove-from-favorites"
-					} else {
-						"post-menu-context-add-to-favorites"
-					},
-					view.available() && state.channel(post.id).is_some(),
-					false,
-				)
-				.on_hover_text(crate::i18n::translate(
-					"post-menu-context-favorites-are-saved-on-this-device",
-				))
-				.clicked()
-				{
-					self.shortcut_requested = Some(view.toggle(Shortcut::Favorite, post.id));
-					ui.close();
-				}
-				ui.separator();
-				let followed = details.is_some_and(|d| d.followed);
-				if row(
-					ui,
-					&if followed {
-						noun_action(
-							noun,
-							"post-menu-context-unfollow-post",
-							"post-menu-context-unfollow-thread",
-						)
-					} else {
-						noun_action(
-							noun,
-							"post-menu-context-follow-post",
-							"post-menu-context-follow-thread",
-						)
-					},
-					ready && details.is_some_and(|d| !d.archived),
-					false,
-				)
-				.clicked()
-				{
-					intent = Some(Intent::Write(Action::PostFollow(!followed)));
-				}
-				let archived = details.is_some_and(|d| d.archived);
-				let locked = details.is_some_and(|d| d.locked);
-				if state.can_edit_post(post.id)
-					&& row(
+				design::menu_scroll(ui, |ui| {
+					// Forum posts and text-channel threads share this menu; only the noun differs.
+					let noun = noun(state, post.id);
+					let available =
+						(state.demo || state.gateway_connected) && !state.channel_action_pending();
+					let details = state.post_details(post.id);
+					let ready = available && details.is_some() && self.load.is_none();
+					let mut intent = None;
+					crate::extensions_ui::context_menu_items(
 						ui,
-						&if archived {
+						extensions::MenuTarget::Channel {
+							channel_id: post.id.to_string(),
+							guild_id: post.guild.map(|guild| guild.to_string()),
+						},
+					);
+					if row(
+						ui,
+						"post-menu-context-mark-as-read",
+						state.can_mark_channel_read(post.id),
+						false,
+					)
+					.clicked()
+					{
+						intent = Some(Intent::Read);
+					}
+					ui.separator();
+					if row(
+						ui,
+						if view.contains(Shortcut::Favorite, post.id) {
+							"post-menu-context-remove-from-favorites"
+						} else {
+							"post-menu-context-add-to-favorites"
+						},
+						view.available() && state.channel(post.id).is_some(),
+						false,
+					)
+					.on_hover_text(crate::i18n::translate(
+						"post-menu-context-favorites-are-saved-on-this-device",
+					))
+					.clicked()
+					{
+						self.shortcut_requested = Some(view.toggle(Shortcut::Favorite, post.id));
+						ui.close();
+					}
+					ui.separator();
+					let followed = details.is_some_and(|d| d.followed);
+					if row(
+						ui,
+						&if followed {
 							noun_action(
 								noun,
-								"post-menu-context-open-post",
-								"post-menu-context-open-thread",
+								"post-menu-context-unfollow-post",
+								"post-menu-context-unfollow-thread",
 							)
 						} else {
 							noun_action(
 								noun,
-								"post-menu-context-close-post",
-								"post-menu-context-close-thread",
+								"post-menu-context-follow-post",
+								"post-menu-context-follow-thread",
 							)
 						},
-						ready && (!archived || !locked || state.can_manage_post(post.id)),
+						ready && details.is_some_and(|d| !d.archived),
 						false,
 					)
 					.clicked()
-				{
-					intent = Some(Intent::Write(Action::PostArchive(!archived)));
-				}
-				if state.can_manage_post(post.id)
-					&& row(
-						ui,
-						&if locked {
-							noun_action(
-								noun,
-								"post-menu-context-unlock-post",
-								"post-menu-context-unlock-thread",
-							)
-						} else {
-							noun_action(
-								noun,
-								"post-menu-context-lock-post",
-								"post-menu-context-lock-thread",
-							)
-						},
-						ready,
-						false,
-					)
-					.clicked()
-				{
-					intent = Some(Intent::Write(Action::PostLock(!locked)));
-				}
-				if state.can_edit_post(post.id)
-					&& row(
-						ui,
-						&noun_action(
-							noun,
-							"post-menu-context-edit-post",
-							"post-menu-context-edit-thread",
-						),
-						ready,
-						false,
-					)
-					.clicked()
-				{
-					intent = Some(Intent::Edit);
-				}
-				if row(ui, "post-menu-context-copy-link", true, false).clicked() {
-					if let Some(guild) = post.guild {
-						ui.ctx()
-							.copy_text(format!("https://discord.com/channels/{guild}/{}", post.id));
+					{
+						intent = Some(Intent::Write(Action::PostFollow(!followed)));
 					}
-					ui.close();
-				}
-				ui.separator();
-				ui.add_enabled_ui(ready && followed, |ui| {
-					let unmute = noun_action(
-						noun,
-						"post-menu-context-unmute-post",
-						"post-menu-context-unmute-thread",
-					);
-					if details.is_some_and(|d| d.muted) && row(ui, &unmute, true, false).clicked() {
-						intent = Some(Intent::Write(Action::PostMute(Mute::Unmute)));
+					let archived = details.is_some_and(|d| d.archived);
+					let locked = details.is_some_and(|d| d.locked);
+					if state.can_edit_post(post.id)
+						&& row(
+							ui,
+							&if archived {
+								noun_action(
+									noun,
+									"post-menu-context-open-post",
+									"post-menu-context-open-thread",
+								)
+							} else {
+								noun_action(
+									noun,
+									"post-menu-context-close-post",
+									"post-menu-context-close-thread",
+								)
+							},
+							ready && (!archived || !locked || state.can_manage_post(post.id)),
+							false,
+						)
+						.clicked()
+					{
+						intent = Some(Intent::Write(Action::PostArchive(!archived)));
 					}
-					let mute = noun_action(
-						noun,
-						"post-menu-context-mute-post",
-						"post-menu-context-mute-thread",
-					);
-					ui.menu_button(mute, |ui| {
-						for (label, mute) in [
-							(
-								"channel-menu-report-capacity-for-15-minutes",
-								Mute::For(900),
+					if state.can_manage_post(post.id)
+						&& row(
+							ui,
+							&if locked {
+								noun_action(
+									noun,
+									"post-menu-context-unlock-post",
+									"post-menu-context-unlock-thread",
+								)
+							} else {
+								noun_action(
+									noun,
+									"post-menu-context-lock-post",
+									"post-menu-context-lock-thread",
+								)
+							},
+							ready,
+							false,
+						)
+						.clicked()
+					{
+						intent = Some(Intent::Write(Action::PostLock(!locked)));
+					}
+					if state.can_edit_post(post.id)
+						&& row(
+							ui,
+							&noun_action(
+								noun,
+								"post-menu-context-edit-post",
+								"post-menu-context-edit-thread",
 							),
-							("channel-menu-report-capacity-for-1-hour", Mute::For(3600)),
-							("channel-menu-report-capacity-for-3-hours", Mute::For(10800)),
-							("channel-menu-report-capacity-for-8-hours", Mute::For(28800)),
-							(
-								"channel-menu-report-capacity-for-24-hours",
-								Mute::For(86400),
-							),
-							(
-								"channel-menu-context-until-i-turn-it-back-on",
-								Mute::Forever,
-							),
-						] {
-							if row(ui, label, true, false).clicked() {
-								intent = Some(Intent::Write(Action::PostMute(mute)));
-							}
+							ready,
+							false,
+						)
+						.clicked()
+					{
+						intent = Some(Intent::Edit);
+					}
+					if let Some((tag, on)) = tags_menu(ui, state, post.id, available) {
+						intent = Some(Intent::Write(Action::PostTag(tag, on)));
+					}
+					if row(ui, "post-menu-context-copy-link", true, false).clicked() {
+						if let Some(guild) = post.guild {
+							ui.ctx().copy_text(format!(
+								"https://discord.com/channels/{guild}/{}",
+								post.id
+							));
 						}
-					});
-					ui.menu_button(
-						crate::i18n::translate("post-menu-context-notification-settings"),
-						|ui| {
+						ui.close();
+					}
+					ui.separator();
+					ui.add_enabled_ui(ready && followed, |ui| {
+						let unmute = noun_action(
+							noun,
+							"post-menu-context-unmute-post",
+							"post-menu-context-unmute-thread",
+						);
+						if details.is_some_and(|d| d.muted)
+							&& row(ui, &unmute, true, false).clicked()
+						{
+							intent = Some(Intent::Write(Action::PostMute(Mute::Unmute)));
+						}
+						let mute = noun_action(
+							noun,
+							"post-menu-context-mute-post",
+							"post-menu-context-mute-thread",
+						);
+						design::submenu_button(ui, &mute, None).ui(ui, |ui| {
+							design::menu_ui(ui);
+							for (label, mute) in [
+								(
+									"channel-menu-report-capacity-for-15-minutes",
+									Mute::For(900),
+								),
+								("channel-menu-report-capacity-for-1-hour", Mute::For(3600)),
+								("channel-menu-report-capacity-for-3-hours", Mute::For(10800)),
+								("channel-menu-report-capacity-for-8-hours", Mute::For(28800)),
+								(
+									"channel-menu-report-capacity-for-24-hours",
+									Mute::For(86400),
+								),
+								(
+									"channel-menu-context-until-i-turn-it-back-on",
+									Mute::Forever,
+								),
+							] {
+								if row(ui, label, true, false).clicked() {
+									intent = Some(Intent::Write(Action::PostMute(mute)));
+								}
+							}
+						});
+						let level_label = details.map(|d| {
+							crate::i18n::translate_if_key(match d.level {
+								0 => "channel-menu-report-capacity-all-messages",
+								1 => "channel-menu-report-capacity-only-mentions",
+								2 => "channel-menu-report-capacity-nothing",
+								_ => "profile-edit-form-use-default",
+							})
+						});
+						design::submenu_button(
+							ui,
+							&crate::i18n::translate("post-menu-context-notification-settings"),
+							level_label.as_deref(),
+						)
+						.ui(ui, |ui| {
+							design::menu_ui(ui);
+							// Discord lists the inherited default first.
 							for (level, label) in [
+								(3, "profile-edit-form-use-default"),
 								(0, "channel-menu-report-capacity-all-messages"),
 								(1, "channel-menu-report-capacity-only-mentions"),
 								(2, "channel-menu-report-capacity-nothing"),
-								(3, "profile-edit-form-use-default"),
 							] {
-								if ui
-									.selectable_label(
-										details.is_some_and(|d| d.level == level),
-										crate::i18n::translate_if_key(label),
-									)
-									.clicked()
+								if design::radio_menu_row(
+									ui,
+									details.is_some_and(|d| d.level == level),
+									&crate::i18n::translate_if_key(label),
+								)
+								.clicked()
 								{
 									intent = Some(Intent::Write(Action::PostNotifications(level)));
 								}
 							}
-						},
-					);
-				})
-				.response
-				.on_disabled_hover_text(noun_action(
-					noun,
-					"post-menu-context-follow-this-post-to-change-its-notifications",
-					"post-menu-context-follow-this-thread-to-change-its-notifications",
-				));
-				if state.can_manage_post(post.id) {
-					ui.separator();
-					let pinned = details.is_some_and(|d| d.pinned);
-					if row(
-						ui,
-						&if pinned {
-							noun_action(
-								noun,
-								"post-menu-context-unpin-post",
-								"post-menu-context-unpin-thread",
-							)
-						} else {
-							noun_action(
-								noun,
-								"post-menu-context-pin-post",
-								"post-menu-context-pin-thread",
-							)
-						},
-						ready,
-						false,
-					)
-					.clicked()
-					{
-						intent = Some(Intent::Write(Action::PostPin(!pinned)));
-					}
-					if row(
-						ui,
-						&noun_action(
-							noun,
-							"post-menu-context-delete-post",
-							"post-menu-context-delete-thread",
-						),
-						ready,
-						true,
-					)
-					.clicked()
-					{
-						intent = Some(Intent::Delete);
-					}
-				}
-				ui.separator();
-				if row(ui, "post-menu-context-copy-thread-id", true, false).clicked() {
-					ui.ctx().copy_text(post.id.to_string());
-					ui.close();
-				}
-				if self.load.is_some() || state.channel_action_pending() {
-					ui.label(format!(
-						"{} {} {}…",
-						crate::i18n::translate("post-menu-context-loading"),
-						crate::i18n::translate_if_key(noun).to_lowercase(),
-						crate::i18n::translate("post-menu-context-settings")
+						});
+					})
+					.response
+					.on_disabled_hover_text(noun_action(
+						noun,
+						"post-menu-context-follow-this-post-to-change-its-notifications",
+						"post-menu-context-follow-this-thread-to-change-its-notifications",
 					));
-				} else if let Some(error) = state
-					.channel_action_status(post.id)
-					.filter(|_| !state.channel_action_succeeded(post.id))
-				{
-					ui.colored_label(colors.danger, error);
-					if ui
-						.button(crate::i18n::translate("post-menu-context-retry"))
+					if state.can_manage_post(post.id) {
+						ui.separator();
+						let pinned = details.is_some_and(|d| d.pinned);
+						if row(
+							ui,
+							&if pinned {
+								noun_action(
+									noun,
+									"post-menu-context-unpin-post",
+									"post-menu-context-unpin-thread",
+								)
+							} else {
+								noun_action(
+									noun,
+									"post-menu-context-pin-post",
+									"post-menu-context-pin-thread",
+								)
+							},
+							ready,
+							false,
+						)
 						.clicked()
-					{
-						self.load = Some(post.id);
+						{
+							intent = Some(Intent::Write(Action::PostPin(!pinned)));
+						}
+						if row(
+							ui,
+							&noun_action(
+								noun,
+								"post-menu-context-delete-post",
+								"post-menu-context-delete-thread",
+							),
+							ready,
+							true,
+						)
+						.clicked()
+						{
+							intent = Some(Intent::Delete);
+						}
 					}
-				}
-				if let Some(intent) = intent {
-					self.requested = Some((post.id, intent));
-					ui.close();
-				}
+					crate::extensions_ui::context_menu_bottom(
+						ui,
+						&[extensions::MenuTarget::Channel {
+							channel_id: post.id.to_string(),
+							guild_id: post.guild.map(|guild| guild.to_string()),
+						}],
+					);
+					// A separator with nothing above it (unfollowed post the
+					// viewer cannot manage) would dangle under the disabled
+					// notification group; only separate when rows rendered.
+					if state.can_manage_post(post.id) {
+						ui.separator();
+					}
+					if row(ui, "post-menu-context-copy-thread-id", true, false).clicked() {
+						ui.ctx().copy_text(post.id.to_string());
+						ui.close();
+					}
+					if self.load.is_some() || state.channel_action_pending() {
+						ui.label(format!(
+							"{} {} {}…",
+							crate::i18n::translate("post-menu-context-loading"),
+							crate::i18n::translate_if_key(noun).to_lowercase(),
+							crate::i18n::translate("post-menu-context-settings")
+						));
+					} else if let Some(error) = state
+						.channel_action_status(post.id)
+						.filter(|_| !state.channel_action_succeeded(post.id))
+					{
+						ui.colored_label(colors.danger, error);
+						if ui
+							.button(crate::i18n::translate("post-menu-context-retry"))
+							.clicked()
+						{
+							self.load = Some(post.id);
+						}
+					}
+					if let Some(intent) = intent {
+						// Tags change one at a time, so the menu stays open for the next toggle.
+						if !matches!(intent, Intent::Write(Action::PostTag(..))) {
+							ui.close();
+						}
+						self.requested = Some((post.id, intent));
+					}
+				});
 			});
 		if shown.is_none() && self.opened == Some(id) {
 			self.opened = None;
@@ -352,6 +385,14 @@ impl PostMenu {
 				..Self::default()
 			};
 			return;
+		}
+		if let Some(id) = self.retagged
+			&& !state.channel_action_pending()
+		{
+			self.retagged = None;
+			if state.post_details(id).is_none() && state.channel_action_succeeded(id) {
+				self.load = Some(id);
+			}
 		}
 		if let Some(id) = self.load
 			&& !state.channel_action_pending()
@@ -376,10 +417,16 @@ impl PostMenu {
 					}
 				}
 				Intent::Write(action) => {
-					let on_fail =
-						matches!(action, Action::PostMute(_) | Action::PostNotifications(_));
+					let on_fail = matches!(
+						action,
+						Action::PostMute(_) | Action::PostNotifications(_) | Action::PostTag(..)
+					);
+					let retag = matches!(action, Action::PostTag(..));
 					if let Some(command) = state.request_channel_action(id, action) {
 						commands.push(command);
+						if retag {
+							self.retagged = Some(id);
+						}
 						if on_fail {
 							self.failure = Some(id);
 						} else {
@@ -511,9 +558,7 @@ impl PostMenu {
 					);
 					dialog::input(
 						ui,
-						egui::TextEdit::singleline(&mut editor.name)
-							.align(egui::Align2::LEFT_CENTER)
-							.char_limit(100),
+						egui::TextEdit::singleline(&mut editor.name).char_limit(100),
 					)
 					.labelled_by(label.id);
 					editor.name.shrink_to_fit();
@@ -580,6 +625,61 @@ impl PostMenu {
 			self.editor = None;
 		}
 	}
+}
+
+/// Toggles the tags a forum offers on one of its posts; returns the tag toggled this frame.
+fn tags_menu(ui: &mut egui::Ui, state: &State, post: Id, available: bool) -> Option<(Id, bool)> {
+	// Archived cards hand over a page copy; the live channel has the latest tags.
+	let channel = state.channel(post)?;
+	let forum = channel.parent_id?;
+	let offered = state.forum_tags(forum);
+	if offered.is_empty() || !state.is_forum_post(post) || !state.can_edit_post(post) {
+		return None;
+	}
+	let applied: &[Id] = channel.tags.as_deref().map_or(&[], |tags| &tags.applied);
+	let mut picked = None;
+	// Stays open while tags are toggled, like the member roles menu.
+	design::submenu_button(
+		ui,
+		&crate::i18n::translate("post-menu-context-edit-tags"),
+		None,
+	)
+	.config(
+		design::menu_config_filled(design::palette(ui).chat)
+			.close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside),
+	)
+	.ui(ui, |ui| {
+		design::menu_ui(ui);
+		// Airier tag rows: more room between the checkbox, its label, and rows.
+		ui.spacing_mut().icon_spacing = 12.0;
+		ui.spacing_mut().item_spacing.y = 4.0;
+		egui::ScrollArea::vertical()
+			.max_height(320.0)
+			.show(ui, |ui| {
+				for tag in offered {
+					let on = applied.contains(&tag.id);
+					let allowed = available && state.can_toggle_post_tag(post, tag.id, !on);
+					let label = match (&tag.emoji_id, &tag.emoji_name) {
+						(None, Some(emoji)) => format!("{emoji} {}", tag.name),
+						_ => tag.name.clone(),
+					};
+					let mut checked = on;
+					let response =
+						ui.add_enabled(allowed, egui::Checkbox::new(&mut checked, label));
+					let response = if tag.moderated && !state.can_apply_tag(forum, tag) {
+						response.on_disabled_hover_text(crate::i18n::translate(
+							"forum-post-tags-only-moderators-can-apply-this-tag",
+						))
+					} else {
+						response
+					};
+					if response.clicked() {
+						picked = Some((tag.id, !on));
+					}
+				}
+			});
+	});
+	picked
 }
 
 /// "Post" inside a forum, "Thread" anywhere else; both use the same bounded channel actions.

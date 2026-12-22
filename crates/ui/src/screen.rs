@@ -11,10 +11,11 @@ use std::borrow::Cow;
 
 pub enum Request {
 	Start(Settings),
+	Reconfigure(Settings),
 	Stop,
 }
 
-/// The source and quality chosen when this device's share started.
+/// The source and quality of this device's current share.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct LiveShare {
 	/// `None` when the platform picker exposes only a placeholder source name.
@@ -90,6 +91,13 @@ impl ThumbnailCache {
 	}
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct ShareSelection {
+	source: Option<SourceId>,
+	resolution: Resolution,
+	fps: u32,
+}
+
 pub struct ScreenUi {
 	pub context: Option<(u64, Id, u64)>,
 	pub open: bool,
@@ -98,6 +106,8 @@ pub struct ScreenUi {
 	pub refresh_requested: bool,
 	pub request: Option<Request>,
 	pub busy: bool,
+	/// The previous capture worker is still retiring; a new share must wait for it.
+	pub restarting: bool,
 	/// Capture has produced a frame for this device's live share.
 	pub sharing: bool,
 	/// Kept apart from the dialog so later picker changes do not relabel a running share.
@@ -116,6 +126,8 @@ pub struct ScreenUi {
 	resolution: Resolution,
 	/// Selection the current resolution was chosen for. `None` until sources arrive.
 	quality_for: Option<SourceId>,
+	/// The applied selections while the live dialog is open or its request is in flight.
+	previous_selection: Option<ShareSelection>,
 	fps: u32,
 	cursor: bool,
 	audio: bool,
@@ -130,6 +142,7 @@ impl Default for ScreenUi {
 			refresh_requested: false,
 			request: None,
 			busy: false,
+			restarting: false,
 			sharing: false,
 			started: None,
 			status: Cow::Borrowed(""),
@@ -141,6 +154,7 @@ impl Default for ScreenUi {
 			source_tab: SourceTab::Applications,
 			resolution: Resolution::Source,
 			quality_for: None,
+			previous_selection: None,
 			fps: 30,
 			cursor: true,
 			audio: cfg!(target_os = "macos"),
@@ -148,12 +162,57 @@ impl Default for ScreenUi {
 	}
 }
 impl ScreenUi {
+	pub(crate) fn edit_settings(&mut self) {
+		if self.sharing && self.started.is_some() && !self.open && self.previous_selection.is_none()
+		{
+			self.previous_selection = Some(self.selection());
+			self.open = true;
+			self.refresh_requested = true;
+		}
+	}
+
+	pub(crate) fn applying_settings(&self) -> bool {
+		self.previous_selection.is_some() && !self.open
+	}
+
+	fn selection(&self) -> ShareSelection {
+		ShareSelection {
+			source: self.selected,
+			resolution: self.resolution,
+			fps: self.fps,
+		}
+	}
+
+	pub fn finish_settings_change(&mut self, applied: Option<Settings>) {
+		let Some(previous) = self.previous_selection.take() else {
+			return;
+		};
+		if let Some(settings) = applied {
+			let title = self.selected_source().map(|source| source.name.clone());
+			if let Some(share) = &mut self.started {
+				if Some(settings.source) != previous.source {
+					share.title = title;
+				}
+				share.height = settings.height;
+				share.fps = settings.fps;
+			}
+		} else {
+			self.selected = previous.source;
+			self.quality_for = previous.source;
+			self.resolution = previous.resolution;
+			self.fps = previous.fps;
+		}
+	}
+
 	pub(crate) fn launch(&mut self, state: &State) {
 		let Some(call) = &state.voice.active else {
 			return;
 		};
 		if self.busy {
 			self.request = Some(Request::Stop);
+			return;
+		}
+		if self.restarting {
 			return;
 		}
 		self.context = Some((state.generation, call.channel, call.request));
@@ -166,7 +225,7 @@ impl ScreenUi {
 			self.sources = if cfg!(target_os = "macos") {
 				vec![Source {
 					id: SourceId::SystemPicker,
-					name: "Choose with the macOS system picker".into(),
+					name: crate::i18n::translate("screen-macos-system-picker"),
 					process: None,
 					width: 0,
 					height: 0,
@@ -271,6 +330,7 @@ impl ScreenUi {
 			.filter(|c| c.phase != Phase::Failed)
 			.map(|c| (state.generation, c.channel, c.request));
 		if self.context.is_some() && current != self.context {
+			self.previous_selection = None;
 			self.preview = None;
 			self.open = false;
 			self.sources.clear();
@@ -282,7 +342,15 @@ impl ScreenUi {
 			self.sharing = false;
 			self.started = None;
 		}
+		if self.previous_selection.is_some() && !self.sharing {
+			self.finish_settings_change(None);
+			self.open = false;
+		}
 		if !self.open {
+			return;
+		}
+		if let Some(previous) = self.previous_selection {
+			self.show_live_settings(ctx, state, previous);
 			return;
 		}
 		let mut cancel = false;
@@ -300,7 +368,9 @@ impl ScreenUi {
 			d.footer(|ui| {
 				let allowed = !state.demo
 					&& self.supported
-					&& !self.busy && self.settings().is_some()
+					&& !self.busy
+					&& !self.restarting
+					&& self.settings().is_some()
 					&& state.voice.active.as_ref().is_some_and(|call| {
 						matches!(call.phase, Phase::Connected | Phase::Waiting)
 							&& state.can_stream(call.channel)
@@ -336,8 +406,52 @@ impl ScreenUi {
 		}
 	}
 
+	fn show_live_settings(&mut self, ctx: &egui::Context, state: &State, previous: ShareSelection) {
+		let mut cancel = false;
+		let mut apply = false;
+		let response = crate::dialog::Dialog::new(
+			"live-screen-quality",
+			crate::i18n::translate("screen-live-stream-settings"),
+		)
+		.width(520.0)
+		.show(ctx, |dialog| {
+			dialog.scroll(340.0, |ui| {
+				self.source_controls(ui, state);
+				self.quality_controls(ui);
+			});
+			dialog.footer(|ui| {
+				let changed = previous != self.selection() && self.settings().is_some();
+				ui.add_enabled_ui(changed, |ui| {
+					apply = crate::dialog::action(
+						ui,
+						"screen-live-apply",
+						crate::dialog::Action::Primary,
+					)
+					.clicked();
+				});
+				cancel =
+					crate::dialog::action(ui, "screen-show-cancel", crate::dialog::Action::Neutral)
+						.clicked();
+			});
+		});
+		if cancel || response.close {
+			self.finish_settings_change(None);
+		} else if apply && let Some(settings) = self.settings() {
+			self.request = Some(Request::Reconfigure(settings));
+		} else {
+			return;
+		}
+		self.open = false;
+	}
+
 	/// Source list, then the capture options Discord exposes without an entitlement.
 	fn body(&mut self, ui: &mut egui::Ui, state: &State) {
+		self.source_controls(ui, state);
+		self.quality_controls(ui);
+		self.capture_controls(ui);
+	}
+
+	fn source_controls(&mut self, ui: &mut egui::Ui, state: &State) {
 		let colors = crate::design::palette(ui);
 		ui.horizontal(|ui| {
 			ui.label(crate::design::eyebrow(
@@ -356,10 +470,12 @@ impl ScreenUi {
 					.inner
 					.clicked()
 				{
-					self.selected = None;
-					self.quality_for = None;
-					self.sources.clear();
-					self.thumbnails.clear();
+					if self.previous_selection.is_none() {
+						self.selected = None;
+						self.quality_for = None;
+						self.sources.clear();
+						self.thumbnails.clear();
+					}
 					self.refresh_requested = true;
 					self.status = "Looking for screens and windows…".into();
 				}
@@ -389,8 +505,12 @@ impl ScreenUi {
 			.max_height(470.0)
 			.show(ui, |ui| self.source_list(ui));
 		self.align_quality();
-		let (width, height, refresh) = self.geometry();
 		ui.add_space(14.0);
+	}
+
+	fn quality_controls(&mut self, ui: &mut egui::Ui) {
+		let colors = crate::design::palette(ui);
+		let (width, height, refresh) = self.geometry();
 		ui.label(crate::design::eyebrow(
 			ui,
 			crate::i18n::translate("screen-body-quality"),
@@ -435,6 +555,10 @@ impl ScreenUi {
 			)
 			.wrap(),
 		);
+	}
+
+	fn capture_controls(&mut self, ui: &mut egui::Ui) {
+		let colors = crate::design::palette(ui);
 		ui.add_space(10.0);
 		crate::design::switch(
 			ui,
@@ -668,10 +792,28 @@ fn preferred_resolution(offered: &[Resolution]) -> Resolution {
 fn segment(ui: &mut egui::Ui, label: &str, selected: bool) -> egui::Response {
 	let label = crate::i18n::translate_if_key(label);
 	let colors = crate::design::palette(ui);
+	// The galley keeps the colour it is laid out in, so it must be the one painted.
+	let color = if selected {
+		colors.accent_text
+	} else {
+		colors.text_strong
+	};
 	let galley = ui.painter().layout_no_wrap(
 		label.to_owned(),
-		egui::FontId::new(13.0, crate::design::medium_family(ui.ctx())),
-		colors.text_strong,
+		egui::FontId::new(
+			13.0,
+			if selected {
+				crate::design::ink_family(
+					ui,
+					crate::design::Weight::Medium,
+					colors.accent_text,
+					colors.accent,
+				)
+			} else {
+				crate::design::medium_family(ui.ctx())
+			},
+		),
+		color,
 	);
 	let (rect, response) = ui.allocate_exact_size(
 		egui::vec2(galley.size().x + 24.0, 32.0),
@@ -685,11 +827,6 @@ fn segment(ui: &mut egui::Ui, label: &str, selected: bool) -> egui::Response {
 		colors.base
 	};
 	ui.painter().rect_filled(rect, 8, fill);
-	let color = if selected {
-		colors.accent_text
-	} else {
-		colors.text
-	};
 	ui.painter().galley(
 		egui::pos2(
 			rect.center().x - galley.size().x * 0.5,
@@ -728,6 +865,59 @@ mod tests {
 		assert_eq!(cache.len(), MAX_THUMBNAILS);
 		cache.clear();
 		assert_eq!(cache.len(), 0);
+	}
+
+	#[test]
+	fn live_source_selection_commits_only_after_capture_accepts_it() {
+		let display = SourceId::Display(1);
+		let window = SourceId::Window(2);
+		let sources = [
+			(display, "Display", 1920, 1080),
+			(window, "Window", 1280, 720),
+		]
+		.into_iter()
+		.map(|(id, name, width, height)| Source {
+			id,
+			name: name.into(),
+			process: None,
+			width,
+			height,
+			refresh_hz: 60,
+		})
+		.collect();
+		let mut picker = ScreenUi {
+			sources,
+			selected: Some(display),
+			sharing: true,
+			started: Some(LiveShare {
+				title: Some("Display".into()),
+				height: 1080,
+				fps: 30,
+			}),
+			..Default::default()
+		};
+		picker.edit_settings();
+		picker.selected = Some(window);
+		picker.fps = 60;
+		picker.open = false;
+		assert!(picker.applying_settings());
+		assert_eq!(
+			picker.started.as_ref().unwrap().title.as_deref(),
+			Some("Display")
+		);
+		picker.finish_settings_change(None);
+		assert_eq!(picker.selected, Some(display));
+		assert_eq!(picker.fps, 30);
+
+		picker.edit_settings();
+		picker.selected = Some(window);
+		picker.fps = 60;
+		let settings = picker.settings().unwrap();
+		picker.open = false;
+		picker.finish_settings_change(Some(settings));
+		let share = picker.started.unwrap();
+		assert_eq!(share.title.as_deref(), Some("Window"));
+		assert_eq!((share.height, share.fps), (720, 60));
 	}
 
 	#[test]
@@ -846,6 +1036,20 @@ mod tests {
 		let fitted = full_hd.fitted_to(3440, 1440);
 		assert_eq!((fitted.width, fitted.height), (1920, 804));
 		assert_eq!(bound.fitted_to(0, 0).width, 3840);
+	}
+
+	#[test]
+	fn retiring_share_blocks_new_picker_until_cleanup_finishes() {
+		let state = test_support::voice_demo_state();
+		let mut picker = ScreenUi {
+			restarting: true,
+			..Default::default()
+		};
+		picker.launch(&state);
+		assert!(!picker.open && picker.context.is_none() && picker.request.is_none());
+		picker.restarting = false;
+		picker.launch(&state);
+		assert!(picker.open && picker.context.is_some());
 	}
 
 	#[test]

@@ -42,41 +42,7 @@ enum Page {
 	Discovery,
 	Template,
 }
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Group {
-	Server,
-	Expression,
-	People,
-	Apps,
-	Moderation,
-	Community,
-}
-impl Group {
-	fn label(self) -> &'static str {
-		match self {
-			Self::Server => "Server",
-			Self::Expression => "Expression",
-			Self::People => "People",
-			Self::Apps => "Apps",
-			Self::Moderation => "Moderation",
-			Self::Community => "Community",
-		}
-	}
-}
 impl Page {
-	fn group(self) -> Group {
-		match self {
-			Self::Profile | Self::Tag | Self::Engagement | Self::Boosts => Group::Server,
-			Self::Emoji | Self::Stickers | Self::Soundboard => Group::Expression,
-			Self::Members | Self::Roles | Self::Invites | Self::Access => Group::People,
-			Self::Integrations | Self::AppDirectory => Group::Apps,
-			Self::Safety | Self::AuditLog | Self::Bans | Self::AutoMod => Group::Moderation,
-			Self::Community | Self::Onboarding | Self::Insights | Self::Web | Self::Discovery => {
-				Group::Community
-			}
-			Self::Template => Group::Community,
-		}
-	}
 	/// Title and supporting line of the pages laid out here; the other pages head themselves.
 	fn heading(self) -> Option<(&'static str, &'static str)> {
 		match self {
@@ -2395,11 +2361,11 @@ impl Editor {
 				self.tools.automod(ui, state, guild, commands);
 				if !self.tools.editing_rule() {
 					ui.add_space(12.0);
-					content_filter(ui, draft);
+					content_filter(ui, state, draft);
 				}
 			}
 			Page::Safety => {
-				safety(ui, draft);
+				safety(ui, state, draft);
 				if let Some(error) = state.server_admin.error {
 					ui.add_space(16.0);
 					design::notice(ui, design::Level::Error, error);
@@ -3543,9 +3509,9 @@ fn safety(ui: &mut egui::Ui, state: &State, draft: &mut Settings) {
 		}
 	});
 	ui.add_space(24.0);
-	content_filter(ui, draft);
+	content_filter(ui, state, draft);
 }
-fn content_filter(ui: &mut egui::Ui, draft: &mut Settings) {
+fn content_filter(ui: &mut egui::Ui, state: &State, draft: &mut Settings) {
 	let community = draft.community();
 	design::section(
 		ui,
@@ -4063,163 +4029,6 @@ fn boost_page(
 			"https://support.discord.com/hc/en-us/articles/360028038352",
 		));
 	}
-}
-
-fn access_page(ui: &mut egui::Ui, state: &State, draft: &mut Settings) {
-	page_heading(ui, Page::Access);
-	ui.set_max_width(ui.available_width().min(850.0));
-	ui.add_space(4.0);
-	design::section(
-		ui,
-		"Join requirements",
-		Some("The level a member must reach before they can talk in this server."),
-	);
-	design::card(ui, |ui| {
-		for (level, (label, detail)) in (0u8..).zip(VERIFICATION_LEVELS) {
-			if design::radio_row(ui, draft.verification_level == level, label, Some(detail))
-				.clicked()
-			{
-				draft.verification_level = level;
-			}
-		}
-	});
-	ui.add_space(24.0);
-	design::section(ui, "Access overview", None);
-	design::card(ui, |ui| {
-		read_row(
-			ui,
-			"Public directory",
-			if has_feature(draft, "DISCOVERABLE") {
-				"Listed"
-			} else {
-				"Not listed"
-			},
-		);
-		design::card_divider(ui);
-		read_row(
-			ui,
-			"Required verification",
-			verification_name(draft.verification_level),
-		);
-		design::card_divider(ui);
-		read_row(ui, "Server ID", draft.guild.to_string());
-	});
-	ui.add_space(24.0);
-	design::section(
-		ui,
-		"Invite links",
-		Some("Real invite data this account can read."),
-	);
-	design::card(ui, |ui| {
-		if let Some(snapshot) = state
-			.server_admin
-			.invites
-			.as_ref()
-			.filter(|snapshot| snapshot.guild == draft.guild)
-		{
-			read_row(ui, "Active invites", snapshot.items.len().to_string());
-			if snapshot.paused() {
-				ui.add_space(8.0);
-				design::notice(
-					ui,
-					design::Level::Warning,
-					"Discord reports that invites are paused for this server.",
-				);
-			}
-		} else if state.server_admin.pending {
-			ui.weak("Loading invites…");
-		} else {
-			ui.weak("Invite links have not been loaded yet.");
-		}
-	});
-	ui.add_space(16.0);
-	design::notice(
-		ui,
-		design::Level::Info,
-		"Join requests and membership screening are not exposed to user accounts by Discord, so they are not shown here.",
-	);
-}
-
-const LOCALES: [&str; 34] = [
-	"en-US", "en-GB", "es-ES", "es-419", "pt-BR", "fr", "de", "it", "nl", "pl", "ru", "tr", "ja",
-	"ko", "zh-CN", "zh-TW", "vi", "cs", "da", "fi", "nb-NO", "sv-SE", "th", "uk", "hu", "ro", "el",
-	"bg", "hr", "lt", "lv", "et", "sl", "sk",
-];
-
-fn community_page(ui: &mut egui::Ui, state: &State, draft: &mut Settings) {
-	page_heading(ui, Page::Community);
-	ui.set_max_width(ui.available_width().min(850.0));
-	if !draft.community() {
-		design::notice(
-			ui,
-			design::Level::Warning,
-			"This server is not a Community server. Enabling Community requires accepting Discord's Community Guidelines in the official client.",
-		);
-		ui.add_space(12.0);
-		if design::button(ui, "Open Community help", design::ButtonKind::Outline).clicked() {
-			ui.ctx().open_url(egui::OpenUrl::new_tab(
-				"https://support.discord.com/hc/en-us/articles/360047206211",
-			));
-		}
-		return;
-	}
-	design::section(
-		ui,
-		"Community channels",
-		Some("Rules and public updates are published from these channels."),
-	);
-	design::card(ui, |ui| {
-		design::row(ui, "Rules channel", None, |ui| {
-			channel_picker(ui, state, draft.guild, &mut draft.rules_channel_id, false);
-		});
-		design::card_divider(ui);
-		design::row(ui, "Public updates channel", None, |ui| {
-			channel_picker(
-				ui,
-				state,
-				draft.guild,
-				&mut draft.public_updates_channel_id,
-				false,
-			);
-		});
-	});
-	ui.add_space(24.0);
-	design::section(
-		ui,
-		"Language",
-		Some("The language Discord uses for this server's system messages."),
-	);
-	design::card(ui, |ui| {
-		let _ = crate::design::Select::from_id_salt("server-locale")
-			.selected_text(draft.preferred_locale.clone())
-			.width(PICKER_WIDTH.min(ui.available_width()))
-			.show_ui(ui, |ui| {
-				for locale in LOCALES {
-					ui.selectable_value(&mut draft.preferred_locale, locale.to_owned(), locale);
-				}
-			});
-	});
-	ui.add_space(24.0);
-	design::section(
-		ui,
-		"Server features",
-		Some("Features Discord reports for this server."),
-	);
-	design::card(ui, |ui| {
-		if draft.features.is_empty() {
-			ui.weak("Discord reports no public features for this server.");
-		} else {
-			ui.horizontal_wrapped(|ui| {
-				for feature in &draft.features {
-					ui.label(
-						egui::RichText::new(feature)
-							.size(12.0)
-							.color(design::palette(ui).muted),
-					);
-				}
-			});
-		}
-	});
 }
 
 fn new_snowflake() -> Id {

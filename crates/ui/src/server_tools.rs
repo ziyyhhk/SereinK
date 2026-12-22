@@ -1,12 +1,12 @@
 //! Bans, AutoMod, soundboard, template and access pages of the server settings, plus the
 //! widget and custom invite link groups shown on other pages.
-use crate::{AudioUi, avatars::Avatars, design, dialog, icons::Icon};
+use crate::{design, dialog, icons::Icon};
 use client_core::{Command, State};
 use egui::{RichText, Vec2};
 use model::{
 	Id, server_admin,
 	server_tools::{
-		self as tools, Access, Action, Rule, Sound, Template, Vanity, Widget, split_words, trigger,
+		self as tools, Access, Action, Rule, Template, Vanity, Widget, split_words, trigger,
 	},
 };
 
@@ -59,9 +59,7 @@ struct TemplateDraft {
 	description: String,
 }
 enum Removal {
-	Ban(Id, String),
 	Rule(Id, String),
-	Sound(Id, String),
 	Template(String),
 }
 
@@ -242,98 +240,6 @@ impl ToolsUi {
 
 	// ---- Bans ----
 
-	pub fn bans(
-		&mut self,
-		ui: &mut egui::Ui,
-		state: &mut State,
-		guild: Id,
-		avatars: &mut Avatars,
-		commands: &mut Vec<Command>,
-	) {
-		design::page_header(
-			ui,
-			"server-bans-title",
-			Some("server-bans-subtitle"),
-			|_| {},
-		);
-		self.status(ui, state, guild, Tool::Bans, commands);
-		let busy = state.server_admin.pending;
-		let mut search = false;
-		input_row(ui, |ui| {
-			ui.add_enabled_ui(!busy, |ui| {
-				search |=
-					design::button(ui, "server-bans-search", design::ButtonKind::Primary).clicked();
-			});
-			let field = design::input(
-				ui,
-				egui::TextEdit::singleline(&mut self.ban_query)
-					.char_limit(100)
-					.hint_text(t("server-bans-search-hint")),
-			);
-			search |= field.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
-		});
-		if search && !busy {
-			let action = self.load_action(Tool::Bans);
-			self.send(state, guild, action, commands);
-		}
-		ui.add_space(16.0);
-		let Some(bans) = &state.server_admin.tools.bans else {
-			if busy {
-				pending_rows(ui, 6);
-			}
-			return;
-		};
-		if bans.items.is_empty() {
-			let (title, detail) = if bans.query.is_empty() {
-				("server-bans-empty", "server-bans-empty-detail")
-			} else {
-				("server-bans-no-match", "server-bans-no-match-detail")
-			};
-			design::card(ui, |ui| design::empty_state(ui, Icon::Close, title, detail));
-			return;
-		}
-		let mut more = None;
-		design::card(ui, |ui| {
-			for (index, ban) in bans.items.iter().enumerate() {
-				if index > 0 {
-					design::card_divider(ui);
-				}
-				let unnamed = t("server-bans-no-reason");
-				let reason = ban.reason.as_deref().unwrap_or(&unnamed);
-				let clicked = person_row(ui, avatars, &ban.user, reason, state.demo, |ui| {
-					ui.add_enabled_ui(!busy, |ui| {
-						design::button(ui, "server-bans-revoke", design::ButtonKind::Outline)
-					})
-					.inner
-					.clicked()
-				});
-				if clicked {
-					self.removal = Some(Removal::Ban(ban.user.id, ban.user.name.clone()));
-				}
-			}
-			if bans.more {
-				ui.add_space(8.0);
-				ui.vertical_centered(|ui| {
-					if ui
-						.add_enabled_ui(!busy, |ui| {
-							design::button(ui, "server-bans-more", design::ButtonKind::Neutral)
-						})
-						.inner
-						.clicked()
-					{
-						more = bans.items.last().map(|ban| ban.user.id);
-					}
-				});
-			}
-		});
-		if more.is_some() {
-			let action = Action::LoadBans {
-				query: String::new(),
-				after: more,
-			};
-			self.send(state, guild, action, commands);
-		}
-	}
 
 	// ---- AutoMod ----
 
@@ -656,172 +562,6 @@ impl ToolsUi {
 
 	// ---- Soundboard ----
 
-	pub fn soundboard(
-		&mut self,
-		ui: &mut egui::Ui,
-		state: &mut State,
-		guild: Id,
-		audio: &mut AudioUi,
-		commands: &mut Vec<Command>,
-	) {
-		let busy = state.server_admin.pending;
-		let create = state.can_create_guild_emoji(guild);
-		design::page_header(
-			ui,
-			"server-soundboard-title",
-			Some("server-soundboard-subtitle"),
-			|ui| {
-				if create
-					&& ui
-						.add_enabled_ui(!busy && !self.choosing_sound, |ui| {
-							design::button(
-								ui,
-								"server-soundboard-upload",
-								design::ButtonKind::Primary,
-							)
-						})
-						.inner
-						.clicked()
-				{
-					self.choosing_sound = true;
-					self.error = None;
-				}
-			},
-		);
-		self.status(ui, state, guild, Tool::Sounds, commands);
-		let Some(sounds) = &state.server_admin.tools.sounds else {
-			if busy {
-				pending_rows(ui, 4);
-			}
-			return;
-		};
-		let tier = state
-			.server_settings
-			.snapshot
-			.as_ref()
-			.filter(|settings| settings.guild == guild)
-			.map(|settings| settings.boost_tier);
-		if let Some(tier) = tier {
-			let slots = [8, 24, 36, 48][usize::from(tier.min(3))];
-			let free = slots - sounds.len().min(slots);
-			design::section(
-				ui,
-				"server-soundboard-sounds",
-				Some(&crate::i18n::translate_args(
-					"server-soundboard-slots",
-					&[("free", &free.to_string()), ("total", &slots.to_string())],
-				)),
-			);
-		}
-		if sounds.is_empty() {
-			design::card(ui, |ui| {
-				design::empty_state(
-					ui,
-					Icon::Soundboard,
-					"server-soundboard-empty",
-					"server-soundboard-empty-detail",
-				);
-			});
-			return;
-		}
-		design::card(ui, |ui| {
-			for (index, sound) in sounds.iter().enumerate() {
-				if index > 0 {
-					design::card_divider(ui);
-				}
-				ui.push_id(("server-sound", sound.id), |ui| {
-					self.sound_row(ui, state, guild, sound, audio, busy);
-				});
-			}
-		});
-	}
-	fn sound_row(
-		&mut self,
-		ui: &mut egui::Ui,
-		state: &State,
-		guild: Id,
-		sound: &Sound,
-		audio: &mut AudioUi,
-		busy: bool,
-	) {
-		let p = design::palette(ui);
-		ui.horizontal(|ui| {
-			ui.spacing_mut().item_spacing.x = 10.0;
-			let playing = audio.sound_playing(guild, sound.id);
-			let label = t(if playing {
-				"server-soundboard-stop"
-			} else {
-				"server-soundboard-play"
-			});
-			let icon = if playing { Icon::Close } else { Icon::Speaker };
-			if crate::icons::button(ui, icon, 36.0, &label).clicked() {
-				audio.volume = sound.volume;
-				audio.toggle_sound(guild, sound.id);
-			}
-			if playing {
-				// The desktop stops audio whose controls were not drawn this frame.
-				audio.seen = true;
-				ui.ctx()
-					.request_repaint_after(std::time::Duration::from_millis(200));
-			}
-			if let Some(image) = sound
-				.emoji
-				.as_deref()
-				.and_then(|emoji| crate::emoji::image(ui.ctx(), emoji, 22.0))
-			{
-				ui.add(image);
-			}
-			let width = (ui.available_width() - 80.0).max(80.0);
-			ui.allocate_ui_with_layout(
-				egui::vec2(width, 36.0),
-				egui::Layout::top_down(egui::Align::Min),
-				|ui| {
-					ui.spacing_mut().item_spacing.y = 2.0;
-					ui.add(
-						egui::Label::new(
-							design::medium(ui, &sound.name, 15.0).color(p.text_strong),
-						)
-						.truncate(),
-					);
-					let volume = format!("{:.0}%", sound.volume * 100.0);
-					let detail = match &sound.uploader {
-						Some(user) => crate::i18n::translate_args(
-							"server-soundboard-by",
-							&[("name", &user.name), ("volume", &volume)],
-						),
-						None => volume,
-					};
-					ui.add(
-						egui::Label::new(RichText::new(detail).size(13.0).color(p.muted))
-							.truncate(),
-					);
-				},
-			);
-			ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-				ui.spacing_mut().item_spacing.x = 4.0;
-				if busy || !state.can_edit_guild_sound(guild, sound.id) {
-					return;
-				}
-				if crate::icons::button(ui, Icon::Trash, 30.0, &t("server-soundboard-delete"))
-					.clicked()
-				{
-					self.removal = Some(Removal::Sound(sound.id, sound.name.clone()));
-				}
-				if crate::icons::button(ui, Icon::Pencil, 30.0, &t("server-soundboard-edit"))
-					.clicked()
-				{
-					self.sound = Some(SoundDraft {
-						id: Some(sound.id),
-						name: sound.name.clone(),
-						uri: String::new(),
-						volume: (sound.volume * 100.0).round() as u8,
-						emoji: sound.emoji.clone().filter(|_| sound.emoji_id.is_none()),
-						emoji_id: sound.emoji_id,
-					});
-				}
-			});
-		});
-	}
 
 	// ---- Template ----
 
@@ -1279,52 +1019,6 @@ impl ToolsUi {
 			self.send(state, guild, Action::SetWidget(next), commands);
 		}
 	}
-	pub fn vanity(
-		&mut self,
-		ui: &mut egui::Ui,
-		state: &mut State,
-		guild: Id,
-		commands: &mut Vec<Command>,
-	) {
-		let Some(Some(Vanity { code, uses })) = state.server_admin.tools.vanity.clone() else {
-			return;
-		};
-		let draft = self
-			.vanity
-			.get_or_insert_with(|| code.clone().unwrap_or_default());
-		let mut save = false;
-		ui.horizontal(|ui| {
-			ui.spacing_mut().item_spacing.x = 8.0;
-			let p = design::palette(ui);
-			ui.label(RichText::new("discord.gg/").size(14.0).color(p.muted));
-			input_row(ui, |ui| {
-				let ready = tools::valid_code(draft)
-					&& code.as_ref() != Some(draft)
-					&& !state.server_admin.pending;
-				save = ui
-					.add_enabled_ui(ready, |ui| {
-						design::button(ui, "server-boost-vanity-save", design::ButtonKind::Primary)
-					})
-					.inner
-					.clicked();
-				design::input(ui, egui::TextEdit::singleline(draft).char_limit(25));
-			});
-		});
-		if code.is_some() {
-			design::hint(
-				ui,
-				&crate::i18n::translate_count(
-					"server-template-uses",
-					usize::try_from(uses).unwrap_or(usize::MAX),
-					&[],
-				),
-			);
-		}
-		if save {
-			let action = Action::SetVanity(draft.clone());
-			self.send(state, guild, action, commands);
-		}
-	}
 	pub fn moderator_mfa(
 		&mut self,
 		state: &mut State,
@@ -1349,22 +1043,10 @@ impl ToolsUi {
 			return;
 		};
 		let (title, message, confirm, name) = match removal {
-			Removal::Ban(_, name) => (
-				"server-bans-revoke-title",
-				"server-bans-revoke-message",
-				"server-bans-revoke",
-				name.as_str(),
-			),
 			Removal::Rule(_, name) => (
 				"server-automod-delete",
 				"server-automod-delete-message",
 				"server-automod-delete",
-				name.as_str(),
-			),
-			Removal::Sound(_, name) => (
-				"server-soundboard-delete",
-				"server-soundboard-delete-message",
-				"server-soundboard-delete",
 				name.as_str(),
 			),
 			Removal::Template(_) => (
@@ -1388,9 +1070,7 @@ impl ToolsUi {
 		match dialog.show(ctx) {
 			Some(dialog::Choice::Confirmed) => {
 				let action = match removal {
-					Removal::Ban(user, _) => Action::Unban(*user),
 					Removal::Rule(id, _) => Action::DeleteRule(*id),
-					Removal::Sound(id, _) => Action::DeleteSound(*id),
 					Removal::Template(code) => Action::DeleteTemplate(code.clone()),
 				};
 				self.send(state, guild, action, commands);
@@ -1909,41 +1589,6 @@ fn input_row(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
 	);
 }
 
-/// Avatar, name and one supporting line, with an action at the right.
-fn person_row<R>(
-	ui: &mut egui::Ui,
-	avatars: &mut Avatars,
-	user: &model::User,
-	detail: &str,
-	demo: bool,
-	action: impl FnOnce(&mut egui::Ui) -> R,
-) -> R {
-	let p = design::palette(ui);
-	ui.horizontal(|ui| {
-		ui.spacing_mut().item_spacing.x = 12.0;
-		let (rect, _) = ui.allocate_exact_size(Vec2::splat(38.0), egui::Sense::hover());
-		avatars.paint_user(ui, user, 38.0, rect, demo);
-		let width = (ui.available_width() - 150.0).max(80.0);
-		ui.allocate_ui_with_layout(
-			egui::vec2(width, 38.0),
-			egui::Layout::top_down(egui::Align::Min),
-			|ui| {
-				ui.spacing_mut().item_spacing.y = 2.0;
-				ui.add(
-					egui::Label::new(design::medium(ui, &user.name, 15.0).color(p.text_strong))
-						.truncate(),
-				);
-				ui.add(
-					egui::Label::new(RichText::new(detail).size(13.0).color(p.muted)).truncate(),
-				)
-				.on_hover_text(detail);
-			},
-		);
-		ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), action)
-			.inner
-	})
-	.inner
-}
 
 /// A numbered step of an editor: its marker beside a titled card.
 fn step(ui: &mut egui::Ui, number: u8, title: &str, add: impl FnOnce(&mut egui::Ui)) {

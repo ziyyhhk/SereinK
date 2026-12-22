@@ -2000,6 +2000,8 @@ mod tests {
 						..own.clone()
 					},
 					nick: None,
+					avatar: None,
+					banner: None,
 					roles: Vec::new(),
 					joined_at: Some(0),
 					join_source: None,

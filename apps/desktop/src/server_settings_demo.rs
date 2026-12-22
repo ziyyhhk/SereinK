@@ -276,6 +276,59 @@ pub fn execute_admin(
 			}
 			Outcome::Stickers(page)
 		}
+		Action::LoadScheduledEvents
+		| Action::EditScheduledEvent { .. }
+		| Action::DeleteScheduledEvent { .. } => Outcome::ScheduledEvents(Vec::new()),
+		Action::CreateScheduledEvent { event } => {
+			Outcome::ScheduledEvents(vec![model::scheduled_events::Event {
+				id: Id(9000 + request),
+				guild,
+				channel_id: event.channel_id,
+				creator_id: Some(owner.id),
+				name: event.name,
+				description: event.description,
+				start_time: event.start_time,
+				end_time: event.end_time,
+				privacy_level: model::scheduled_events::GUILD_ONLY,
+				status: model::scheduled_events::SCHEDULED,
+				entity_type: event.entity_type,
+				entity_id: None,
+				location: event.location,
+				image: event.image,
+				user_count: None,
+			}])
+		}
+		Action::LoadSounds | Action::EditSound { .. } | Action::DeleteSound { .. } => {
+			Outcome::Sounds(Vec::new())
+		}
+		Action::CreateSound { sound } => Outcome::Sounds(vec![model::soundboard::Sound {
+			id: Id(9000 + request),
+			guild,
+			name: sound.name,
+			emoji_id: sound.emoji_id,
+			emoji_name: sound.emoji_name,
+			volume: sound.volume.unwrap_or(1.0),
+			available: true,
+			user: Some(owner.clone()),
+		}]),
+		Action::LoadAutoModerationRules
+		| Action::EditAutoModerationRule { .. }
+		| Action::DeleteAutoModerationRule { .. } => Outcome::AutoModerationRules(Vec::new()),
+		Action::CreateAutoModerationRule { rule } => {
+			Outcome::AutoModerationRules(vec![model::auto_moderation::Rule {
+				id: Id(9000 + request),
+				guild,
+				name: rule.name,
+				creator_id: owner.id,
+				event_type: rule.event_type,
+				trigger_type: rule.trigger_type,
+				trigger_metadata: rule.trigger_metadata,
+				actions: rule.actions,
+				enabled: rule.enabled,
+				exempt_roles: rule.exempt_roles,
+				exempt_channels: rule.exempt_channels,
+			}])
+		}
 		Action::LoadMembers(query) => Outcome::Members(members(state, guild, &query)),
 		Action::EditOwnGuildMember {
 			nick,
@@ -470,6 +523,8 @@ fn members(
 			let row = Member {
 				user,
 				nick: (index % 11 == 2).then(|| format!("{first} (she/they)")),
+				avatar: None,
+				banner: None,
 				roles: held.into_iter().map(Id).collect(),
 				joined_at: Some(joined),
 				join_source: Some([5, 5, 6, 3, 5, 1][index % 6]),

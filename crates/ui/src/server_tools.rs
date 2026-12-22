@@ -5,9 +5,7 @@ use client_core::{Command, State};
 use egui::{RichText, Vec2};
 use model::{
 	Id, server_admin,
-	server_tools::{
-		self as tools, Access, Action, Rule, Template, Widget, split_words, trigger,
-	},
+	server_tools::{self as tools, Access, Action, Rule, Template, Widget, split_words, trigger},
 };
 
 /// A local file the server settings ask the desktop to prepare.

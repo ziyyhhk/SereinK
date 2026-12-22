@@ -240,7 +240,6 @@ impl ToolsUi {
 
 	// ---- Bans ----
 
-
 	// ---- AutoMod ----
 
 	pub fn automod(
@@ -561,7 +560,6 @@ impl ToolsUi {
 	}
 
 	// ---- Soundboard ----
-
 
 	// ---- Template ----
 
@@ -1588,7 +1586,6 @@ fn input_row(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
 		},
 	);
 }
-
 
 /// A numbered step of an editor: its marker beside a titled card.
 fn step(ui: &mut egui::Ui, number: u8, title: &str, add: impl FnOnce(&mut egui::Ui)) {

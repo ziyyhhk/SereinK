@@ -4,7 +4,6 @@ use client_core::State;
 use egui::{RichText, Vec2};
 use model::{Id, Patch, server_settings as settings, server_settings::Settings};
 
-
 fn t(key: &str) -> String {
 	crate::i18n::translate_if_key(key)
 }
@@ -18,10 +17,7 @@ pub(super) struct Art {
 
 // ---- Server tag ----
 
-
-
 // ---- Boosts ----
-
 
 pub(super) fn vanity_unlocked(draft: &Settings) -> bool {
 	draft.boost_tier >= 3 || draft.has("VANITY_URL")

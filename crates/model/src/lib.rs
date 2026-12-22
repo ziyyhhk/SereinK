@@ -38,8 +38,8 @@ pub mod server_integrations;
 pub mod server_invites;
 pub mod server_roles;
 pub mod server_settings;
-pub mod soundboard;
 pub mod server_tools;
+pub mod soundboard;
 pub use reading_preferences::{ReadingPreferences, SpoilerMediaStyle, TextSizes};
 mod composer_tweaks;
 pub use composer_tweaks::{

@@ -25,7 +25,6 @@ pub(super) struct Admin {
 	error: Option<&'static str>,
 	dialog: Option<Dialog>,
 	dialog_submitted: bool,
-
 }
 impl Admin {
 	pub fn preparing(&self) -> bool {
@@ -741,7 +740,8 @@ impl BansUi {
 								"server-audit-log-show-load-more",
 							)),
 						)
-						.clicked() && let Some(last) = page.items.last()
+						.clicked()
+					&& let Some(last) = page.items.last()
 				{
 					action = Some(Action::LoadBans {
 						after: Some(last.user_id),

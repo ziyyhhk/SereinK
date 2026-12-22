@@ -618,7 +618,8 @@ impl MessagingUi {
 							if !dragging
 								&& !response.context_menu_opened()
 								&& (response.contains_pointer()
-									|| response.hovered() || response.has_focus())
+									|| response.hovered()
+									|| response.has_focus())
 								&& let Some(command) = state.hover_guild_counts(id, Instant::now())
 							{
 								commands.push(command);

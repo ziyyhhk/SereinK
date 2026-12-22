@@ -1958,7 +1958,8 @@ impl MessagingUi {
 							design::ButtonKind::Outline,
 						)
 						.on_hover_text(language.text("settings-authorized-apps-page-refresh-hint"))
-						.clicked() && let Some(command) = state.request_authorized_apps()
+						.clicked()
+							&& let Some(command) = state.request_authorized_apps()
 						{
 							commands.push(command);
 						}

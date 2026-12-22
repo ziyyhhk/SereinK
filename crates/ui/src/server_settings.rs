@@ -2048,7 +2048,8 @@ impl Editor {
 									if editing { "Editing…" } else { "Edit" },
 									design::ButtonKind::Outline,
 								)
-								.clicked() && !editing
+								.clicked()
+									&& !editing
 								{
 									self.automod_load_rule(rule);
 								}
@@ -3834,11 +3835,7 @@ fn tag_page(ui: &mut egui::Ui, draft: &mut Settings) {
 					.width(PICKER_WIDTH.min(ui.available_width()))
 					.show_ui(ui, |ui| {
 						for badge in 0..=model::server_settings::MAX_TAG_BADGE {
-							ui.selectable_value(
-								&mut draft.tag_badge,
-								badge,
-								tag_badge_name(badge),
-							);
+							ui.selectable_value(&mut draft.tag_badge, badge, tag_badge_name(badge));
 						}
 					});
 			});
@@ -3970,7 +3967,8 @@ fn boost_page(
 					ui.add_enabled_ui(!pending, |ui| {
 						if applied_here {
 							if design::button(ui, "Remove boost", design::ButtonKind::Danger)
-								.clicked() && let Some(subscription) = slot.subscription_id
+								.clicked()
+								&& let Some(subscription) = slot.subscription_id
 							{
 								remove_boost = Some(subscription);
 							}

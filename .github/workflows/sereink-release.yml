@@ -87,24 +87,18 @@ jobs:
           - Per-user installer: SereinK-$env:VERSION-setup.exe (no admin rights required)
           - Portable: SereinK-$env:VERSION-portable.exe
 
-          Voice fix release (includes the 1.0.5 and 1.0.6 fixes):
-          - Voice calls no longer sit at "Connecting" until they fail. The DAVE stack
-            was updated to davey 0.2.1 with staged transitions (ported from upstream Serein
-            #1482): commits Discord tells us to ignore no longer trigger a reset/key-package
-            loop, decryptors are staged at prepare, and the sending key switches at execute.
-          - Voice media endpoints with routing paths are now accepted and preserved
-            (upstream #1361), and lost UDP discovery probes are retried instead of failing
-            the join (upstream #1136/#1137).
-          - A malformed soundboard or scheduled-event gateway event no longer disconnects the
-            session, which had been blocking image attachments and voice joins.
-          - Refused messages now show Discord's reason (AutoMod, harmful-link filter,
-            permissions) instead of a bare "Not sent".
-          - A rate-limit block page no longer stops the session; sends retry after the cooldown.
-          - The client build number is re-read when the first fetch fails instead of pinning a
-            stale fallback, and the fallback was refreshed.
-          - Ending a voice join Discord already allocated now leaves the channel properly, so
-            rejoining works, and refused joins explain why.
-          - Steady-refresh repaint capped at 30 Hz for lower focused CPU use.
+          Upstream sync release:
+          - SereinK is now synced with upstream Serein (nightly 2026-12-19), bringing
+            258 upstream commits: new server-settings pages (roles and members, Server
+            Guide, Channels & Roles, full-page onboarding), Stage channels, the
+            composer spell checker, removing embeds from your own messages, saved
+            startup copy, native proxy routing, and many smaller protocol, voice
+            and UI improvements and fixes.
+          - Kept from SereinK: the 30 Hz steady-refresh cap, the in-game voice
+            overlay, share-picker thumbnails, guild hover counts, the bans, events,
+            soundboard and AutoMod server-management pages, custom themes and
+            backgrounds, local Rich Presence, and the voice/DAVE fixes shipped in
+            1.0.5 through 1.0.8.
           "@
           gh release create "v$env:VERSION" `
             --title "SereinK $env:VERSION" `

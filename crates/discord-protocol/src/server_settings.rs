@@ -115,8 +115,8 @@ pub fn decode_settings(
 		return Err(DecodeError);
 	}
 	let banner_color = color(profile.brand_color_primary)?;
-	let tag_primary = color(profile.badge_color_primary)?;
-	let tag_secondary = color(profile.badge_color_secondary)?;
+	let tag_primary = color(profile.badge_color_primary.clone())?;
+	let tag_secondary = color(profile.badge_color_secondary.clone())?;
 	let enabled = metadata
 		.features
 		.iter()
@@ -165,7 +165,10 @@ pub fn decode_settings(
 		vanity_url_code: metadata.vanity_url_code.filter(|code| !code.is_empty()),
 		rules_channel_id: metadata.rules_channel_id,
 		public_updates_channel_id: metadata.public_updates_channel_id,
-		preferred_locale: metadata.preferred_locale.clone().unwrap_or_else(default_locale),
+		preferred_locale: metadata
+			.preferred_locale
+			.clone()
+			.unwrap_or_else(default_locale),
 		nsfw_level: metadata.nsfw_level,
 		tag: profile.tag.unwrap_or_default(),
 		tag_badge: profile.badge.unwrap_or(0),
@@ -330,12 +333,18 @@ pub fn encode_edit(edit: &Edit, latest: &Settings) -> Result<(Value, Value), Dec
 	insert_id(
 		&mut guild,
 		"public_updates_channel_id",
-		edit.public_updates_channel_id.or(edit.updates_channel_id),
+		match &edit.public_updates_channel_id {
+			Patch::Absent => &edit.updates_channel_id,
+			other => other,
+		},
 	);
 	insert_id(
 		&mut guild,
 		"safety_alerts_channel_id",
-		&edit.safety_alerts_channel_id.or(edit.safety_channel_id),
+		match &edit.safety_alerts_channel_id {
+			Patch::Absent => &edit.safety_channel_id,
+			other => other,
+		},
 	);
 	if let Some(value) = edit.preferred_locale.as_ref().or(edit.locale.as_ref()) {
 		guild.insert("preferred_locale".into(), json!(value));

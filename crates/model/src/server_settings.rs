@@ -111,7 +111,8 @@ impl Onboarding {
 							.iter()
 							.map(|option| {
 								size_of::<OnboardingOption>()
-									+ option.title.capacity() + option.description.capacity()
+									+ option.title.capacity()
+									+ option.description.capacity()
 									+ option.emoji.as_ref().map_or(0, String::capacity)
 									+ option.channel_ids.capacity() * size_of::<Id>()
 									+ option.role_ids.capacity() * size_of::<Id>()
@@ -146,7 +147,8 @@ impl Onboarding {
 							&& option.role_ids.len() <= 50
 							&& option.role_ids.iter().all(|id| id.0 != 0)
 					})
-			}) && self.bytes() <= MAX_ONBOARDING_BYTES
+			})
+			&& self.bytes() <= MAX_ONBOARDING_BYTES
 	}
 }
 impl Trait {
@@ -387,7 +389,8 @@ impl Settings {
 				!code.is_empty()
 					&& code.len() <= 32
 					&& code.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-			}) && self.rules_channel_id.is_none_or(|id| id.0 != 0)
+			})
+			&& self.rules_channel_id.is_none_or(|id| id.0 != 0)
 			&& self.public_updates_channel_id.is_none_or(|id| id.0 != 0)
 			&& valid_locale(&self.preferred_locale)
 			&& self.nsfw_level <= 3
@@ -409,7 +412,8 @@ impl Settings {
 						.cooldown_ends_at
 						.as_ref()
 						.is_none_or(|stamp| valid_stamp(stamp))
-			}) && self.boost_subscriptions.len() <= 1024
+			})
+			&& self.boost_subscriptions.len() <= 1024
 			&& self
 				.boost_subscriptions
 				.iter()

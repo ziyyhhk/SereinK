@@ -64,7 +64,8 @@ impl TriggerMetadata {
 			&& self.presets.iter().enumerate().all(|(index, preset)| {
 				matches!(*preset, PROFANITY | SEXUAL_CONTENT | SLURS)
 					&& !self.presets[..index].contains(preset)
-			}) && self.allow_list.len() <= MAX_ALLOW_LIST
+			})
+			&& self.allow_list.len() <= MAX_ALLOW_LIST
 			&& self.allow_list.iter().all(|value| valid_keyword(value))
 			&& self
 				.mention_total_limit
@@ -227,10 +228,11 @@ impl Edit {
 				.is_none_or(TriggerMetadata::valid)
 			&& self.actions.as_ref().is_none_or(|actions| {
 				(1..=MAX_ACTIONS).contains(&actions.len()) && actions.iter().all(RuleAction::valid)
-			}) && self
-			.exempt_roles
-			.as_ref()
-			.is_none_or(|values| valid_ids(values, MAX_EXEMPT_ROLES))
+			})
+			&& self
+				.exempt_roles
+				.as_ref()
+				.is_none_or(|values| valid_ids(values, MAX_EXEMPT_ROLES))
 			&& self
 				.exempt_channels
 				.as_ref()
@@ -278,7 +280,8 @@ fn valid_common(
 		&& actions.iter().all(RuleAction::valid)
 		&& actions.iter().all(|action| {
 			action.kind != TIMEOUT_MEMBER || matches!(trigger_type, KEYWORD | MENTION_SPAM)
-		}) && valid_ids(exempt_roles, MAX_EXEMPT_ROLES)
+		})
+		&& valid_ids(exempt_roles, MAX_EXEMPT_ROLES)
 		&& valid_ids(exempt_channels, MAX_EXEMPT_CHANNELS)
 }
 fn event_matches_trigger(event_type: u8, trigger_type: u8) -> bool {

@@ -951,7 +951,7 @@ application questions are kept when the rules change. Access uses two routes tha
 transactional; a partial failure asks for a reload. Enabling Community raises the required
 safety levels but does not change @everyone permissions, which the official client also
 does. Server tag badges are shown as emoji stand-ins. Onboarding, the welcome screen,
-Discovery, server insights, the profile's games list and buying boosts are not implemented.
+server insights, the profile's games list and buying boosts are not implemented.
 
 ## Group conversation actions — September 11, 2026
 

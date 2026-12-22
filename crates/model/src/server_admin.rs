@@ -99,7 +99,8 @@ impl BanEntry {
 				name.len() <= 512
 					&& name.chars().count() <= 128
 					&& !name.chars().any(char::is_control)
-			}) && self.avatar.as_deref().is_none_or(crate::valid_avatar_hash)
+			})
+			&& self.avatar.as_deref().is_none_or(crate::valid_avatar_hash)
 			&& self.reason.len() <= MAX_BAN_REASON_BYTES
 			&& self.reason.chars().count() <= MAX_BAN_REASON_CHARS
 			&& self.bytes() <= 4096

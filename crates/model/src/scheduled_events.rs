@@ -126,22 +126,23 @@ impl NewEvent {
 				.is_none_or(|value| valid_timestamp(value))
 			&& self.image.as_ref().is_none_or(|value| {
 				value.capacity() <= MAX_IMAGE_DATA_URI && valid_image_data_uri(value)
-			}) && match self.entity_type {
-			EXTERNAL => {
-				self.channel_id.is_none()
-					&& self.end_time.is_some()
-					&& self
-						.location
-						.as_ref()
-						.is_some_and(|value| valid_location(value))
+			})
+			&& match self.entity_type {
+				EXTERNAL => {
+					self.channel_id.is_none()
+						&& self.end_time.is_some()
+						&& self
+							.location
+							.as_ref()
+							.is_some_and(|value| valid_location(value))
+				}
+				STAGE_INSTANCE | VOICE => {
+					self.channel_id.is_some()
+						&& self.channel_id.is_none_or(|id| id.0 != 0)
+						&& self.location.is_none()
+				}
+				_ => false,
 			}
-			STAGE_INSTANCE | VOICE => {
-				self.channel_id.is_some()
-					&& self.channel_id.is_none_or(|id| id.0 != 0)
-					&& self.location.is_none()
-			}
-			_ => false,
-		}
 	}
 }
 
@@ -184,7 +185,8 @@ impl Edit {
 					!value.is_empty() && value.capacity() <= 4000 && text(value, 1000, true)
 				}
 				_ => true,
-			} && !matches!(self.channel_id, Patch::Value(Id(0)))
+			}
+			&& !matches!(self.channel_id, Patch::Value(Id(0)))
 			&& self
 				.start_time
 				.as_ref()
@@ -192,21 +194,23 @@ impl Edit {
 			&& match &self.end_time {
 				Patch::Value(value) => valid_timestamp(value),
 				_ => true,
-			} && self
-			.entity_type
-			.is_none_or(|value| matches!(value, STAGE_INSTANCE | VOICE | EXTERNAL))
+			}
+			&& self
+				.entity_type
+				.is_none_or(|value| matches!(value, STAGE_INSTANCE | VOICE | EXTERNAL))
 			&& self
 				.status
 				.is_none_or(|value| matches!(value, SCHEDULED | ACTIVE | COMPLETED | CANCELED))
 			&& match &self.location {
 				Patch::Value(value) => valid_location(value),
 				_ => true,
-			} && match &self.image {
-			Patch::Value(value) => {
-				value.capacity() <= MAX_IMAGE_DATA_URI && valid_image_data_uri(value)
 			}
-			_ => true,
-		}
+			&& match &self.image {
+				Patch::Value(value) => {
+					value.capacity() <= MAX_IMAGE_DATA_URI && valid_image_data_uri(value)
+				}
+				_ => true,
+			}
 	}
 	/// Apply this edit to a known event. Cross-field entity rules are
 	/// rechecked by [`Event::valid`] on the merged result, not here.
